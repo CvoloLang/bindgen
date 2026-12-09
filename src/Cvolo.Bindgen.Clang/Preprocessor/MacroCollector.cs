@@ -70,12 +70,11 @@ internal static partial class MacroCollector
         if (isCpp)
             return declarations;
 
-        // Keep simple literal spelling and the established public constant
-        // types. Integer expressions must instead use Clang's expansion and
-        // evaluation, including target-specific integer promotions.
+        // Even a single integer literal has a target-dependent C type:
+        // suffixes and the literal's radix/range determine its candidate
+        // types. Let Clang resolve both the value and type uniformly.
         var integerNames = declarations.Where(declaration =>
-            IsIntegerExpression(declaration.NativeName, values, new HashSet<string>(StringComparer.Ordinal)) &&
-            !SimpleIntegerLiteralRegex().IsMatch(declaration.Value))
+            IsIntegerExpression(declaration.NativeName, values, new HashSet<string>(StringComparer.Ordinal)))
             .Select(declaration => declaration.NativeName).ToArray();
         var evaluated = await IntegerMacroProbe.EvaluateAsync(integerNames, request, diagnostics, cancellationToken);
         var candidates = integerNames.ToHashSet(StringComparer.Ordinal);
@@ -285,7 +284,4 @@ internal static partial class MacroCollector
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:[uUlLfF]+)?")]
     private static partial Regex NumericLiteralRegex();
-
-    [GeneratedRegex(@"^[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*$")]
-    private static partial Regex SimpleIntegerLiteralRegex();
 }

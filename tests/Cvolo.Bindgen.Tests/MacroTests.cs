@@ -1,6 +1,7 @@
 using Cvolo.Bindgen.Clang;
 using Cvolo.Bindgen.Clang.Profiles;
 using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Output;
 using Cvolo.Bindgen.Core.Pipeline;
 using Cvolo.Bindgen.Core.Profiles;
@@ -11,6 +12,69 @@ namespace Cvolo.Bindgen.Tests;
 
 public sealed class MacroTests
 {
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", true)]
+    [InlineData("i686-unknown-linux-gnu", false)]
+    public async Task PreservesTargetIntegerLiteralTypesAndLimits(string target, bool longIs64Bit)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "integer_limits.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var nativeLong = longIs64Bit ? "long" : "int";
+        var nativeUnsignedLong = longIs64Bit ? "ulong" : "uint";
+        var signedLongSuffix = longIs64Bit ? "L" : "";
+        var unsignedLongSuffix = longIs64Bit ? "UL" : "U";
+        var longMax = longIs64Bit ? "18446744073709551615" : "4294967295";
+
+        var expected = new (string NativeName, string Name, PrimitiveKind Kind, string Type, string Value, string Initializer)[]
+        {
+            ("UNSIGNED", "Unsigned", PrimitiveKind.UInt, "uint", "42", "42U"),
+            ("SIGNED_LONG", "SignedLong", PrimitiveKind.Long, nativeLong, "42", "42" + signedLongSuffix),
+            ("UNSIGNED_LONG", "UnsignedLong", PrimitiveKind.ULong, nativeUnsignedLong, "42", "42" + unsignedLongSuffix),
+            ("SIGNED_LONG_LONG", "SignedLongLong", PrimitiveKind.LongLong, "long", "42", "42L"),
+            ("UNSIGNED_LONG_LONG", "UnsignedLongLong", PrimitiveKind.ULongLong, "ulong", "42", "42UL"),
+            ("SMALL_HEX", "SmallHex", PrimitiveKind.Int, "int", "1877", "0x755"),
+            ("UINT_MAXIMUM", "UintMaximum", PrimitiveKind.UInt, "uint", "4294967295", "0xffffffffU"),
+            ("WIDE_DECIMAL", "WideDecimal", longIs64Bit ? PrimitiveKind.Long : PrimitiveKind.LongLong, "long", "2147483648", "2147483648L"),
+            ("WIDE_UNSIGNED", "WideUnsigned", longIs64Bit ? PrimitiveKind.ULong : PrimitiveKind.ULongLong, "ulong", "4294967296", "4294967296UL"),
+            ("NEGATIVE_UNSIGNED", "NegativeUnsigned", PrimitiveKind.UInt, "uint", "4294967295", "4294967295U"),
+            ("NEGATIVE_UNSIGNED_LONG", "NegativeUnsignedLong", PrimitiveKind.ULong, nativeUnsignedLong, longMax, longMax + unsignedLongSuffix),
+            ("UINT64_MAXIMUM", "Uint64Maximum", PrimitiveKind.ULongLong, "ulong", "18446744073709551615", "18446744073709551615UL"),
+            ("INT64_MINIMUM", "Int64Minimum", PrimitiveKind.LongLong, "long", "-9223372036854775808", "(-9223372036854775807L - 1L)"),
+            ("INT32_MINIMUM", "Int32Minimum", PrimitiveKind.Int, "int", "-2147483648", "(-2147483647 - 1)"),
+            ("OCTAL_WIDE", "OctalWide", PrimitiveKind.LongLong, "long", "63", "63L"),
+            ("LONG_ALIAS", "LongAlias", PrimitiveKind.Long, nativeLong, "42", "42" + signedLongSuffix),
+            ("UINT64_ALIAS", "Uint64Alias", PrimitiveKind.ULongLong, "ulong", "18446744073709551615", "18446744073709551615UL"),
+            ("AFTER_INVALID", "AfterInvalid", PrimitiveKind.UInt, "uint", "17", "17U")
+        };
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, kind, type, value, initializer) in expected)
+        {
+            var constant = Assert.Single(result.Model.Constants, item => item.NativeName == nativeName);
+            Assert.Equal(new PrimitiveType(kind), constant.Type);
+            Assert.Equal(value, constant.EvaluatedValue);
+            Assert.Contains($"public global {type} {name} = {initializer};", constants);
+        }
+
+        Assert.Equal("42UL", result.Model.Constants.Single(constant => constant.NativeName == "UNSIGNED_LONG").Value);
+        foreach (var name in new[] { "TOO_LARGE", "DECIMAL_OUT_OF_RANGE", "INVALID_OCTAL" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, constant => constant.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
     [Theory]
     [InlineData("x86_64-unknown-linux-gnu", "ulong", "18446744073709551615")]
     [InlineData("x86_64-pc-windows-msvc", "uint", "4294967295")]
@@ -35,11 +99,12 @@ public sealed class MacroTests
         Assert.Contains("public global int Ungrouped = 7;", constants);
         Assert.Contains("public global int Grouped = 9;", constants);
         Assert.Contains("public global int Paren = 3;", constants);
-        Assert.Contains("public global uint UnsignedMask = 4294967295;", constants);
-        Assert.Contains("public global uint Wrap = 0;", constants);
-        Assert.Contains($"public global {nativeUnsignedLong} WideMask = {longMask};", constants);
-        Assert.Contains($"public global {nativeUnsignedLong} WideShift = 2147483648;", constants);
-        Assert.Contains("public global ulong HugeMask = 18446744073709551615;", constants);
+        Assert.Contains("public global uint UnsignedMask = 4294967295U;", constants);
+        Assert.Contains("public global uint Wrap = 0U;", constants);
+        var unsignedLongSuffix = nativeUnsignedLong == "uint" ? "U" : "UL";
+        Assert.Contains($"public global {nativeUnsignedLong} WideMask = {longMask}{unsignedLongSuffix};", constants);
+        Assert.Contains($"public global {nativeUnsignedLong} WideShift = 2147483648{unsignedLongSuffix};", constants);
+        Assert.Contains("public global ulong HugeMask = 18446744073709551615UL;", constants);
         Assert.Contains("public global int Mixed = 0;", constants);
         Assert.Contains("public global int Continued = 3;", constants);
         Assert.Contains("public global int ValidAfter = 12;", constants);
@@ -77,7 +142,7 @@ public sealed class MacroTests
 
         var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
         Assert.Contains("public global ulong FullValue = 42UL;", constants);
-        Assert.Contains("public global ulong FullAlias = 42;", constants);
+        Assert.Contains("public global ulong FullAlias = 42UL;", constants);
         Assert.Contains("public global ulong ReverseSuffix = 43UL;", constants);
         Assert.Contains("public global ulong HexSuffix = 0x2aUL;", constants);
         Assert.Contains("public global long SignedSuffix = 44L;", constants);
@@ -96,7 +161,7 @@ public sealed class MacroTests
     [InlineData("OctalMask", "int", "11")]
     [InlineData("OctalReference", "int", "45")]
     [InlineData("DecimalMode", "int", "755")]
-    [InlineData("HexMode", "uint", "0x755")]
+    [InlineData("HexMode", "int", "0x755")]
     public async Task PreservesOctalMacroValues(string name, string type, string value)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "octal.h");

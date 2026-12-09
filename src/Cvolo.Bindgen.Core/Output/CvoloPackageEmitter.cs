@@ -307,7 +307,7 @@ public sealed partial class CvoloPackageEmitter
                 : InferConstantType(constant, byName, new HashSet<string>(StringComparer.Ordinal));
             // Global initializers cannot reference another global in Cvolo.
             // Fold C macro aliases through to literal values, including bitwise combinations.
-            if (!NativeConstantResolver.TryResolve(constant, byName, out var value, out var error))
+            if (!NativeConstantResolver.TryResolve(constant, byName, type, out var value, out var error))
             {
                 diagnostics.Warning(DiagnosticIds.UnsupportedMacro,
                     $"Constant '{constant.NativeName}' skipped: {error}", constant.Location);

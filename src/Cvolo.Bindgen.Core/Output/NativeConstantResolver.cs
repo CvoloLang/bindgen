@@ -16,6 +16,7 @@ internal static class NativeConstantResolver
 
     public static bool TryResolve(ConstantDeclaration declaration,
         IReadOnlyDictionary<string, ConstantDeclaration> constants,
+        string mappedType,
         out string literal,
         out string error)
     {
@@ -23,7 +24,7 @@ internal static class NativeConstantResolver
         error = string.Empty;
         if (declaration.EvaluatedValue is { } evaluated)
         {
-            literal = evaluated;
+            literal = FormatEvaluatedInteger(declaration.Value, evaluated, mappedType);
             return true;
         }
 
@@ -77,6 +78,40 @@ internal static class NativeConstantResolver
             error = ex.Message;
             return false;
         }
+    }
+
+    /// <summary>
+    /// Emits the compiler-verified value with a suffix for its mapped type,
+    /// not the original C suffix (C long may be 32-bit). Retain direct
+    /// hexadecimal spelling when it is the verified nonnegative value.
+    /// Avoid a positive out-of-range literal when spelling signed minima.
+    /// </summary>
+    private static string FormatEvaluatedInteger(string original, string value, string mappedType)
+    {
+        if (mappedType == "int" && value == "-2147483648")
+            return "(-2147483647 - 1)";
+
+        if (mappedType == "long" && value == "-9223372036854775808")
+            return "(-9223372036854775807L - 1L)";
+
+        var suffix = mappedType switch
+        {
+            "uint" => "U",
+            "long" => "L",
+            "ulong" => "UL",
+            _ => string.Empty
+        };
+
+        var hex = Regex.Match(original.Trim(), @"^(?<number>0[xX][0-9a-fA-F]+)[uUlL]*$");
+        if (hex.Success &&
+            BigInteger.TryParse("0" + hex.Groups["number"].Value[2..], NumberStyles.AllowHexSpecifier,
+                CultureInfo.InvariantCulture, out var magnitude) &&
+            magnitude.ToString(CultureInfo.InvariantCulture) == value)
+        {
+            return hex.Groups["number"].Value + suffix;
+        }
+
+        return value + suffix;
     }
 
     private static string Expand(string name,

@@ -1,0 +1,26 @@
+/**
+ * Feature: Clang determines literal types from suffix, radix and target.
+ * Signed minima and unsigned maxima retain their exact C value.
+ * Compiler targets: LP64, LLP64 and ILP32.
+ */
+#define UNSIGNED 42U
+#define SIGNED_LONG 42L
+#define UNSIGNED_LONG 42UL
+#define SIGNED_LONG_LONG 42LL
+#define UNSIGNED_LONG_LONG 42ULL
+#define SMALL_HEX 0x755
+#define UINT_MAXIMUM 0xffffffff
+#define WIDE_DECIMAL 2147483648
+#define WIDE_UNSIGNED 4294967296U
+#define NEGATIVE_UNSIGNED -1U
+#define NEGATIVE_UNSIGNED_LONG -1UL
+#define UINT64_MAXIMUM 18446744073709551615ULL
+#define INT64_MINIMUM (-9223372036854775807LL - 1LL)
+#define INT32_MINIMUM (-2147483647 - 1)
+#define OCTAL_WIDE 077LL
+#define LONG_ALIAS SIGNED_LONG
+#define UINT64_ALIAS UINT64_MAXIMUM
+#define TOO_LARGE 18446744073709551616ULL
+#define DECIMAL_OUT_OF_RANGE 9223372036854775808
+#define INVALID_OCTAL 089
+#define AFTER_INVALID 17U
