@@ -1,0 +1,64 @@
+/// <summary>
+/// Feature: generated GLFW and OpenGL bindings create a hidden core context,
+/// resolve all selected OpenGL procedures and read a rendered framebuffer pixel.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64; OpenGL 4.5 Core, software rendering under Xvfb.
+/// </remarks>
+using GLFW;
+using OpenGL;
+
+unsafe "C" delegate void* ResolveProc(char* name);
+
+unsafe "C" void* ResolveGl(char* name)
+{
+    return (void*)GLFW.GetProcAddress(name);
+}
+
+unsafe int CheckFramebuffer()
+{
+    ResolveProc resolver = &ResolveGl;
+    if (!OpenGL.Load((void*)resolver) || !OpenGL.IsLoaded())
+    {
+        return 3;
+    }
+
+    OpenGL.ClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    OpenGL.Clear(OpenGL.ColorBufferBit);
+
+    // RGBA unsigned bytes occupy this word in little-endian Linux x64 order.
+    var uint pixel = 0;
+    OpenGL.ReadPixels(0, 0, 1, 1, OpenGL.Rgba, OpenGL.UnsignedByte, (void*)&pixel);
+    if (OpenGL.GetError() != OpenGL.NoError || pixel != 0xff0000ff)
+    {
+        return 4;
+    }
+
+    return 0;
+}
+
+unsafe int Main()
+{
+    if (GLFW.Init() == 0)
+    {
+        return 1;
+    }
+
+    GLFW.WindowHint((int)GLFW.Visible, 0);
+    GLFW.WindowHint((int)GLFW.ContextVersionMajor, 4);
+    GLFW.WindowHint((int)GLFW.ContextVersionMinor, 5);
+    GLFW.WindowHint((int)GLFW.OpenglProfile, (int)GLFW.OpenglCoreProfile);
+
+    val window = GLFW.CreateWindow(16, 16, (char*)"Bindgen interoperability", null, null);
+    if (window == null)
+    {
+        GLFW.Terminate();
+        return 2;
+    }
+
+    GLFW.MakeContextCurrent(window);
+    val result = CheckFramebuffer();
+    GLFW.DestroyWindow(window);
+    GLFW.Terminate();
+    return result;
+}

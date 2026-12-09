@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -119,3 +119,28 @@ jobs:
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"
+      - name: Install software OpenGL and X11 build dependencies
+        if: matrix.case == 'glfw-opengl'
+        run: |
+          sudo apt-get install -y cmake libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Compile and run GLFW and OpenGL bindings
+        if: matrix.case == 'glfw-opengl'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/graphics-interop"
+          mkdir -p "$work/input/glfw" "$work/app"
+          curl --fail --silent --show-error --location https://codeload.github.com/glfw/glfw/tar.gz/7b6aead9fb88b3623e3b3725ebb42670cbe4c579 -o "$work/input/glfw.tar.gz"
+          tar -xzf "$work/input/glfw.tar.gz" -C "$work/input/glfw" --strip-components=1
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$work/input/gl.xml"
+          cmake -S "$work/input/glfw" -B "$work/glfw-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGLFW_BUILD_X11=ON -DGLFW_BUILD_WAYLAND=OFF -DGLFW_BUILD_EXAMPLES=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_DOCS=OFF
+          cmake --build "$work/glfw-build" --parallel 2
+          cp -L "$work/glfw-build/src/libglfw.so" "$work/app/libglfw.so.3"
+          ln -s libglfw.so.3 "$work/app/libglfw.so"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/input/glfw/include/GLFW/glfw3.h" --api c --namespace GLFW --library glfw --library-linux ./libglfw.so --clang-args=-DGLFW_INCLUDE_NONE --out "$work/glfw-bindings"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/input/gl.xml" --api opengl --version 4.5 --profile core --namespace OpenGL --out "$work/gl-bindings"
+          cp "$work/glfw-bindings/"*.cvl "$work/gl-bindings/"*.cvl "$work/app/"
+          cp tests/fixtures/interop/Graphics.cvl "$work/app/Main.cvl"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" xvfb-run -a -s '-screen 0 640x480x24' "$work/app/bin/Release/app"

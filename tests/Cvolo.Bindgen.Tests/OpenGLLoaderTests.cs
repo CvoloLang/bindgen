@@ -43,4 +43,26 @@ public sealed class OpenGLLoaderTests
         Assert.True(loaderText.Contains("OpenGL.Native.SmokeFunction656 == null"),
             "last OpenGL entry point is validated");
     }
+
+    [Theory]
+    [InlineData("GLchar", true)]
+    [InlineData("GLsync", false)]
+    public void MapsNestedPointersToAddressSlots(string nativeName, bool explicitNestedPointer)
+    {
+        var model = new BindingModel("gl.xml", "khronos");
+        var profile = new Cvolo.Bindgen.Khronos.OpenGL.OpenGLProfileProvider().Create();
+        BindingType element = new NamedType(nativeName);
+        if (explicitNestedPointer)
+        {
+            element = new PointerType(element);
+        }
+
+        var diagnostics = new DiagnosticBag();
+        var mapped = profile.TypeMapper.Map(new PointerType(element), model,
+            Cvolo.Bindgen.Core.Mapping.TypeUsage.Parameter, diagnostics);
+
+        Assert.Equal("nint*", mapped.Text);
+        Assert.True(mapped.RequiresUnsafe);
+        Assert.False(diagnostics.HasErrors);
+    }
 }

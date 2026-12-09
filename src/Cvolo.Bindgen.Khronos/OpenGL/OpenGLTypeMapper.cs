@@ -75,6 +75,11 @@ internal sealed class OpenGLTypeMapper : ITypeMapper
             case PointerType pointer:
             {
                 var element = Map(pointer.ElementType, model, TypeUsage.Field, diagnostics);
+                // Nested native pointers occupy pointer-sized address slots.
+                // Match the C frontend rather than emitting unsupported T**.
+                if (pointer.ElementType is PointerType or FunctionPointerType || element.IsPointerLike)
+                    return new CvoloType("nint*", RequiresUnsafe: true, IsPointerLike: true);
+
                 return new CvoloType(element.Text + "*", RequiresUnsafe: true, IsPointerLike: true);
             }
 
