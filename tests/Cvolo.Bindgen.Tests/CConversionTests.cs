@@ -122,6 +122,42 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task PreservesConstOnTheImmediatePointee()
+    {
+        var result = await GenerateAsync("Types", "pointer_qualifiers.h");
+        AssertSuccessful(result);
+
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var pointer = new PointerType(integer);
+        var readOnly = new PointerType(integer, IsConst: true);
+        var row = new ArrayType(integer, 4);
+        var fields = result.Model!.Find<StructDeclaration>("qualified_pointers")!.Fields
+            .ToDictionary(field => field.Name, field => field.Type);
+
+        Assert.Equal(readOnly, fields["read_only"]);
+        Assert.Equal(pointer, fields["fixed_address"]);
+        Assert.Equal(new PointerType(pointer, IsConst: true), fields["read_only_address"]);
+        Assert.Equal(new PointerType(readOnly, IsConst: true), fields["both_read_only"]);
+        Assert.Equal(new PointerType(readOnly), fields["mutable_address"]);
+        Assert.Equal(new PointerType(pointer), fields["volatile_address"]);
+        Assert.Equal(new PointerType(new PointerType(pointer, IsConst: true), IsConst: true), fields["three_layers"]);
+        Assert.Equal(new PointerType(row, IsConst: true), fields["read_only_row"]);
+        Assert.Equal(new PointerType(new PointerType(row), IsConst: true), fields["row_address"]);
+        Assert.Equal(new PointerType(row), fields["fixed_row"]);
+        Assert.Equal(new PointerType(new ArrayType(pointer, 4), IsConst: true), fields["read_only_pointer_row"]);
+        Assert.Equal(new PointerType(new ArrayType(readOnly, 4)), fields["mutable_pointer_row"]);
+
+        var qualified = result.Model.Find<FunctionDeclaration>("consume_qualified")!;
+        Assert.Equal(new PointerType(readOnly, IsConst: true), Assert.Single(qualified.Parameters).Type);
+        var restricted = result.Model.Find<FunctionDeclaration>("consume_restricted")!;
+        Assert.Equal(pointer, Assert.Single(restricted.Parameters).Type);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ConsumeQualified(nint* value)", native);
+        Assert.Contains("ConsumeRestricted(int* value)", native);
+    }
+
+    [Fact]
     public async Task ConvertsTypedefChains()
     {
         var result = await GenerateAsync("Types", "aliases.h");

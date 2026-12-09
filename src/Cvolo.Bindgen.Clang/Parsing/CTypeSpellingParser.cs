@@ -44,18 +44,15 @@ internal static partial class CTypeSpellingParser
                 arrayType = new ArrayType(arrayType, length);
             }
 
-            var depth = arrayPointer.Groups["pointers"].Value.Count(c => c == '*');
-            for (var i = 0; i < depth; i++)
-            {
-                arrayType = new PointerType(arrayType, i == 0 && !element.Contains('*') && ContainsWord(element, "const"));
-            }
-
-            return arrayType;
+            var pointerParts = arrayPointer.Groups["pointers"].Value.Split('*');
+            // The array is const-qualified when its element type is const,
+            // not when a deeper pointee of an element happens to be const.
+            pointerParts[0] = element.Split('*')[^1];
+            return ApplyPointerLayers(arrayType, pointerParts);
         }
 
-        var pointerDepth = text.Count(c => c == '*');
-        var isConst = ContainsWord(text, "const");
-        text = text.Replace("*", " ", StringComparison.Ordinal);
+        var parts = text.Split('*');
+        text = parts[0];
         text = RemoveQualifier(text, "const");
         text = RemoveQualifier(text, "volatile");
         text = RemoveQualifier(text, "restrict");
@@ -63,15 +60,27 @@ internal static partial class CTypeSpellingParser
         text = RemoveQualifier(text, "_Nullable");
         text = Normalize(text);
 
-        BindingType type = ParseBase(text);
-        for (var i = 0; i < pointerDepth; i++)
-            type = new PointerType(type, isConst && i == 0);
+        var type = ApplyPointerLayers(ParseBase(text), parts);
 
         // Array suffixes were removed from right to left. Apply them in
         // that same order so int[2][3] is two arrays of three integers.
         foreach (var length in arrayMatches)
         {
             type = new ArrayType(type, length);
+        }
+
+        return type;
+    }
+
+    /// <summary>
+    /// Builds pointer layers from the base type outward. Qualifiers before
+    /// each star describe its pointee; top-level qualifiers are not modeled.
+    /// </summary>
+    private static BindingType ApplyPointerLayers(BindingType type, string[] parts)
+    {
+        for (var i = 1; i < parts.Length; i++)
+        {
+            type = new PointerType(type, ContainsWord(parts[i - 1], "const"));
         }
 
         return type;
@@ -209,7 +218,7 @@ internal static partial class CTypeSpellingParser
     [GeneratedRegex(@"^(?<base>.+?)\s*\[\s*(?<length>\d*)\s*\]$")]
     private static partial Regex ArrayRegex();
 
-    [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*)+)\)$")]
+    [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)\)$")]
     private static partial Regex ArrayPointerRegex();
 
     [GeneratedRegex(@"__attribute__\s*\(\(.*?\)\)")]

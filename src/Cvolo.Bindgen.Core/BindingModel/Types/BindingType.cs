@@ -33,6 +33,10 @@ public enum PrimitiveKind
 
 public sealed record PrimitiveType(PrimitiveKind Kind) : BindingType;
 public sealed record NamedType(string Name) : BindingType;
+/// <summary>
+/// Represents a native pointer. IsConst describes the immediate pointee,
+/// not the pointer object's own top-level const qualification.
+/// </summary>
 public sealed record PointerType(BindingType ElementType, bool IsConst = false) : BindingType;
 public sealed record ArrayType(BindingType ElementType, long? Length) : BindingType;
 public sealed record FunctionPointerType(
