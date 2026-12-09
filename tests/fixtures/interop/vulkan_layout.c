@@ -16,6 +16,14 @@ _Static_assert(sizeof(VkDeviceCreateInfo) == 72, "VkDeviceCreateInfo layout");
 _Static_assert(sizeof(VkQueueFamilyProperties) == 24, "VkQueueFamilyProperties layout");
 _Static_assert(sizeof(VkPhysicalDeviceFeatures) == 220, "VkPhysicalDeviceFeatures layout");
 
+_Static_assert(VK_USE_64_BIT_PTR_DEFINES == 1, "Non-dispatchable handle ABI");
+_Static_assert(sizeof(VkBuffer) == sizeof(void*), "VkBuffer handle");
+_Static_assert(sizeof(VkDeviceMemory) == sizeof(void*), "VkDeviceMemory handle");
+_Static_assert(sizeof(VkBufferCreateInfo) == 56, "VkBufferCreateInfo layout");
+_Static_assert(sizeof(VkMemoryAllocateInfo) == 32, "VkMemoryAllocateInfo layout");
+_Static_assert(sizeof(VkMemoryRequirements) == 24, "VkMemoryRequirements layout");
+_Static_assert(sizeof(VkPhysicalDeviceMemoryProperties) == 520, "VkPhysicalDeviceMemoryProperties layout");
+
 int main(void)
 {
     uint32_t extensions = 0;

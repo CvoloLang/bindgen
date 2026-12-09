@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -160,6 +160,7 @@ jobs:
           case "${{ matrix.case }}" in
             vulkan) profile=bootstrap; fixture=Vulkan ;;
             vulkan-device) profile=device; fixture=VulkanDevice ;;
+            vulkan-buffer) profile=buffer; fixture=VulkanBuffer ;;
             *) exit 1 ;;
           esac
           work="$RUNNER_TEMP/vulkan-interop"

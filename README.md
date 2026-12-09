@@ -36,7 +36,7 @@ Generate the explicit Vulkan 1.0 bootstrap subset for Linux x64:
 dotnet run --project src/Cvolo.Bindgen -- generate path/to/vk.xml --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --out Generated/Vulkan
 ```
 
-This subset imports six Vulkan loader exports for instance discovery, creation, destruction and procedure lookup. Vulkan type names retain their Vk prefix, while function names omit vk. Dispatchable handles are opaque pointers; handle output parameters and nested pointers use pointer-sized slots. Use the default allocator (null). Use `--profile device` to additionally generate six exported commands for queue-family discovery, logical device creation/destruction, queue lookup, device procedure lookup and waiting idle. Neither profile is a complete Vulkan 1.0 binding or provides instance/device dispatch tables.
+This subset imports six Vulkan loader exports for instance discovery, creation, destruction and procedure lookup. Vulkan type names retain their Vk prefix, while function names omit vk. Dispatchable handles are opaque pointers; handle output parameters and nested pointers use pointer-sized slots. Use the default allocator (null). Use `--profile device` to additionally generate six exported commands for queue-family discovery, logical device creation/destruction, queue lookup, device procedure lookup and waiting idle. Use `--profile buffer` to additionally generate buffer creation, memory requirements and properties, allocation, binding, mapping and cleanup. The Linux x64 default header ABI represents VkBuffer and VkDeviceMemory as opaque pointers. These profiles are not complete Vulkan 1.0 bindings and do not provide instance/device dispatch tables.
 
 Inspect the binding model without writing generated files:
 
@@ -80,7 +80,7 @@ The graphics interoperability scenarios build the pinned GLFW revision, generate
 ## Current limitations
 
 - The Clang frontend uses AST JSON via the Clang executable; general C++ bindings are not supported.
-- Vulkan supports only the explicit Linux x64 bootstrap and device profiles (1.0, no extensions). Non-dispatchable handles, custom allocation callbacks, remaining device commands, extension selection and dispatch tables are not implemented.
+- Vulkan supports only the explicit Linux x64 bootstrap, device and buffer profiles (1.0, no extensions). Other non-dispatchable handles, custom allocation callbacks, remaining device commands, extension selection and dispatch tables are not implemented.
 - By-value structs are admitted only for the verified Cvolo 0.0.21-alpha Linux x64 ABI subset: naturally aligned, flat integer fields, with Clang-confirmed size, alignment and field offsets. Only 1, 2, 4, 8 or more than 16 bytes are supported by this initial verifier; unions, other targets, explicit calling conventions and other aggregate shapes remain fail-closed.
 - Included scalar typedefs use Clang-resolved native types. Records embedding unverified external aggregates remain opaque. Unknown by-value types are errors.
 - Callbacks passing or returning aggregates by value are rejected, including in partial mode; callback ABI verification and dependency-aware omission are not yet implemented.

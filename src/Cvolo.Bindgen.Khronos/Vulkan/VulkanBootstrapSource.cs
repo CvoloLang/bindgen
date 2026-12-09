@@ -8,7 +8,7 @@ using Cvolo.Bindgen.Core.Pipeline;
 namespace Cvolo.Bindgen.Khronos.Vulkan;
 
 /// <summary>
-/// Lowers a deliberately bounded Vulkan 1.0 instance and device bootstrap profiles.
+/// Lowers a deliberately bounded Vulkan 1.0 instance, device and buffer profiles.
 /// Only exported loader commands and their reachable types are included;
 /// requesting the complete API or extensions is not supported yet.
 /// </summary>
@@ -34,6 +34,19 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         "vkDeviceWaitIdle"
     ];
 
+    private static readonly string[] BufferCommands =
+    [
+        "vkGetPhysicalDeviceMemoryProperties",
+        "vkCreateBuffer",
+        "vkDestroyBuffer",
+        "vkGetBufferMemoryRequirements",
+        "vkAllocateMemory",
+        "vkFreeMemory",
+        "vkBindBufferMemory",
+        "vkMapMemory",
+        "vkUnmapMemory"
+    ];
+
     private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -42,9 +55,9 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
     /// </summary>
     public static BindingModel Build(XElement registry, BindingRequest request, CancellationToken cancellationToken)
     {
-        if (request.Profile is not ("bootstrap" or "device") || request.Version is not (null or "1.0") ||
+        if (request.Profile is not ("bootstrap" or "device" or "buffer") || request.Version is not (null or "1.0") ||
             request.ExtensionList.Count != 0)
-            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap or device, version 1.0, without extensions.");
+            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap, device or buffer, version 1.0, without extensions.");
 
         if (request.Target != "x86_64-unknown-linux-gnu")
             throw new NotSupportedException("Vulkan bootstrap requires --target x86_64-unknown-linux-gnu.");
@@ -70,7 +83,12 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             .ToHashSet(StringComparer.Ordinal);
         var source = new VulkanBootstrapSource(registry, model);
 
-        var commands = request.Profile == "device" ? Commands.Concat(DeviceCommands) : Commands;
+        var commands = request.Profile switch
+        {
+            "device" => Commands.Concat(DeviceCommands),
+            "buffer" => Commands.Concat(DeviceCommands).Concat(BufferCommands),
+            _ => Commands
+        };
         foreach (var name in commands)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -81,7 +99,29 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             source.ReadCommand(name);
         }
 
+        if (request.Profile == "buffer")
+        {
+            source.ReadFlag("VkBufferUsageFlagBits", "VK_BUFFER_USAGE_TRANSFER_SRC_BIT");
+            source.ReadFlag("VkMemoryPropertyFlagBits", "VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT");
+            source.ReadFlag("VkMemoryPropertyFlagBits", "VK_MEMORY_PROPERTY_HOST_COHERENT_BIT");
+        }
+
         return model;
+    }
+
+    /// <summary>
+    /// Exposes the core flag bits required by the buffer profile using the
+    /// registry bit position, rather than a hard-coded numeric value.
+    /// </summary>
+    private void ReadFlag(string groupName, string name)
+    {
+        var node = registry.Elements("enums").Where(group => (string?)group.Attribute("name") == groupName)
+            .Elements("enum").SingleOrDefault(item => SupportsVulkan(item) && (string?)item.Attribute("name") == name);
+        if (!int.TryParse((string?)node?.Attribute("bitpos"), NumberStyles.None, CultureInfo.InvariantCulture, out var bit) ||
+            bit is < 0 or >= 32)
+            throw new InvalidDataException($"Missing or invalid Vulkan flag '{name}'.");
+
+        model.Add(new ConstantDeclaration(name, (1U << bit).ToString(CultureInfo.InvariantCulture), new PrimitiveType(PrimitiveKind.UInt)));
     }
 
     /// <summary>
@@ -162,6 +202,8 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
                 return new PrimitiveType(PrimitiveKind.UInt);
             case "int32_t":
                 return new PrimitiveType(PrimitiveKind.Int);
+            case "uint64_t":
+                return new PrimitiveType(PrimitiveKind.ULongLong);
             case "float":
                 return new PrimitiveType(PrimitiveKind.Float);
         }
@@ -189,8 +231,13 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
 
         if (category == "handle")
         {
-            if (node.Element("type")?.Value != "VK_DEFINE_HANDLE")
-                throw new NotSupportedException($"Non-dispatchable Vulkan handle '{name}' is not in the bootstrap profile.");
+            var handleKind = node.Element("type")?.Value;
+            // The supported Linux x64 header ABI defines
+            // VK_USE_64_BIT_PTR_DEFINES=1, including non-dispatchable handles.
+            // Admit only the non-dispatchable types used by the buffer profile.
+            if (handleKind != "VK_DEFINE_HANDLE" &&
+                !(handleKind == "VK_DEFINE_NON_DISPATCHABLE_HANDLE" && name is "VkBuffer" or "VkDeviceMemory"))
+                throw new NotSupportedException($"Non-dispatchable Vulkan handle '{name}' is not in the supported profiles.");
 
             if (model.Find<StructDeclaration>(name) is null)
             {
@@ -210,14 +257,15 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         {
             switch (category)
             {
-                case "enum" when name is "VkResult" or "VkStructureType":
+                case "enum" when name is "VkResult" or "VkStructureType" or "VkSharingMode":
                     ReadEnum(name);
                     break;
                 case "struct" when name == "VkAllocationCallbacks":
                     model.Add(new StructDeclaration(name, [], IsOpaque: true));
                     break;
                 case "struct" when name is "VkApplicationInfo" or "VkInstanceCreateInfo" or "VkExtensionProperties" or "VkLayerProperties" or
-                    "VkDeviceQueueCreateInfo" or "VkDeviceCreateInfo" or "VkPhysicalDeviceFeatures" or "VkQueueFamilyProperties" or "VkExtent3D":
+                    "VkDeviceQueueCreateInfo" or "VkDeviceCreateInfo" or "VkPhysicalDeviceFeatures" or "VkQueueFamilyProperties" or "VkExtent3D" or
+                    "VkBufferCreateInfo" or "VkMemoryAllocateInfo" or "VkMemoryRequirements" or "VkPhysicalDeviceMemoryProperties" or "VkMemoryType" or "VkMemoryHeap":
                     var fields = node.Elements("member").Where(SupportsVulkan)
                         .Select(member => new Field(ReadName(member), ReadTypedNode(member))).ToArray();
                     model.Add(new StructDeclaration(name, fields));

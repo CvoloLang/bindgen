@@ -1,0 +1,195 @@
+/// <summary>
+/// Feature: generated Vulkan buffer bindings allocate coherent memory,
+/// bind a buffer and preserve written bytes across mapping calls.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64 with Mesa lavapipe.
+/// </remarks>
+using Vulkan;
+
+[LibraryImport("c")]
+extern "C"
+{
+    void* memcpy(void* destination, void* source, nuint count);
+    int memcmp(void* left, void* right, nuint count);
+}
+
+unsafe int CheckBuffer(void* physicalDevice, void* device)
+{
+    if (sizeof<VkBufferCreateInfo>() != 56 || sizeof<VkMemoryAllocateInfo>() != 32 ||
+        sizeof<VkMemoryRequirements>() != 24 || sizeof<VkPhysicalDeviceMemoryProperties>() != 520)
+    {
+        return 10;
+    }
+
+    void* noNext = null;
+    uint* noIndices = null;
+    ulong size = 4;
+    VkBufferCreateInfo bufferInfo(SType: VkStructureType.VkStructureTypeBufferCreateInfo, PNext: noNext, Flags: 0U, Size: size, Usage: BufferUsageTransferSrcBit, SharingMode: VkSharingMode.VkSharingModeExclusive, QueueFamilyIndexCount: 0U, PQueueFamilyIndices: noIndices);
+    var nint bufferAddress = 0;
+    if (CreateBuffer(device, &bufferInfo, null, &bufferAddress) != VkResult.VkSuccess || bufferAddress == 0)
+    {
+        return 11;
+    }
+
+    void* buffer = (void*)bufferAddress;
+    val result = CheckMemory(physicalDevice, device, buffer);
+    return result;
+}
+
+unsafe int CheckMemory(void* physicalDevice, void* device, void* buffer)
+{
+    var VkMemoryRequirements requirements(Size: 0UL, Alignment: 0UL, MemoryTypeBits: 0U);
+    GetBufferMemoryRequirements(device, buffer, &requirements);
+
+    var VkMemoryType[32] types(PropertyFlags: 0U, HeapIndex: 0U);
+    var VkMemoryHeap[16] heaps(Size: 0UL, Flags: 0U);
+    var VkPhysicalDeviceMemoryProperties properties(MemoryTypeCount: 0U, MemoryTypes: types, MemoryHeapCount: 0U, MemoryHeaps: heaps);
+    GetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
+
+    var uint memoryType = 32;
+    val requiredFlags = MemoryPropertyHostVisibleBit | MemoryPropertyHostCoherentBit;
+    for (var uint i = 0; i < properties.MemoryTypeCount && i < 32; i += 1)
+    {
+        if ((requirements.MemoryTypeBits & (1U << i)) != 0 &&
+            (properties.MemoryTypes[i].PropertyFlags & requiredFlags) == requiredFlags)
+        {
+            memoryType = i;
+            break;
+        }
+    }
+
+    if (memoryType == 32 || requirements.Size < 4)
+    {
+        DestroyBuffer(device, buffer, null);
+        return 12;
+    }
+
+    void* noNext = null;
+    VkMemoryAllocateInfo allocation(SType: VkStructureType.VkStructureTypeMemoryAllocateInfo, PNext: noNext, AllocationSize: requirements.Size, MemoryTypeIndex: memoryType);
+    var nint memoryAddress = 0;
+    if (AllocateMemory(device, &allocation, null, &memoryAddress) != VkResult.VkSuccess || memoryAddress == 0)
+    {
+        DestroyBuffer(device, buffer, null);
+        return 13;
+    }
+
+    void* memory = (void*)memoryAddress;
+    var int result = 14;
+    if (BindBufferMemory(device, buffer, memory, 0UL) == VkResult.VkSuccess)
+    {
+        result = CheckMappedBytes(device, memory);
+    }
+
+    DestroyBuffer(device, buffer, null);
+    FreeMemory(device, memory, null);
+    return result;
+}
+
+unsafe int CheckMappedBytes(void* device, void* memory)
+{
+    var nint address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 15;
+    }
+
+    char* expected = (char*)"CVLO";
+    memcpy((void*)address, (void*)expected, (nuint)4);
+    UnmapMemory(device, memory);
+
+    address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 16;
+    }
+
+    val valid = memcmp((void*)address, (void*)expected, (nuint)4) == 0;
+    UnmapMemory(device, memory);
+
+    if (!valid)
+    {
+        return 17;
+    }
+
+    return 0;
+}
+
+unsafe int CheckDevice(void* physicalDevice)
+{
+    if (sizeof<VkDeviceQueueCreateInfo>() != 40 || sizeof<VkDeviceCreateInfo>() != 72 ||
+        sizeof<VkQueueFamilyProperties>() != 24 || sizeof<VkPhysicalDeviceFeatures>() != 220)
+    {
+        return 6;
+    }
+
+    // Request just the first family. The software ICD used by this test
+    // provides a usable first family; no raw-pointer indexing is required.
+    var uint familyCount = 1;
+    VkExtent3D extent(Width: 0U, Height: 0U, Depth: 0U);
+    var VkQueueFamilyProperties family(QueueFlags: 0U, QueueCount: 0U, TimestampValidBits: 0U, MinImageTransferGranularity: extent);
+    GetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, &family);
+    if (familyCount != 1 || family.QueueCount == 0)
+    {
+        return 7;
+    }
+
+    void* noNext = null;
+    nint* noNames = null;
+    VkPhysicalDeviceFeatures* noFeatures = null;
+    uint zero = 0;
+    uint one = 1;
+    var float priority = 1.0f;
+    float* priorityAddress = &priority;
+    VkDeviceQueueCreateInfo queueInfo(SType: VkStructureType.VkStructureTypeDeviceQueueCreateInfo, PNext: noNext, Flags: zero, QueueFamilyIndex: zero, QueueCount: one, PQueuePriorities: priorityAddress);
+    VkDeviceQueueCreateInfo* queueInfoAddress = &queueInfo;
+    VkDeviceCreateInfo createInfo(SType: VkStructureType.VkStructureTypeDeviceCreateInfo, PNext: noNext, Flags: zero, QueueCreateInfoCount: one, PQueueCreateInfos: queueInfoAddress, EnabledLayerCount: zero, PpEnabledLayerNames: noNames, EnabledExtensionCount: zero, PpEnabledExtensionNames: noNames, PEnabledFeatures: noFeatures);
+    var nint deviceAddress = 0;
+    if (CreateDevice(physicalDevice, &createInfo, null, &deviceAddress) != VkResult.VkSuccess || deviceAddress == 0)
+    {
+        return 8;
+    }
+
+    void* device = (void*)deviceAddress;
+    var nint queueAddress = 0;
+    GetDeviceQueue(device, 0, 0, &queueAddress);
+    val procedure = GetDeviceProcAddr(device, (char*)"vkDeviceWaitIdle");
+    val result = DeviceWaitIdle(device);
+    if (queueAddress == 0 || procedure == null || result != VkResult.VkSuccess)
+    {
+        DestroyDevice(device, null);
+        return 9;
+    }
+
+    val bufferResult = CheckBuffer(physicalDevice, device);
+    DestroyDevice(device, null);
+    return bufferResult;
+}
+
+unsafe int Main()
+{
+    void* noNext = null;
+    VkApplicationInfo* noApplication = null;
+    nint* noNames = null;
+    uint zero = 0;
+    VkInstanceCreateInfo createInfo(SType: VkStructureType.VkStructureTypeInstanceCreateInfo, PNext: noNext, Flags: zero, PApplicationInfo: noApplication, EnabledLayerCount: zero, PpEnabledLayerNames: noNames, EnabledExtensionCount: zero, PpEnabledExtensionNames: noNames);
+    var nint instanceAddress = 0;
+    if (CreateInstance(&createInfo, null, &instanceAddress) != VkResult.VkSuccess || instanceAddress == 0)
+    {
+        return 1;
+    }
+
+    void* instance = (void*)instanceAddress;
+    var uint count = 1;
+    var nint physicalDeviceAddress = 0;
+    val result = EnumeratePhysicalDevices(instance, &count, &physicalDeviceAddress);
+    if ((result != VkResult.VkSuccess && result != VkResult.VkIncomplete) || count != 1 || physicalDeviceAddress == 0)
+    {
+        DestroyInstance(instance, null);
+        return 2;
+    }
+
+    val deviceResult = CheckDevice((void*)physicalDeviceAddress);
+    DestroyInstance(instance, null);
+    return deviceResult;
+}
