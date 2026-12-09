@@ -162,6 +162,7 @@ jobs:
           curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/2cd90f9d20df57eac214c148f3aed885372ddcfe/registry/vk.xml -o "$work/vk.xml"
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/vk.xml" --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --namespace Vulkan --library vulkan --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
+          clang -std=c11 -fsyntax-only tests/fixtures/interop/vulkan_layout.c
           cp tests/fixtures/interop/Vulkan.cvl "$work/app/Main.cvl"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
