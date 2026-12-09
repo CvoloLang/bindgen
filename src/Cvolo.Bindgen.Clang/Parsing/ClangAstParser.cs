@@ -68,8 +68,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
         if (_previewLayout)
         {
-            resolved = await NativeRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _layoutProbeRecords, diagnostics, cancellationToken);
-            resolved = NativeRecordLayoutPreview.Select(resolved, _layoutProbeRecords, diagnostics);
+            resolved = await NativeRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _syntheticRecordNames, _layoutProbeRecords, diagnostics, cancellationToken);
+            resolved = NativeRecordLayoutPreview.Select(resolved, diagnostics);
             resolved = OpaqueRecordsWithUnsupportedEmbeddedLayouts(resolved, diagnostics);
         }
 
@@ -574,11 +574,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
 
         var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
-        // Only probe records with a complete, directly nameable member list.
-        // Synthetic nested tags, promoted anonymous fields and bitfields need
-        // a different native designator strategy.
-        if (_previewLayout && complete && !hasUnsupportedLayout &&
-            !_syntheticRecordNames.Contains(name!) && fields.Count > 0 &&
+        // Named member designators are required, but the enclosing type
+        // itself may be anonymous and reachable through a named field.
+        if (_previewLayout && complete && !hasUnsupportedLayout && fields.Count > 0 &&
             fields.All(field => !field.IsAnonymous))
         {
             _layoutProbeRecords.Add(name!);

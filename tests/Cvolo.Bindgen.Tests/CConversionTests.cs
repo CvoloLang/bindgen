@@ -334,6 +334,78 @@ public sealed class CConversionTests
             diagnostic.Message.Contains("'unsupported'"));
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task MeasuresAnonymousTypesThroughNamedFieldDesignators(string target)
+    {
+        var result = await GenerateAsync("Records", "anonymous_layout_facts.h", target, previewLayout: true);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        void AssertMeasured(NativeRecordLayout? layout, long size, long alignment, params NativeFieldLayout[] fields)
+        {
+            Assert.NotNull(layout);
+            Assert.Equal(size, layout.Size);
+            Assert.Equal(alignment, layout.Alignment);
+            Assert.Equal(fields, layout.Fields.ToArray());
+        }
+
+        var envelope = model.Find<StructDeclaration>("envelope")!;
+        var payload = model.Find<StructDeclaration>("envelope_payload_record")!;
+        var items = model.Find<UnionDeclaration>("envelope_items_record")!;
+        var pointer = model.Find<StructDeclaration>("envelope_pointer_record")!;
+        var inner = model.Find<StructDeclaration>("envelope_pointer_record_inner_record")!;
+        var box = model.Find<StructDeclaration>("box")!;
+        var point = model.Find<StructDeclaration>("box_point_record")!;
+
+        foreach (var record in new[] { envelope, payload, pointer, inner, box, point })
+        {
+            Assert.False(record.IsOpaque);
+            Assert.NotNull(record.PreviewLayout);
+        }
+
+        Assert.False(items.IsOpaque);
+        Assert.Equal(new NativeLayoutDirective(1, Size: 5), payload.PreviewLayout);
+        Assert.Equal(new NativeLayoutDirective(Align: 8, Size: 8), items.PreviewLayout);
+        AssertMeasured(payload.NativeLayout, 5, 1,
+            new NativeFieldLayout("kind", 0, 1, 1), new NativeFieldLayout("value", 1, 4, 4));
+        AssertMeasured(items.NativeLayout, 8, 8,
+            new NativeFieldLayout("integer", 0, 4, 4), new NativeFieldLayout("real", 0, 4, 4));
+        AssertMeasured(pointer.NativeLayout, 8, 4,
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("inner", 4, 4, 4));
+        AssertMeasured(inner.NativeLayout, 4, 4, new NativeFieldLayout("value", 0, 4, 4));
+        AssertMeasured(point.NativeLayout, 8, 4,
+            new NativeFieldLayout("x", 0, 4, 4), new NativeFieldLayout("y", 4, 4, 4));
+        AssertMeasured(box.NativeLayout, 8, 4, new NativeFieldLayout("point", 0, 8, 4));
+        AssertMeasured(envelope.NativeLayout, 64, 8,
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("payload", 1, 5, 1),
+            new NativeFieldLayout("items", 8, 48, 8), new NativeFieldLayout("pointer", 56, 8, 8));
+
+        var hidden = model.Find<StructDeclaration>("hidden")!;
+        Assert.True(hidden.IsOpaque);
+        Assert.Null(hidden.NativeLayout);
+        Assert.True(model.Find<UnionDeclaration>("hidden_anonymous_1_record")!.IsOpaque);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains("'hidden'"));
+
+        var types = GetOutput(result, "Types").Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("[Layout(Pack = 1, Size = 5)]\npublic struct EnvelopePayloadRecord", types);
+        Assert.Contains("[Layout(Align = 8, Size = 8)]\npublic unsafe union EnvelopeItemsRecord", types);
+        Assert.Contains("EnvelopeItemsRecord[3][2] Items;", types);
+        Assert.Contains("EnvelopePointerRecord* Pointer;", types);
+        Assert.Contains("BoxPointRecord Point;", types);
+        Assert.DoesNotContain("__typeof__", types);
+        Assert.DoesNotContain("struct Hidden\n", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseEnvelope(Envelope* value)", native);
+        Assert.Contains("UseBox(Box* value)", native);
+        Assert.Contains("UseHidden(void* value)", native);
+        Assert.DoesNotContain(model.Metadata.Keys, key => key.StartsWith("abi.aggregate.verified.", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task PreservesStorageOfAnonymousAggregateMembers()
     {

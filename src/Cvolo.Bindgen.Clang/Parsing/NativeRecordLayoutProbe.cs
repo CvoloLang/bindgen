@@ -5,6 +5,7 @@ using Cvolo.Bindgen.Clang.Preprocessor;
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Pipeline;
 
 namespace Cvolo.Bindgen.Clang.Parsing;
@@ -23,12 +24,13 @@ internal static class NativeRecordLayoutProbe
     /// Missing evidence leaves the source model unchanged; these facts never
     /// establish Cvolo storage compatibility or admit by-value native calls.
     /// </summary>
-    public static async Task<BindingModel> ReadAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> eligible, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+    public static async Task<BindingModel> ReadAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> syntheticNames, IReadOnlySet<string> eligible, DiagnosticBag diagnostics, CancellationToken cancellationToken)
     {
+        var probeSpellings = BuildProbeSpellings(model, spellings, syntheticNames);
         var candidates = new List<Candidate>();
         foreach (var declaration in model.Declarations)
         {
-            if (!eligible.Contains(declaration.NativeName) || !spellings.TryGetValue(declaration.NativeName, out var spelling))
+            if (!eligible.Contains(declaration.NativeName) || !probeSpellings.TryGetValue(declaration.NativeName, out var spelling))
                 continue;
 
             IReadOnlyList<Field>? fields = declaration switch
@@ -111,6 +113,65 @@ internal static class NativeRecordLayoutProbe
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// Discovers actual C type designators for synthetic record declarations.
+    /// A named field can identify its anonymous type through typeof, even
+    /// when the field stores an array or pointer. Keep these designators
+    /// local to the storage probe; they are not new native typedef names.
+    /// </summary>
+    private static Dictionary<string, string> BuildProbeSpellings(BindingModel model, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> syntheticNames)
+    {
+        var result = new Dictionary<string, string>(spellings, StringComparer.Ordinal);
+        var records = model.Declarations
+            .Where(declaration => declaration is StructDeclaration or UnionDeclaration)
+            .ToLookup(declaration => declaration.NativeName, StringComparer.Ordinal);
+        var pending = new Queue<string>(result.Keys);
+        while (pending.TryDequeue(out var owner))
+        {
+            foreach (var record in records[owner])
+            {
+                var fields = record switch
+                {
+                    StructDeclaration structure => structure.Fields,
+                    UnionDeclaration union => union.Fields,
+                    _ => throw new InvalidOperationException("Expected a native record.")
+                };
+
+                foreach (var field in fields)
+                {
+                    if (field.IsAnonymous)
+                        continue;
+
+                    var expression = $"(({result[owner]}*)0)->{field.Name}";
+                    var type = field.Type;
+                    while (type is ArrayType or PointerType)
+                    {
+                        if (type is ArrayType array)
+                        {
+                            expression = $"({expression})[0]";
+                            type = array.ElementType;
+                        }
+                        else if (type is PointerType pointer)
+                        {
+                            expression = $"*({expression})";
+                            type = pointer.ElementType;
+                        }
+                    }
+
+                    if (type is not NamedType named || !syntheticNames.Contains(named.Name))
+                        continue;
+
+                    // Repeated fields of one anonymous declaration reuse the
+                    // first designator. The queue also handles deeper nesting.
+                    if (result.TryAdd(named.Name, $"__typeof__({expression})"))
+                        pending.Enqueue(named.Name);
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <summary>

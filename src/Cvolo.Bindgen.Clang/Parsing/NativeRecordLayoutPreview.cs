@@ -11,7 +11,7 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 /// </summary>
 internal static class NativeRecordLayoutPreview
 {
-    public static BindingModel Select(BindingModel model, IReadOnlySet<string> eligible, DiagnosticBag diagnostics)
+    public static BindingModel Select(BindingModel model, DiagnosticBag diagnostics)
     {
         var selected = new BindingModel(model.SourceName, model.SourceKind);
         foreach (var (key, value) in model.Metadata)
@@ -28,7 +28,7 @@ internal static class NativeRecordLayoutPreview
                     var custom = record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null ||
                         record.Fields.Any(field => field.HasLayoutAttributes);
                     var directive = Choose(record.NativeLayout, record.IsPacked, custom, isUnion: false);
-                    var opaque = directive is null && (custom || eligible.Contains(record.NativeName));
+                    var opaque = directive is null;
                     if (opaque)
                         ReportUnavailable(record, diagnostics);
 
@@ -39,7 +39,7 @@ internal static class NativeRecordLayoutPreview
                 {
                     var custom = union.IsPacked || union.HasPragmaPacking || union.ExplicitAlignment is not null;
                     var directive = Choose(union.NativeLayout, union.IsPacked, custom, isUnion: true);
-                    var opaque = directive is null && (custom || eligible.Contains(union.NativeName));
+                    var opaque = directive is null;
                     if (opaque)
                         ReportUnavailable(union, diagnostics);
 
