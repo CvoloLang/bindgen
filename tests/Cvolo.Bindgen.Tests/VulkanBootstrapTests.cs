@@ -82,6 +82,45 @@ public sealed class VulkanBootstrapTests : IDisposable
         Assert.Contains("[ImportName(\"vkGetDeviceProcAddr\")]", native);
     }
 
+    [Fact]
+    public async Task BufferProfilePreservesHandleIndirectionAndMemoryWidths()
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request with { Profile = "buffer" }, writeOutput: false);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+
+        var model = result.Model!;
+        Assert.Equal(21, model.Functions.Count());
+        Assert.True(model.Find<StructDeclaration>("VkBuffer")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("VkDeviceMemory")!.IsOpaque);
+        var bind = model.Find<FunctionDeclaration>("vkBindBufferMemory")!;
+        Assert.Equal(new PointerType(new NamedType("VkBuffer")), bind.Parameters[1].Type);
+        Assert.Equal(new PointerType(new NamedType("VkDeviceMemory")), bind.Parameters[2].Type);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.ULongLong), bind.Parameters[3].Type);
+
+        var properties = model.Find<StructDeclaration>("VkPhysicalDeviceMemoryProperties")!;
+        Assert.Equal(new ArrayType(new NamedType("VkMemoryType"), 32), properties.Fields.Single(field => field.Name == "memoryTypes").Type);
+        Assert.Contains(model.Constants, constant => constant.NativeName == "VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT" &&
+            constant.Value == "2" && constant.Type == new PrimitiveType(PrimitiveKind.UInt));
+
+        var native = result.Output!.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
+        Assert.Contains("int BindBufferMemory(void* device, void* buffer, void* memory, ulong memoryOffset)", native);
+        Assert.Contains("int MapMemory(void* device, void* memory, ulong offset, ulong size, uint flags, nint* ppData)", native);
+    }
+
+    [Fact]
+    public async Task RejectsMissingBufferFlag()
+    {
+        var request = await CreateRequestAsync();
+        var xml = await File.ReadAllTextAsync(request.InputPath);
+        await File.WriteAllTextAsync(request.InputPath, xml.Replace("VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT", "VK_UNKNOWN_BIT", StringComparison.Ordinal));
+
+        var result = await CreatePipeline().RunAsync(request with { Profile = "buffer" }, writeOutput: false);
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT"));
+    }
+
     [Theory]
     [InlineData(null, "1.0", "x86_64-unknown-linux-gnu", null)]
     [InlineData("core", "1.0", "x86_64-unknown-linux-gnu", null)]
@@ -165,6 +204,28 @@ public sealed class VulkanBootstrapTests : IDisposable
                 <type category="struct" name="VkQueueFamilyProperties">
                   <member><type>VkExtent3D</type> <name>minImageTransferGranularity</name></member>
                 </type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkBuffer</name>)</type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkDeviceMemory</name>)</type>
+                <type category="basetype">typedef <type>uint64_t</type> <name>VkDeviceSize</name>;</type>
+                <type category="bitmask">typedef <type>VkFlags</type> <name>VkMemoryMapFlags</name>;</type>
+                <type category="struct" name="VkBufferCreateInfo">
+                  <member><type>VkDeviceSize</type> <name>size</name></member>
+                  <member><type>VkSharingMode</type> <name>sharingMode</name></member>
+                </type>
+                <type category="struct" name="VkMemoryAllocateInfo">
+                  <member><type>VkDeviceSize</type> <name>allocationSize</name></member>
+                </type>
+                <type category="struct" name="VkMemoryRequirements">
+                  <member><type>VkDeviceSize</type> <name>size</name></member>
+                </type>
+                <type category="struct" name="VkMemoryType">
+                  <member><type>VkFlags</type> <name>propertyFlags</name></member>
+                  <member><type>uint32_t</type> <name>heapIndex</name></member>
+                </type>
+                <type category="struct" name="VkPhysicalDeviceMemoryProperties">
+                  <member><type>VkMemoryType</type> <name>memoryTypes</name>[<enum>VK_MAX_MEMORY_TYPES</enum>]</member>
+                </type>
+                <type category="enum" name="VkSharingMode"/>
                 <type category="enum" name="VkResult"/>
                 <type category="enum" name="VkStructureType"/>
                 <type category="funcpointer">typedef void (VKAPI_PTR *<name>PFN_vkVoidFunction</name>)(void);</type>
@@ -190,6 +251,18 @@ public sealed class VulkanBootstrapTests : IDisposable
               </types>
               <enums name="API Constants">
                 <enum name="VK_MAX_EXTENSION_NAME_SIZE" value="256"/>
+                <enum name="VK_MAX_MEMORY_TYPES" value="32"/>
+              </enums>
+              <enums name="VkSharingMode" type="enum">
+                <enum name="VK_SHARING_MODE_EXCLUSIVE" value="0"/>
+                <enum name="VK_SHARING_MODE_CONCURRENT" value="1"/>
+              </enums>
+              <enums name="VkBufferUsageFlagBits" type="bitmask">
+                <enum name="VK_BUFFER_USAGE_TRANSFER_SRC_BIT" bitpos="0"/>
+              </enums>
+              <enums name="VkMemoryPropertyFlagBits" type="bitmask">
+                <enum name="VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT" bitpos="1"/>
+                <enum name="VK_MEMORY_PROPERTY_HOST_COHERENT_BIT" bitpos="2"/>
               </enums>
               <enums name="VkResult" type="enum">
                 <enum name="VK_SUCCESS" value="0"/>
@@ -270,6 +343,64 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <proto><type>VkResult</type> <name>vkDeviceWaitIdle</name></proto>
                   <param><type>VkDevice</type> <name>device</name></param>
                 </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkGetPhysicalDeviceMemoryProperties</name></proto>
+                  <param><type>VkPhysicalDevice</type> <name>physicalDevice</name></param>
+                  <param><type>VkPhysicalDeviceMemoryProperties</type>* <name>pMemoryProperties</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateBuffer</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkBufferCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param><type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkBuffer</type>* <name>pBuffer</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyBuffer</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkBuffer</type> <name>buffer</name></param>
+                  <param><type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkGetBufferMemoryRequirements</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkBuffer</type> <name>buffer</name></param>
+                  <param><type>VkMemoryRequirements</type>* <name>pMemoryRequirements</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkAllocateMemory</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkMemoryAllocateInfo</type>* <name>pAllocateInfo</name></param>
+                  <param><type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkDeviceMemory</type>* <name>pMemory</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkFreeMemory</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkDeviceMemory</type> <name>memory</name></param>
+                  <param><type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkBindBufferMemory</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkBuffer</type> <name>buffer</name></param>
+                  <param><type>VkDeviceMemory</type> <name>memory</name></param>
+                  <param><type>VkDeviceSize</type> <name>memoryOffset</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkMapMemory</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkDeviceMemory</type> <name>memory</name></param>
+                  <param><type>VkDeviceSize</type> <name>offset</name></param>
+                  <param><type>VkDeviceSize</type> <name>size</name></param>
+                  <param><type>VkMemoryMapFlags</type> <name>flags</name></param>
+                  <param><type>void</type>** <name>ppData</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkUnmapMemory</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkDeviceMemory</type> <name>memory</name></param>
+                </command>
               </commands>
               <feature api="vulkan,vulkansc" number="1.0">
                 <require>
@@ -285,6 +416,15 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <command name="vkGetDeviceQueue"/>
                   <command name="vkGetDeviceProcAddr"/>
                   <command name="vkDeviceWaitIdle"/>
+                  <command name="vkGetPhysicalDeviceMemoryProperties"/>
+                  <command name="vkCreateBuffer"/>
+                  <command name="vkDestroyBuffer"/>
+                  <command name="vkGetBufferMemoryRequirements"/>
+                  <command name="vkAllocateMemory"/>
+                  <command name="vkFreeMemory"/>
+                  <command name="vkBindBufferMemory"/>
+                  <command name="vkMapMemory"/>
+                  <command name="vkUnmapMemory"/>
                 </require>
               </feature>
             </registry>
