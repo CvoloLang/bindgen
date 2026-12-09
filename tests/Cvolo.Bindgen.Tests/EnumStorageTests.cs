@@ -80,4 +80,40 @@ public sealed class EnumStorageTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task AnonymousTagNamesAreNotReplacedByReferencingTypedefs()
+    {
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-tag-test-").FullName;
+        try
+        {
+            var input = Path.Combine(directory, "tags.h");
+            await File.WriteAllTextAsync(input, """
+                typedef enum { RESULT_OK = 0, RESULT_ERROR = -1 } result;
+                typedef result (*result_callback)(void);
+                typedef result result_alias;
+                typedef struct { int value; } data;
+                typedef data* data_pointer;
+                typedef data data_alias;
+                result_alias read_result(result_callback callback);
+                void use_data(data_pointer pointer);
+                """);
+
+            var request = new BindingRequest { InputPath = input, OutputDirectory = directory, Target = "x86_64-unknown-linux-gnu" };
+            var diagnostics = new DiagnosticBag();
+            var model = await new ClangBindingSource().ReadAsync(request, diagnostics);
+
+            Assert.Equal("result", Assert.Single(model.Enums).NativeName);
+            Assert.Equal("data", Assert.Single(model.Structs).NativeName);
+            Assert.Equal(new NamedType("result"), Assert.Single(model.Callbacks).ReturnType);
+            Assert.Equal(new NamedType("result"), model.Find<AliasDeclaration>("result_alias")!.TargetType);
+            Assert.Equal(new PointerType(new NamedType("data")), model.Find<AliasDeclaration>("data_pointer")!.TargetType);
+            Assert.Equal(new NamedType("data"), model.Find<AliasDeclaration>("data_alias")!.TargetType);
+            Assert.False(diagnostics.HasErrors);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

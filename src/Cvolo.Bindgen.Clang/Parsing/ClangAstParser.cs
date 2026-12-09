@@ -200,7 +200,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             if (!node.TryGetProperty("inner", out var inner) || inner.ValueKind != JsonValueKind.Array)
                 continue;
 
-            foreach (var descendant in EnumerateDescendants(inner))
+            foreach (var descendant in EnumerateDirectTagTypes(inner))
             {
                 if (!TryGetTagReference(descendant, out var tag))
                     continue;
@@ -211,7 +211,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 // type name. Named tags must retain their original name so an
                 // alias typedef (e.g. typedef enum foo bar) stays an alias.
                 if (string.IsNullOrWhiteSpace(GetString(tag, "name")))
-                    _anonymousNames[id!] = typedefName!;
+                    _anonymousNames.TryAdd(id!, typedefName!);
             }
         }
     }
@@ -455,7 +455,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         // Also accept the older Clang `decl` reference under EnumType/RecordType.
         if (node.TryGetProperty("inner", out var typedefChildren) && typedefChildren.ValueKind == JsonValueKind.Array)
         {
-            foreach (var child in EnumerateDescendants(typedefChildren))
+            foreach (var child in EnumerateDirectTagTypes(typedefChildren))
             {
                 if (!TryGetTagReference(child, out var tag))
                     continue;
@@ -465,10 +465,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
                 if (_enumNodes.TryGetValue(tagId!, out var enumNode))
                 {
-                    var originalName = GetString(enumNode, "name");
-                    var nativeName = string.IsNullOrWhiteSpace(originalName) ? name! : originalName!;
-                    if (string.IsNullOrWhiteSpace(originalName))
-                        _anonymousNames[tagId!] = name!;
+                    var nativeName = GetString(enumNode, "name");
+                    if (string.IsNullOrWhiteSpace(nativeName) && !_anonymousNames.TryGetValue(tagId!, out nativeName))
+                        continue;
                     if (!model.Enums.Any(e => e.NativeName == nativeName))
                         ParseEnum(enumNode, model);
                     break;
@@ -476,10 +475,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
                 if (_recordNodes.TryGetValue(tagId!, out var recordNode))
                 {
-                    var originalName = GetString(recordNode, "name");
-                    var nativeName = string.IsNullOrWhiteSpace(originalName) ? name! : originalName!;
-                    if (string.IsNullOrWhiteSpace(originalName))
-                        _anonymousNames[tagId!] = name!;
+                    var nativeName = GetString(recordNode, "name");
+                    if (string.IsNullOrWhiteSpace(nativeName) && !_anonymousNames.TryGetValue(tagId!, out nativeName))
+                        continue;
                     if (!model.Structs.Any(s => s.NativeName == nativeName) &&
                         !model.Unions.Any(u => u.NativeName == nativeName))
                         ParseRecord(recordNode, model);
@@ -504,6 +502,31 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             Documentation = ExtractDocumentation(node),
             Location = GetLocation(node)
         });
+    }
+
+    /// <summary>
+    /// Visits only the type nodes of a direct tag typedef. Descending into
+    /// pointer, function or existing typedef nodes would incorrectly treat
+    /// referenced anonymous tags as declarations owned by the new alias.
+    /// </summary>
+    private static IEnumerable<JsonElement> EnumerateDirectTagTypes(JsonElement nodes)
+    {
+        foreach (var node in nodes.EnumerateArray())
+        {
+            var kind = GetString(node, "kind");
+            if (kind is not ("ElaboratedType" or "EnumType" or "RecordType" or "AttributedType" or "ParenType" or "QualType"))
+                continue;
+
+            yield return node;
+
+            if (node.TryGetProperty("inner", out var children) && children.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var child in EnumerateDirectTagTypes(children))
+                {
+                    yield return child;
+                }
+            }
+        }
     }
 
     private static bool TryGetTagReference(JsonElement node, out JsonElement tag)
