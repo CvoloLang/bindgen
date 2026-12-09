@@ -20,6 +20,19 @@ struct pragma_record
     unsigned char tag;
     int value;
 };
+union pragma_union
+{
+    unsigned char tag;
+    int value;
+};
+#pragma pack(pop)
+
+#pragma pack(push, 4)
+struct pragma_four
+{
+    unsigned char tag;
+    long long value;
+};
 #pragma pack(pop)
 
 struct __attribute__((packed, aligned(8))) packed_aligned_record
@@ -67,6 +80,8 @@ struct incomplete;
 void use_ordinary(struct ordinary* value);
 void use_packed(struct packed_record* value);
 void use_pragma(struct pragma_record* value);
+void use_pragma_four(struct pragma_four* value);
+void use_pragma_union(union pragma_union* value);
 void use_packed_aligned(struct packed_aligned_record* value);
 void use_outer(struct outer* value);
 void use_array(struct record_array* value);

@@ -69,6 +69,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (_previewLayout)
         {
             resolved = await NativeRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _layoutProbeRecords, diagnostics, cancellationToken);
+            resolved = NativeRecordLayoutPreview.Select(resolved, _layoutProbeRecords, diagnostics);
+            resolved = OpaqueRecordsWithUnsupportedEmbeddedLayouts(resolved, diagnostics);
         }
 
         if (!isCpp)
@@ -482,8 +484,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 if (childKind == "MaxFieldAlignmentAttr")
                 {
                     // Clang's JSON AST does not expose the effective packing value.
-                    // Keep the record opaque rather than guessing its field offsets.
-                    // Its actual native layout can still be measured.
+                    // Measure the actual placement before selecting a preview
+                    // directive; the normal alpha path remains opaque.
                     hasUnresolvedPacking = true;
                     continue;
                 }
@@ -577,7 +579,10 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             _layoutProbeRecords.Add(name!);
         }
 
-        hasUnsupportedLayout |= hasUnresolvedPacking;
+        // A numeric pragma cap is not exposed by the AST. In preview mode
+        // permit a candidate only if its measured layout can be reproduced.
+        hasUnsupportedLayout |= hasUnresolvedPacking &&
+            (!_previewLayout || !_layoutProbeRecords.Contains(name!));
 
         // The default path keeps the safe alpha fallback. Only the explicit
         // source preview permits record-wide attributes without SDK proof.
@@ -611,6 +616,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         {
             model.Add(new StructDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
             {
+                HasPragmaPacking = hasUnresolvedPacking,
                 Documentation = ExtractDocumentation(node),
                 Location = GetLocation(node)
             });
@@ -619,6 +625,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         {
             model.Add(new UnionDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
             {
+                HasPragmaPacking = hasUnresolvedPacking,
                 Documentation = ExtractDocumentation(node),
                 Location = GetLocation(node)
             });

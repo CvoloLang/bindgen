@@ -156,7 +156,9 @@ internal static class AggregateAbiVerifier
     /// </summary>
     private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, List<string> checks)
     {
-        if (record.IsOpaque || record.IsPacked || record.ExplicitAlignment is not null || record.Fields.Count == 0)
+        if (record.IsOpaque || record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null ||
+            record.PreviewLayout is { Pack: not null } or { Align: not null } or { Size: not null } ||
+            record.Fields.Count == 0)
             return false;
 
         long offset = 0;

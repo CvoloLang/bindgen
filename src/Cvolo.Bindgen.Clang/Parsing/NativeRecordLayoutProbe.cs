@@ -135,6 +135,9 @@ internal static class NativeRecordLayoutProbe
                 var field = candidate.Fields[j];
                 source.AppendLine($"    {prefix}_{j}_offset = __builtin_offsetof({candidate.Spelling}, {field.Name}),");
                 source.AppendLine($"    {prefix}_{j}_size = sizeof((({candidate.Spelling}*)0)->{field.Name}),");
+                // Measure the type's natural alignment, not the member's
+                // possibly reduced placement alignment in a packed record.
+                source.AppendLine($"    {prefix}_{j}_align = _Alignof(__typeof__((({candidate.Spelling}*)0)->{field.Name})),");
             }
         }
 
@@ -158,10 +161,13 @@ internal static class NativeRecordLayoutProbe
         {
             if (!values.TryGetValue($"{prefix}_{j}_offset", out var offsetValue) || offsetValue is not long offset || offset < 0 ||
                 !values.TryGetValue($"{prefix}_{j}_size", out var fieldSizeValue) || fieldSizeValue is not long fieldSize ||
-                fieldSize <= 0 || offset > size || fieldSize > size - offset)
+                fieldSize <= 0 || offset > size || fieldSize > size - offset ||
+                !values.TryGetValue($"{prefix}_{j}_align", out var fieldAlignValue) ||
+                fieldAlignValue is not long fieldAlignment || fieldAlignment <= 0 ||
+                (fieldAlignment & (fieldAlignment - 1)) != 0)
                 return null;
 
-            fields.Add(new NativeFieldLayout(candidate.Fields[j].Name, offset, fieldSize));
+            fields.Add(new NativeFieldLayout(candidate.Fields[j].Name, offset, fieldSize, fieldAlignment));
         }
 
         return new NativeRecordLayout(size, alignment, fields);

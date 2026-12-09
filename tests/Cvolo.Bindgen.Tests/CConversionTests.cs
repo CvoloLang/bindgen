@@ -786,23 +786,35 @@ public sealed class CConversionTests
         }
 
         AssertLayout(model.Find<StructDeclaration>("ordinary")!.NativeLayout, 8, 4,
-            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 4, 4));
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", 4, 4, 4));
         AssertLayout(model.Find<StructDeclaration>("packed_record")!.NativeLayout, 5, 1,
-            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 1, 4));
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", 1, 4, 4));
         var pragma = model.Find<StructDeclaration>("pragma_record")!;
-        Assert.True(pragma.IsOpaque);
+        Assert.False(pragma.IsOpaque);
+        Assert.True(pragma.HasPragmaPacking);
+        Assert.Equal(new NativeLayoutDirective(2, Size: 6), pragma.PreviewLayout);
         AssertLayout(pragma.NativeLayout, 6, 2,
-            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 2, 4));
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", 2, 4, 4));
         AssertLayout(model.Find<StructDeclaration>("packed_aligned_record")!.NativeLayout, 8, 8,
-            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 1, 4));
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", 1, 4, 4));
         AssertLayout(model.Find<UnionDeclaration>("aligned_union")!.NativeLayout, 16, 16,
-            new NativeFieldLayout("value", 0, 4), new NativeFieldLayout("real", 0, 4));
+            new NativeFieldLayout("value", 0, 4, 4), new NativeFieldLayout("real", 0, 4, 4));
         AssertLayout(model.Find<StructDeclaration>("outer")!.NativeLayout, outerSize, outerAlignment,
-            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", outerOffset, 16));
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", outerOffset, 16, 16));
         AssertLayout(model.Find<StructDeclaration>("native_pair")!.NativeLayout, 16, 8,
-            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 8, 8));
+            new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", 8, 8, 8));
         AssertLayout(model.Find<StructDeclaration>("record_array")!.NativeLayout, 32, 8,
-            new NativeFieldLayout("values", 0, 32));
+            new NativeFieldLayout("values", 0, 32, 8));
+
+        var outer = model.Find<StructDeclaration>("outer")!;
+        Assert.Equal(new NativeLayoutDirective(outerAlignment == 1 ? 1 : null, Size: outerSize), outer.PreviewLayout);
+        var types = GetOutput(result, "Types").Replace("\r\n", "\n", StringComparison.Ordinal);
+        var outerDirective = outerAlignment == 1 ? "[Layout(Pack = 1, Size = 17)]" : "[Layout(Size = 32)]";
+        Assert.Contains(outerDirective + "\npublic struct Outer", types);
+        Assert.Contains("[Layout(Pack = 2, Size = 6)]\npublic struct PragmaRecord", types);
+        Assert.Contains("[Layout(Pack = 4, Size = 12)]\npublic struct PragmaFour", types);
+        Assert.Contains("[Layout(Pack = 2, Size = 4)]\npublic unsafe union PragmaUnion", types);
+        Assert.Contains("UsePragma(PragmaRecord* value)", GetOutput(result, "Native"));
 
         Assert.Null(model.Find<StructDeclaration>("flexible")!.NativeLayout);
         Assert.Null(model.Find<StructDeclaration>("bit_fields")!.NativeLayout);
@@ -832,15 +844,16 @@ public sealed class CConversionTests
 
         Assert.False(model.Find<UnionDeclaration>("packed_union")!.IsOpaque);
         Assert.False(model.Find<UnionDeclaration>("aligned_union")!.IsOpaque);
-        Assert.True(model.Find<StructDeclaration>("pragma_record")!.IsOpaque);
+        Assert.False(model.Find<StructDeclaration>("pragma_record")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("pragma_record")!.HasPragmaPacking);
 
         var types = GetOutput(result, "Types").Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("[Layout]\npublic struct Ordinary", types);
-        Assert.Contains("[Layout(Pack = 1)]\npublic struct PackedRecord", types);
-        Assert.Contains("[Layout(Align = 16)]\npublic struct AlignedRecord", types);
-        Assert.Contains("[Layout(Pack = 1, Align = 8)]\npublic struct PackedAlignedRecord", types);
-        Assert.Contains("[Layout(Pack = 1)]\npublic unsafe union PackedUnion", types);
-        Assert.Contains("[Layout(Align = 16)]\npublic unsafe union AlignedUnion", types);
+        Assert.Contains("[Layout(Pack = 1, Size = 5)]\npublic struct PackedRecord", types);
+        Assert.Contains("[Layout(Align = 16, Size = 16)]\npublic struct AlignedRecord", types);
+        Assert.Contains("[Layout(Pack = 1, Align = 8, Size = 8)]\npublic struct PackedAlignedRecord", types);
+        Assert.Contains("[Layout(Pack = 1, Size = 4)]\npublic unsafe union PackedUnion", types);
+        Assert.Contains("[Layout(Align = 16, Size = 16)]\npublic unsafe union AlignedUnion", types);
         Assert.Contains("PackedRecord Record;", types);
         Assert.Contains("AlignedUnion[2] Values;", types);
         Assert.Contains("PackedRecord* Record;", types);
@@ -852,7 +865,7 @@ public sealed class CConversionTests
         var native = GetOutput(result, "Native");
         Assert.Contains("UsePacked(PackedRecord* value)", native);
         Assert.Contains("UseAlignedUnion(AlignedUnion* value)", native);
-        Assert.Contains("UsePragma(void* value)", native);
+        Assert.Contains("UsePragma(PragmaRecord* value)", native);
 
         foreach (var name in new[] { "get_packed", "get_aligned_union" })
         {

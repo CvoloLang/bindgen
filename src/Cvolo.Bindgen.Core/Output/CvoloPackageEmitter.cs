@@ -134,21 +134,23 @@ public sealed partial class CvoloPackageEmitter
 
         // A default Layout directive selects sequential order under INC 11.9,
         // rather than the compiler's automatic layout optimization.
-        void EmitRecordLayout(bool packed, int? alignment)
+        void EmitRecordLayout(bool packed, int? alignment, bool pragmaPacking, NativeLayoutDirective? directive)
         {
             if (!previewLayout)
             {
-                if (packed || alignment is not null)
+                if (packed || alignment is not null || pragmaPacking)
                     diagnostics.Error(DiagnosticIds.UnsupportedLayout, "Custom native record layout requires explicit preview mode.");
 
                 return;
             }
 
             var arguments = new List<string>();
-            if (packed)
-                arguments.Add("Pack = 1");
-            if (alignment is int value)
-                arguments.Add($"Align = {value.ToString(CultureInfo.InvariantCulture)}");
+            if (directive?.Pack is long pack)
+                arguments.Add($"Pack = {pack.ToString(CultureInfo.InvariantCulture)}");
+            if (directive?.Align is long align)
+                arguments.Add($"Align = {align.ToString(CultureInfo.InvariantCulture)}");
+            if (directive?.Size is long size)
+                arguments.Add($"Size = {size.ToString(CultureInfo.InvariantCulture)}");
 
             writer.Line(arguments.Count == 0 ? "[Layout]" : $"[Layout({string.Join(", ", arguments)})]");
         }
@@ -181,7 +183,7 @@ public sealed partial class CvoloPackageEmitter
             }
 
             writer.Documentation(record.Documentation, $"Native struct {record.NativeName}.");
-            EmitRecordLayout(record.IsPacked, record.ExplicitAlignment);
+            EmitRecordLayout(record.IsPacked, record.ExplicitAlignment, record.HasPragmaPacking, record.PreviewLayout);
             var mappedFields = record.Fields
                 .Select(field => (Field: field, Type: profile.TypeMapper.Map(field.Type, model, TypeUsage.Field, diagnostics)))
                 .ToArray();
@@ -205,7 +207,7 @@ public sealed partial class CvoloPackageEmitter
             }
 
             writer.Documentation(union.Documentation, $"Native union {union.NativeName}.");
-            EmitRecordLayout(union.IsPacked, union.ExplicitAlignment);
+            EmitRecordLayout(union.IsPacked, union.ExplicitAlignment, union.HasPragmaPacking, union.PreviewLayout);
             writer.Line($"{typeVisibility.Visibility(union)} unsafe union {profile.Naming.Type(union)}");
             writer.Line("{");
             foreach (var field in union.Fields)

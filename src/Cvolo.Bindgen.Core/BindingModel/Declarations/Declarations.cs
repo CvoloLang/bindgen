@@ -17,13 +17,19 @@ public sealed record EnumValue(string Name, string? Value);
 /// <summary>
 /// Native field storage facts measured by the source compiler, in bytes.
 /// </summary>
-public sealed record NativeFieldLayout(string Name, long Offset, long Size);
+public sealed record NativeFieldLayout(string Name, long Offset, long Size, long? NaturalAlignment = null);
 
 /// <summary>
 /// Native record storage facts for the input compilation target.
 /// This is not proof of matching Cvolo storage or native call transport.
 /// </summary>
 public sealed record NativeRecordLayout(long Size, long Alignment, IReadOnlyList<NativeFieldLayout> Fields);
+
+/// <summary>
+/// A sequential INC 11.9 directive selected against native measurements.
+/// It remains a source preview until a supporting Cvolo SDK verifies it.
+/// </summary>
+public sealed record NativeLayoutDirective(long? Pack = null, long? Align = null, long? Size = null);
 
 public sealed record FunctionDeclaration(
     string Name,
@@ -40,6 +46,13 @@ public sealed record StructDeclaration(
     int? ExplicitAlignment = null) : BindingDeclaration(Name)
 {
     public NativeRecordLayout? NativeLayout { get; init; }
+
+    /// <summary>
+    /// Clang reports a maximum field alignment attribute without its numeric cap.
+    /// </summary>
+    public bool HasPragmaPacking { get; init; }
+
+    public NativeLayoutDirective? PreviewLayout { get; init; }
 }
 
 public sealed record UnionDeclaration(
@@ -50,6 +63,13 @@ public sealed record UnionDeclaration(
     int? ExplicitAlignment = null) : BindingDeclaration(Name)
 {
     public NativeRecordLayout? NativeLayout { get; init; }
+
+    /// <summary>
+    /// Clang reports a maximum field alignment attribute without its numeric cap.
+    /// </summary>
+    public bool HasPragmaPacking { get; init; }
+
+    public NativeLayoutDirective? PreviewLayout { get; init; }
 }
 
 public sealed record EnumDeclaration(
