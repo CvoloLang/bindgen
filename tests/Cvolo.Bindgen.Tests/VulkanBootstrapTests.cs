@@ -91,6 +91,7 @@ public sealed class VulkanBootstrapTests : IDisposable
 
         var model = result.Model!;
         Assert.Equal(21, model.Functions.Count());
+        Assert.Null(model.Find<FunctionDeclaration>("vkQueueSubmit"));
         Assert.True(model.Find<StructDeclaration>("VkBuffer")!.IsOpaque);
         Assert.True(model.Find<StructDeclaration>("VkDeviceMemory")!.IsOpaque);
         var bind = model.Find<FunctionDeclaration>("vkBindBufferMemory")!;
@@ -106,6 +107,49 @@ public sealed class VulkanBootstrapTests : IDisposable
         var native = result.Output!.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
         Assert.Contains("int BindBufferMemory(void* device, void* buffer, void* memory, ulong memoryOffset)", native);
         Assert.Contains("int MapMemory(void* device, void* memory, ulong offset, ulong size, uint flags, nint* ppData)", native);
+    }
+
+    [Fact]
+    public async Task CommandsProfilePreservesSubmissionAndBarrierAbi()
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request with { Profile = "commands" }, writeOutput: false);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+
+        var model = result.Model!;
+        Assert.Equal(31, model.Functions.Count());
+        Assert.True(model.Find<StructDeclaration>("VkCommandPool")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("VkCommandBuffer")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("VkFence")!.IsOpaque);
+
+        var submit = model.Find<StructDeclaration>("VkSubmitInfo")!;
+        Assert.Equal(new PointerType(new PointerType(new NamedType("VkCommandBuffer")), true), submit.Fields.Single(field => field.Name == "pCommandBuffers").Type);
+        var barrier = model.Find<StructDeclaration>("VkMemoryBarrier")!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.UInt), barrier.Fields.Single(field => field.Name == "srcAccessMask").Type);
+        Assert.Equal(new NamedType("VkImageSubresourceRange"), model.Find<StructDeclaration>("VkImageMemoryBarrier")!.Fields.Single(field => field.Name == "subresourceRange").Type);
+        Assert.Contains(model.Constants, constant => constant.NativeName == "VK_ACCESS_HOST_READ_BIT" &&
+            constant.Value == "8192" && constant.Type == new PrimitiveType(PrimitiveKind.UInt));
+
+        var native = result.Output!.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
+        Assert.Contains("void CmdFillBuffer(void* commandBuffer, void* dstBuffer, ulong dstOffset, ulong size, uint data)", native);
+        Assert.Contains("int QueueSubmit(void* queue, uint submitCount, VkSubmitInfo* pSubmits, void* fence)", native);
+        Assert.Contains("VkMemoryBarrier* pMemoryBarriers", native);
+        Assert.Contains("VkBufferMemoryBarrier* pBufferMemoryBarriers", native);
+        Assert.Contains("VkImageMemoryBarrier* pImageMemoryBarriers", native);
+    }
+
+    [Theory]
+    [InlineData("VK_ACCESS_HOST_READ_BIT", "VK_UNKNOWN_BIT")]
+    [InlineData("<command name=\"vkCmdPipelineBarrier\"/>", "")]
+    public async Task CommandsProfileRejectsMissingSynchronizationDeclarations(string original, string replacement)
+    {
+        var request = await CreateRequestAsync();
+        var xml = await File.ReadAllTextAsync(request.InputPath);
+        await File.WriteAllTextAsync(request.InputPath, xml.Replace(original, replacement, StringComparison.Ordinal));
+
+        var result = await CreatePipeline().RunAsync(request with { Profile = "commands" }, writeOutput: false);
+
+        Assert.False(result.Success);
     }
 
     [Fact]
@@ -226,6 +270,91 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <member><type>VkMemoryType</type> <name>memoryTypes</name>[<enum>VK_MAX_MEMORY_TYPES</enum>]</member>
                 </type>
                 <type category="enum" name="VkSharingMode"/>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkCommandPool</name>)</type>
+                <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkCommandBuffer</name>)</type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkRenderPass</name>)</type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkFramebuffer</name>)</type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkSemaphore</name>)</type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkFence</name>)</type>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkImage</name>)</type>
+                <type category="struct" name="VkCommandPoolCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>uint32_t</type> <name>queueFamilyIndex</name></member>
+                </type>
+                <type category="struct" name="VkCommandBufferAllocateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkCommandPool</type> <name>commandPool</name></member>
+                  <member><type>VkCommandBufferLevel</type> <name>level</name></member>
+                  <member><type>uint32_t</type> <name>commandBufferCount</name></member>
+                </type>
+                <type category="struct" name="VkCommandBufferInheritanceInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkRenderPass</type> <name>renderPass</name></member>
+                  <member><type>uint32_t</type> <name>subpass</name></member>
+                  <member><type>VkFramebuffer</type> <name>framebuffer</name></member>
+                  <member><type>VkBool32</type> <name>occlusionQueryEnable</name></member>
+                  <member><type>VkFlags</type> <name>queryFlags</name></member>
+                  <member><type>VkFlags</type> <name>pipelineStatistics</name></member>
+                </type>
+                <type category="struct" name="VkCommandBufferBeginInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member>const <type>VkCommandBufferInheritanceInfo</type>* <name>pInheritanceInfo</name></member>
+                </type>
+                <type category="struct" name="VkSubmitInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>uint32_t</type> <name>waitSemaphoreCount</name></member>
+                  <member>const <type>VkSemaphore</type>* <name>pWaitSemaphores</name></member>
+                  <member>const <type>VkFlags</type>* <name>pWaitDstStageMask</name></member>
+                  <member><type>uint32_t</type> <name>commandBufferCount</name></member>
+                  <member>const <type>VkCommandBuffer</type>* <name>pCommandBuffers</name></member>
+                  <member><type>uint32_t</type> <name>signalSemaphoreCount</name></member>
+                  <member>const <type>VkSemaphore</type>* <name>pSignalSemaphores</name></member>
+                </type>
+                <type category="struct" name="VkMemoryBarrier">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>srcAccessMask</name></member>
+                  <member><type>VkFlags</type> <name>dstAccessMask</name></member>
+                </type>
+                <type category="struct" name="VkBufferMemoryBarrier">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>srcAccessMask</name></member>
+                  <member><type>VkFlags</type> <name>dstAccessMask</name></member>
+                  <member><type>uint32_t</type> <name>srcQueueFamilyIndex</name></member>
+                  <member><type>uint32_t</type> <name>dstQueueFamilyIndex</name></member>
+                  <member><type>VkBuffer</type> <name>buffer</name></member>
+                  <member><type>VkDeviceSize</type> <name>offset</name></member>
+                  <member><type>VkDeviceSize</type> <name>size</name></member>
+                </type>
+                <type category="struct" name="VkImageSubresourceRange">
+                  <member><type>VkFlags</type> <name>aspectMask</name></member>
+                  <member><type>uint32_t</type> <name>baseMipLevel</name></member>
+                  <member><type>uint32_t</type> <name>levelCount</name></member>
+                  <member><type>uint32_t</type> <name>baseArrayLayer</name></member>
+                  <member><type>uint32_t</type> <name>layerCount</name></member>
+                </type>
+                <type category="struct" name="VkImageMemoryBarrier">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>srcAccessMask</name></member>
+                  <member><type>VkFlags</type> <name>dstAccessMask</name></member>
+                  <member><type>VkImageLayout</type> <name>oldLayout</name></member>
+                  <member><type>VkImageLayout</type> <name>newLayout</name></member>
+                  <member><type>uint32_t</type> <name>srcQueueFamilyIndex</name></member>
+                  <member><type>uint32_t</type> <name>dstQueueFamilyIndex</name></member>
+                  <member><type>VkImage</type> <name>image</name></member>
+                  <member><type>VkImageSubresourceRange</type> <name>subresourceRange</name></member>
+                </type>
+                <type category="enum" name="VkCommandBufferLevel"/>
+                <type category="enum" name="VkImageLayout"/>
                 <type category="enum" name="VkResult"/>
                 <type category="enum" name="VkStructureType"/>
                 <type category="funcpointer">typedef void (VKAPI_PTR *<name>PFN_vkVoidFunction</name>)(void);</type>
@@ -259,10 +388,33 @@ public sealed class VulkanBootstrapTests : IDisposable
               </enums>
               <enums name="VkBufferUsageFlagBits" type="bitmask">
                 <enum name="VK_BUFFER_USAGE_TRANSFER_SRC_BIT" bitpos="0"/>
+                <enum name="VK_BUFFER_USAGE_TRANSFER_DST_BIT" bitpos="1"/>
               </enums>
               <enums name="VkMemoryPropertyFlagBits" type="bitmask">
                 <enum name="VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT" bitpos="1"/>
                 <enum name="VK_MEMORY_PROPERTY_HOST_COHERENT_BIT" bitpos="2"/>
+              </enums>
+              <enums name="VkQueueFlagBits" type="bitmask">
+                <enum name="VK_QUEUE_GRAPHICS_BIT" bitpos="0"/>
+              </enums>
+              <enums name="VkCommandBufferUsageFlagBits" type="bitmask">
+                <enum name="VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT" bitpos="0"/>
+              </enums>
+              <enums name="VkAccessFlagBits" type="bitmask">
+                <enum name="VK_ACCESS_TRANSFER_WRITE_BIT" bitpos="12"/>
+                <enum name="VK_ACCESS_HOST_READ_BIT" bitpos="13"/>
+              </enums>
+              <enums name="VkPipelineStageFlagBits" type="bitmask">
+                <enum name="VK_PIPELINE_STAGE_TRANSFER_BIT" bitpos="12"/>
+                <enum name="VK_PIPELINE_STAGE_HOST_BIT" bitpos="14"/>
+              </enums>
+              <enums name="VkCommandBufferLevel" type="enum">
+                <enum name="VK_COMMAND_BUFFER_LEVEL_PRIMARY" value="0"/>
+                <enum name="VK_COMMAND_BUFFER_LEVEL_SECONDARY" value="1"/>
+              </enums>
+              <enums name="VkImageLayout" type="enum">
+                <enum name="VK_IMAGE_LAYOUT_UNDEFINED" value="0"/>
+                <enum name="VK_IMAGE_LAYOUT_GENERAL" value="1"/>
               </enums>
               <enums name="VkResult" type="enum">
                 <enum name="VK_SUCCESS" value="0"/>
@@ -401,6 +553,73 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <param><type>VkDevice</type> <name>device</name></param>
                   <param><type>VkDeviceMemory</type> <name>memory</name></param>
                 </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateCommandPool</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkCommandPoolCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkCommandPool</type>* <name>pCommandPool</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyCommandPool</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkCommandPool</type> <name>commandPool</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkAllocateCommandBuffers</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkCommandBufferAllocateInfo</type>* <name>pAllocateInfo</name></param>
+                  <param><type>VkCommandBuffer</type>* <name>pCommandBuffers</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkFreeCommandBuffers</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkCommandPool</type> <name>commandPool</name></param>
+                  <param><type>uint32_t</type> <name>commandBufferCount</name></param>
+                  <param>const <type>VkCommandBuffer</type>* <name>pCommandBuffers</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkBeginCommandBuffer</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                  <param>const <type>VkCommandBufferBeginInfo</type>* <name>pBeginInfo</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkEndCommandBuffer</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkCmdFillBuffer</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                  <param><type>VkBuffer</type> <name>dstBuffer</name></param>
+                  <param><type>VkDeviceSize</type> <name>dstOffset</name></param>
+                  <param><type>VkDeviceSize</type> <name>size</name></param>
+                  <param><type>uint32_t</type> <name>data</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkCmdPipelineBarrier</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                  <param><type>VkFlags</type> <name>srcStageMask</name></param>
+                  <param><type>VkFlags</type> <name>dstStageMask</name></param>
+                  <param><type>VkFlags</type> <name>dependencyFlags</name></param>
+                  <param><type>uint32_t</type> <name>memoryBarrierCount</name></param>
+                  <param>const <type>VkMemoryBarrier</type>* <name>pMemoryBarriers</name></param>
+                  <param><type>uint32_t</type> <name>bufferMemoryBarrierCount</name></param>
+                  <param>const <type>VkBufferMemoryBarrier</type>* <name>pBufferMemoryBarriers</name></param>
+                  <param><type>uint32_t</type> <name>imageMemoryBarrierCount</name></param>
+                  <param>const <type>VkImageMemoryBarrier</type>* <name>pImageMemoryBarriers</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkQueueSubmit</name></proto>
+                  <param><type>VkQueue</type> <name>queue</name></param>
+                  <param><type>uint32_t</type> <name>submitCount</name></param>
+                  <param>const <type>VkSubmitInfo</type>* <name>pSubmits</name></param>
+                  <param><type>VkFence</type> <name>fence</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkQueueWaitIdle</name></proto>
+                  <param><type>VkQueue</type> <name>queue</name></param>
+                </command>
               </commands>
               <feature api="vulkan,vulkansc" number="1.0">
                 <require>
@@ -425,6 +644,16 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <command name="vkBindBufferMemory"/>
                   <command name="vkMapMemory"/>
                   <command name="vkUnmapMemory"/>
+                  <command name="vkCreateCommandPool"/>
+                  <command name="vkDestroyCommandPool"/>
+                  <command name="vkAllocateCommandBuffers"/>
+                  <command name="vkFreeCommandBuffers"/>
+                  <command name="vkBeginCommandBuffer"/>
+                  <command name="vkEndCommandBuffer"/>
+                  <command name="vkCmdFillBuffer"/>
+                  <command name="vkCmdPipelineBarrier"/>
+                  <command name="vkQueueSubmit"/>
+                  <command name="vkQueueWaitIdle"/>
                 </require>
               </feature>
             </registry>
