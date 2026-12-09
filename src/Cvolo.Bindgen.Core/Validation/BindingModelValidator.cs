@@ -38,13 +38,13 @@ public static class BindingModelValidator
                 $"Duplicate declaration '{duplicate.Key.NativeName}' ({duplicate.Key.Item1.Name}). First compatible declaration will be emitted.");
         }
 
-        foreach (var record in model.Structs.Where(x => x.Fields.Any(f => f.BitWidth is not null)))
+        foreach (var record in model.Structs.Where(x => x.Fields.Any(f => f.IsBitField || f.BitWidth is not null)))
         {
             diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
                 $"Struct '{record.NativeName}' contains C bitfields. Direct by-value layout generation is not supported yet.", record.Location);
         }
 
-        foreach (var union in model.Unions.Where(x => x.Fields.Any(f => f.BitWidth is not null)))
+        foreach (var union in model.Unions.Where(x => x.Fields.Any(f => f.IsBitField || f.BitWidth is not null)))
         {
             diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
                 $"Union '{union.NativeName}' contains C bitfields. Direct by-value layout generation is not supported yet.", union.Location);

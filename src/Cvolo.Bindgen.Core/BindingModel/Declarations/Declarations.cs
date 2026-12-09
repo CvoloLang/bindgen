@@ -4,8 +4,19 @@ using Cvolo.Bindgen.Core.Models.Types;
 namespace Cvolo.Bindgen.Core.Models.Declarations;
 
 public sealed record Parameter(string Name, BindingType Type);
+/// <summary>
+/// A native field in declaration order. An unnamed C bitfield has an empty
+/// Name; BitWidth is its evaluated width in bits, including zero for a
+/// zero-width alignment barrier. A missing width is not evidence of zero.
+/// </summary>
 public sealed record Field(string Name, BindingType Type, int? BitWidth = null)
 {
+    /// <summary>
+    /// Preserves bitfield identity even if Clang's width cannot be resolved.
+    /// Bitfields are diagnostic native facts, not emitted Cvolo fields.
+    /// </summary>
+    public bool IsBitField { get; init; } = BitWidth is not null;
+
     /// <summary>
     /// Indicates a C anonymous aggregate member whose synthetic name provides
     /// access to the original nested storage without flattening its fields.

@@ -360,6 +360,95 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", false)]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", true)]
+    [InlineData("aarch64-unknown-linux-gnu", true)]
+    public async Task PreservesBitFieldFactsWithoutEmittingUnsupportedStorage(string target, bool previewLayout)
+    {
+        var result = await GenerateAsync("Records", "bitfield_facts.h", target, allowPartial: true, previewLayout: previewLayout);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var bits = model.Find<StructDeclaration>("bits")!;
+        var variants = model.Find<UnionDeclaration>("variants")!;
+        var unnamed = model.Find<StructDeclaration>("only_unnamed")!;
+        var unsigned = new PrimitiveType(PrimitiveKind.UInt);
+
+        Assert.Equal(new[]
+        {
+            new Field("first", unsigned, 3),
+            new Field("", unsigned, 5),
+            new Field("", unsigned, 0),
+            new Field("second", new PrimitiveType(PrimitiveKind.Int), 7),
+            new Field("active", new PrimitiveType(PrimitiveKind.Bool), 1),
+            new Field("bitfield_1", unsigned)
+        }, bits.Fields.ToArray());
+        Assert.Equal(new[]
+        {
+            new Field("word", unsigned, 9),
+            new Field("", unsigned, 2),
+            new Field("whole", new PrimitiveType(PrimitiveKind.Int))
+        }, variants.Fields.ToArray());
+        Assert.Equal(new[]
+        {
+            new Field("", unsigned, 3),
+            new Field("", unsigned, 0)
+        }, unnamed.Fields.ToArray());
+
+        Assert.All(bits.Fields.Take(5), field => Assert.True(field.IsBitField));
+        Assert.False(bits.Fields[^1].IsBitField);
+        Assert.All(bits.Fields.Concat(variants.Fields).Concat(unnamed.Fields), field => Assert.False(field.IsAnonymous));
+        Assert.True(bits.IsOpaque);
+        Assert.True(variants.IsOpaque);
+        Assert.True(unnamed.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("embedded")!.IsOpaque);
+        Assert.Null(bits.NativeLayout);
+        Assert.Null(variants.NativeLayout);
+        Assert.Null(unnamed.NativeLayout);
+        Assert.Null(bits.PreviewLayout);
+        Assert.Null(variants.PreviewLayout);
+
+        var ordinary = model.Find<StructDeclaration>("ordinary")!;
+        Assert.False(ordinary.IsOpaque);
+        if (previewLayout)
+            Assert.NotNull(ordinary.NativeLayout);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseBits(void* value)", native);
+        Assert.Contains("UseVariants(void* value)", native);
+        Assert.Contains("UseOnlyUnnamed(void* value)", native);
+        Assert.Contains("UseEmbedded(void* value)", native);
+        Assert.Contains("UseOrdinary(Ordinary* value)", native);
+        Assert.DoesNotContain("GetBits(", native);
+        Assert.DoesNotContain("GetVariants(", native);
+        Assert.DoesNotContain("GetOnlyUnnamed(", native);
+        Assert.Null(model.Find<FunctionDeclaration>("get_bits"));
+        Assert.Null(model.Find<FunctionDeclaration>("get_variants"));
+        Assert.Null(model.Find<FunctionDeclaration>("get_only_unnamed"));
+
+        foreach (var name in new[] { "bits", "variants", "only_unnamed" })
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("bitfields"));
+        }
+    }
+
+    [Fact]
+    public async Task RejectsBitFieldRecordsByValueInStrictMode()
+    {
+        var result = await GenerateAsync("Records", "bitfield_facts.h");
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+
+        foreach (var name in new[] { "get_bits", "get_variants", "get_only_unnamed" })
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RejectsIncompleteArrayStorageThroughAliases(bool previewLayout)

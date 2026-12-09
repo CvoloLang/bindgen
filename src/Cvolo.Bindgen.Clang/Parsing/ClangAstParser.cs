@@ -520,12 +520,13 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     continue;
                 }
 
-                var isAnonymous = string.IsNullOrWhiteSpace(fieldName);
+                var isBitField = GetBool(child, "isBitfield");
+                var isAnonymous = !isBitField && string.IsNullOrWhiteSpace(fieldName);
                 var fieldType = CTypeSpellingParser.Parse(typeSpelling);
                 if (isAnonymous)
                 {
                     // C11 anonymous struct/union members are implicit FieldDecl
-                    // nodes. Do not confuse them with unnamed bitfields.
+                    // nodes. Unnamed bitfields retain their empty native name.
                     if (!_materializeAnonymousFields || !GetBool(child, "isImplicit") ||
                         fieldType is not NamedType anonymous || !IsClangAnonymousSpelling(anonymous.Name))
                     {
@@ -541,9 +542,10 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 }
 
                 int? bitWidth = null;
-                if (GetBool(child, "isBitfield"))
+                if (isBitField)
                 {
-                    bitWidth = TryReadConstantValue(child);
+                    bitWidth = TryReadBitFieldWidth(child);
+                    fieldName ??= string.Empty;
                     hasUnsupportedLayout = true;
                 }
 
@@ -574,6 +576,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 fields.Add(new Field(fieldName!, fieldType, bitWidth)
                 {
                     IsAnonymous = isAnonymous,
+                    IsBitField = isBitField,
                     HasLayoutAttributes = hasFieldLayout
                 });
             }
@@ -1059,10 +1062,25 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         return int.TryParse(value, out var alignment) ? alignment : null;
     }
 
-    private static int? TryReadConstantValue(JsonElement node)
+    /// <summary>
+    /// Reads the evaluated width, not constants belonging to field attributes.
+    /// Zero is a real alignment barrier; unavailable width remains null.
+    /// </summary>
+    private static int? TryReadBitFieldWidth(JsonElement node)
     {
-        var value = FindConstantValue(node);
-        return int.TryParse(value, out var parsed) ? parsed : null;
+        if (!node.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
+            return null;
+
+        foreach (var child in children.EnumerateArray())
+        {
+            if (GetString(child, "kind") != "ConstantExpr")
+                continue;
+
+            var value = GetString(child, "value");
+            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var width) ? width : null;
+        }
+
+        return null;
     }
 
     private static string? FindConstantValue(JsonElement node)

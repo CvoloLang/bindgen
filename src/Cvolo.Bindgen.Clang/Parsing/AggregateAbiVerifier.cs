@@ -167,7 +167,7 @@ internal static class AggregateAbiVerifier
 
         foreach (var field in record.Fields)
         {
-            if (field.BitWidth is not null || field.Type is not PrimitiveType primitive)
+            if (field.IsBitField || field.BitWidth is not null || field.Type is not PrimitiveType primitive)
                 return false;
 
             var size = primitive.Kind switch
