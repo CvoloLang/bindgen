@@ -1,0 +1,7 @@
+/// <summary>
+/// Feature: native delegate types used as parameters of another delegate.
+/// This is the shape of OpenGL debug callback registration.
+/// </summary>
+namespace CallbackProbe;
+
+unsafe "system" delegate int Transform(int value);

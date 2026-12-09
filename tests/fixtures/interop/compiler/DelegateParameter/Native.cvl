@@ -1,0 +1,20 @@
+/// <summary>
+/// Feature: native procedure with a delegate parameter and independent
+/// context pointer, stored in a global as in the OpenGL loader.
+/// </summary>
+using CallbackProbe;
+
+namespace CallbackProbe.Native;
+
+unsafe "system"
+{
+    internal delegate int ApplyProc(Transform callback, void* context);
+}
+
+internal global var ApplyProc Apply;
+
+[LibraryImport("fixture", linux: "./native.o")]
+extern "C"
+{
+    void* GetApply();
+}

@@ -1,0 +1,26 @@
+/// <summary>
+/// Feature: pass a typed native callback and context to a native procedure
+/// through a foreign delegate global, preserving both argument slots.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64.
+/// </remarks>
+using CallbackProbe;
+
+unsafe "system" int AddTwo(int value)
+{
+    return value + 2;
+}
+
+unsafe int Main()
+{
+    CallbackProbe.Native.Apply = (CallbackProbe.Native.ApplyProc)CallbackProbe.Native.GetApply();
+    Transform callback = &AddTwo;
+    int value = 40;
+    if (CallbackProbe.Native.Apply(callback, (void*)&value) != 42)
+    {
+        return 1;
+    }
+
+    return 0;
+}

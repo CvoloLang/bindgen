@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -55,8 +55,31 @@ jobs:
           clang -std=c11 -c "$work/callback_globals.c" -o "$work/callback_globals.o"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/NativeCallbackForeignGlobalFixture.cvl" --configuration Release
           "$work/bin/Release/NativeCallbackForeignGlobalFixture"
+      - name: Verify delegate-valued native procedure parameter
+        if: matrix.case == 'compiler-delegate-parameter'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/compiler-delegate-parameter"
+          mkdir "$work"
+          cp tests/fixtures/interop/compiler/DelegateParameter/*.cvl "$work/"
+          clang -std=c11 -c tests/fixtures/interop/compiler/DelegateParameter/native.c -o "$work/native.o"
+          cd "$work"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
+          "$work/bin/Release/compiler-delegate-parameter"
+      - name: Verify mutually dependent native record and callback types
+        if: matrix.case == 'compiler-recursive-types'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/compiler-recursive-types"
+          mkdir "$work"
+          cp tests/fixtures/interop/compiler/RecursiveTypes/*.cvl "$work/"
+          cd "$work"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
+          "$work/bin/Release/compiler-recursive-types"
       - name: Build generator
-        if: matrix.case != 'compiler-abi'
+        if: "!startsWith(matrix.case, 'compiler-')"
         run: dotnet build src/Cvolo.Bindgen -c Release
       - name: Generate bindings and prepare native fixture
         if: matrix.case == 'generated-sources' || matrix.case == 'generated-package'

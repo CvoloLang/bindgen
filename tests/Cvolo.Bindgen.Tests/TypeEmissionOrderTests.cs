@@ -43,6 +43,45 @@ public sealed class TypeEmissionOrderTests
         }
     }
 
+    [Fact]
+    public async Task RetainsRecursiveRecordAndCallbackTypesWithoutErasingTheAbi()
+    {
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-recursive-types-").FullName;
+        try
+        {
+            var input = Path.Combine(directory, "recursive.h");
+            await File.WriteAllTextAsync(input, """
+                typedef struct node node;
+                typedef int (*visit_proc)(node* value);
+                struct node
+                {
+                    visit_proc visit;
+                    int value;
+                };
+                void use_node(node* value);
+                """);
+
+            var request = new BindingRequest { InputPath = input, OutputDirectory = directory, Namespace = "Fixture", Target = "x86_64-unknown-linux-gnu" };
+            var diagnostics = new DiagnosticBag();
+            var model = await new ClangBindingSource().ReadAsync(request, diagnostics);
+            var output = new CvoloPackageEmitter().Emit(model, request, new CHeaderProfileProvider().Create(), diagnostics);
+            Assert.False(diagnostics.HasErrors);
+            Assert.False(model.Structs.Single(record => record.NativeName == "node").IsOpaque);
+            Assert.Contains(diagnostics.Items, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                diagnostic.Message.Contains("declaration cycle", StringComparison.Ordinal));
+
+            var types = output.Files.Single(file => file.RelativePath == "FixtureTypes.cvl").Content;
+            Assert.Contains("delegate int VisitProc(Node* value);", types);
+            Assert.Contains("VisitProc Visit;", types);
+            Assert.DoesNotContain("void* Visit;", types);
+            Assert.Contains("UseNode(Node* value)", output.Files.Single(file => file.RelativePath == "FixtureNative.cvl").Content);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void AssertBefore(string text, string dependency, string dependent)
     {
         var first = text.IndexOf(dependency, StringComparison.Ordinal);
