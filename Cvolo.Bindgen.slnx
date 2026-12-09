@@ -3,4 +3,5 @@
   <Project Path="src/Cvolo.Bindgen.Clang/Cvolo.Bindgen.Clang.csproj" />
   <Project Path="src/Cvolo.Bindgen.Khronos/Cvolo.Bindgen.Khronos.csproj" />
   <Project Path="src/Cvolo.Bindgen/Cvolo.Bindgen.csproj" />
+  <Project Path="tests/Cvolo.Bindgen.Smoke/Cvolo.Bindgen.Smoke.csproj" />
 </Solution>

@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check Clang
+        run: clang --version
+      - name: Restore
+        run: dotnet restore Cvolo.Bindgen.slnx
+      - name: Build
+        run: dotnet build Cvolo.Bindgen.slnx -c Release --no-restore
+      - name: Run smoke and Clang regression checks
+        run: dotnet run --project tests/Cvolo.Bindgen.Smoke -c Release --no-build -- --clang-regression
