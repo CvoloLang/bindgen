@@ -24,6 +24,7 @@ public sealed class BindingModel
     public IEnumerable<EnumDeclaration> Enums => _declarations.OfType<EnumDeclaration>();
     public IEnumerable<AliasDeclaration> Aliases => _declarations.OfType<AliasDeclaration>();
     public IEnumerable<CallbackDeclaration> Callbacks => _declarations.OfType<CallbackDeclaration>();
+    public IEnumerable<GlobalDeclaration> Globals => _declarations.OfType<GlobalDeclaration>();
     public IEnumerable<ConstantDeclaration> Constants => _declarations.OfType<ConstantDeclaration>();
 
     public void Add(BindingDeclaration declaration) => _declarations.Add(declaration);

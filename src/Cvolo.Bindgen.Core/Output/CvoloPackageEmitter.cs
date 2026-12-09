@@ -331,6 +331,7 @@ public sealed partial class CvoloPackageEmitter
         writer.Line();
 
         var functions = DistinctByName(model.Functions).ToArray();
+        var globals = DistinctByName(model.Globals).ToArray();
         var support = profile.Loader.BuildNativeSupport(model, request, profile.Naming, profile.TypeMapper, diagnostics);
         if (!string.IsNullOrWhiteSpace(support))
         {
@@ -384,6 +385,26 @@ public sealed partial class CvoloPackageEmitter
 
                     writer.Line($"    {(request.EmitWrappers ? "internal" : "public")} {ret} {rawName}({string.Join(", ", parameters)});");
                 }
+                writer.Line("}");
+                writer.Line();
+            }
+
+            if (globals.Length != 0)
+            {
+                writer.Line(LibraryImportAttribute(library!, request));
+                writer.Line("extern \"C\"");
+                writer.Line("{");
+                foreach (var global in globals)
+                {
+                    var rawName = profile.Naming.Type(global);
+                    if (!string.Equals(rawName, global.NativeName, StringComparison.Ordinal))
+                        writer.Line($"    [ImportName(\"{EscapeString(global.NativeName)}\")]");
+
+                    var type = profile.TypeMapper.Map(global.Type, model, TypeUsage.Field, diagnostics).Text;
+                    var mutable = global.IsReadOnly ? string.Empty : "var ";
+                    writer.Line($"    public global {mutable}{type} {rawName};");
+                }
+
                 writer.Line("}");
                 writer.Line();
             }
@@ -543,6 +564,11 @@ public sealed partial class CvoloPackageEmitter
             {
                 procedures[function] = UniqueTypeName(naming.ProcedureType(function), "Delegate", nativeNames);
             }
+        }
+
+        foreach (var global in DistinctByName(model.Globals))
+        {
+            declarationNames[global] = UniqueTypeName(naming.Type(global), "Global", nativeNames);
         }
 
         foreach (var constant in DistinctByName(model.Constants))

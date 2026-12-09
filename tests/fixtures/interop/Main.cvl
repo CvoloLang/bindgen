@@ -1,7 +1,8 @@
 /// <summary>
 /// Feature: generated native bindings invoke a C function and pass a
 /// Cvolo callback through the real C ABI, and round-trip small and large
-/// integer-class C structs by value.
+/// integer-class C structs by value. Read and update live native globals
+/// through their actual C symbols.
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64.
@@ -46,6 +47,23 @@ int Main()
         infoOut.E != 55 || infoOut.F != 66 || infoOut.G != 77)
     {
         return 5;
+    }
+
+    if (Fixture.Native.Version != 7 || Fixture.Native.Counter != 10)
+    {
+        return 6;
+    }
+
+    BumpCounter();
+    if (Fixture.Native.Counter != 15)
+    {
+        return 7;
+    }
+
+    Fixture.Native.Counter = 21;
+    if (ReadCounter() != 21)
+    {
+        return 8;
     }
 
     return 0;

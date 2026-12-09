@@ -11,6 +11,7 @@ namespace Cvolo.Bindgen.Core.Models.Declarations;
 [JsonDerivedType(typeof(AliasDeclaration), "alias")]
 [JsonDerivedType(typeof(CallbackDeclaration), "callback")]
 [JsonDerivedType(typeof(ConstantDeclaration), "constant")]
+[JsonDerivedType(typeof(GlobalDeclaration), "global")]
 public abstract record BindingDeclaration(string NativeName)
 {
     public Documentation? Documentation { get; set; }

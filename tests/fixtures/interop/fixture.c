@@ -1,5 +1,18 @@
 #include "fixture.h"
 
+const int fixture_version = 7;
+int fixture_counter = 10;
+
+int fixture_read_counter(void)
+{
+    return fixture_counter;
+}
+
+void fixture_bump_counter(void)
+{
+    fixture_counter += 5;
+}
+
 int fixture_add(int left, int right)
 {
     return left + right;

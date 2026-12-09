@@ -3,6 +3,11 @@
 
 typedef int (*fixture_transform)(int value);
 
+extern const int fixture_version;
+extern int fixture_counter;
+int fixture_read_counter(void);
+void fixture_bump_counter(void);
+
 int fixture_add(int left, int right);
 int fixture_apply(fixture_transform transform, int value);
 

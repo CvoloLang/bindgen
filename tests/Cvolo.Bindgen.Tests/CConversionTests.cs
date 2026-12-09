@@ -1034,6 +1034,53 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "ulong")]
+    [InlineData("x86_64-pc-windows-msvc", "uint")]
+    [InlineData("aarch64-unknown-linux-gnu", "ulong")]
+    public async Task ImportsExternallyLinkedScalarGlobals(string target, string nativeLong)
+    {
+        var result = await GenerateAsync("Functions", "native_globals.h", target);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var version = model.Find<GlobalDeclaration>("version")!;
+        Assert.True(version.IsReadOnly);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), version.Type);
+        var counter = Assert.Single(model.Globals, global => global.NativeName == "counter");
+        Assert.False(counter.IsReadOnly);
+        var alias = model.Find<GlobalDeclaration>("alias_const")!;
+        Assert.True(alias.IsReadOnly);
+        Assert.Equal("read_only", alias.NativeTypeSpelling);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), alias.Type);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.ULong), model.Find<GlobalDeclaration>("total")!.Type);
+        Assert.Null(model.Find<GlobalDeclaration>("hidden"));
+        Assert.Null(model.Find<FunctionDeclaration>("hidden_function"));
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("[ImportName(\"version\")]", native);
+        Assert.Contains("public global int Version;", native);
+        Assert.Contains("public global var int Counter;", native);
+        Assert.Contains("public global int AliasConst;", native);
+        Assert.Contains($"public global var {nativeLong} Total;", native);
+        Assert.Contains("public global var double Ratio;", native);
+        Assert.Contains("public global var byte Small;", native);
+        Assert.Contains("public global var int Tentative;", native);
+        Assert.Contains("int ReadCounter()", native);
+        Assert.Contains("[ImportName(\"read__counter\")]", native);
+        Assert.Contains("public global var int ReadCounterGlobal;", native);
+        Assert.DoesNotContain("Hidden", native);
+        Assert.DoesNotContain("Version =", GetOutput(result, "Constants"));
+        Assert.DoesNotContain("Counter =", GetOutput(result, "Constants"));
+
+        foreach (var name in new[] { "status", "atomic_count", "tls_count", "data", "pointer", "fixed_pointer", "extended", "object", "renamed" })
+        {
+            Assert.Null(model.Find<GlobalDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("scalar storage"));
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RejectsUnspecifiedCParameterLists(bool allowPartial)

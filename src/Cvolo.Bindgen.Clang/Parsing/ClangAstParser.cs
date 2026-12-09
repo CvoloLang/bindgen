@@ -353,6 +353,14 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
     private void ProcessTopLevel(JsonElement children, BindingModel model, bool isCpp)
     {
+        // A later extern redeclaration does not change existing internal
+        // linkage. Include earlier declarations from included headers too.
+        var internalNames = isCpp ? new HashSet<string>(StringComparer.Ordinal) :
+            children.EnumerateArray().Where(node =>
+                GetString(node, "kind") is "FunctionDecl" or "VarDecl" &&
+                GetString(node, "storageClass") == "static")
+                .Select(node => GetString(node, "name")).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
         string? currentFile = null;
         foreach (var node in children.EnumerateArray())
         {
@@ -366,7 +374,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             switch (kind)
             {
                 case "FunctionDecl":
-                    ParseFunction(node, model);
+                    if (!internalNames.Contains(GetString(node, "name") ?? string.Empty))
+                        ParseFunction(node, model);
+                    break;
+                case "VarDecl" when !isCpp:
+                    if (!internalNames.Contains(GetString(node, "name") ?? string.Empty))
+                        ParseGlobal(node, model);
                     break;
                 case "RecordDecl":
                     if (!isCpp)
@@ -415,6 +428,54 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 ParseEnum(child, model);
             }
         }
+    }
+
+    /// <summary>
+    /// Imports only ordinary externally linked scalar storage. Do not
+    /// interpret TLS, atomic/volatile objects, custom symbol labels or
+    /// aggregates as ordinary Cvolo globals. Unsupported objects are
+    /// individually diagnosed, retaining the existing function-only subset.
+    /// </summary>
+    private void ParseGlobal(JsonElement node, BindingModel model)
+    {
+        var name = GetString(node, "name");
+        if (string.IsNullOrWhiteSpace(name) || model.Find<GlobalDeclaration>(name) is not null)
+            return;
+
+        if (!node.TryGetProperty("type", out var type))
+            return;
+
+        var spelling = GetString(type, "qualType");
+        var canonical = GetString(type, "desugaredQualType") ?? spelling;
+        if (string.IsNullOrWhiteSpace(canonical))
+            return;
+
+        var qualifiers = canonical.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var specialStorage = node.TryGetProperty("tls", out _) ||
+            qualifiers.Contains("volatile", StringComparer.Ordinal) ||
+            canonical.Contains("_Atomic", StringComparison.Ordinal) ||
+            canonical.Contains("__attribute__", StringComparison.Ordinal);
+
+        // VisibilityAttr's JSON form does not identify the visibility
+        // value reliably. Do not assume that such a symbol is exported.
+        var specialLinkage = node.TryGetProperty("inner", out var children) &&
+            children.EnumerateArray().Any(child =>
+                GetString(child, "kind") is "AsmLabelAttr" or "VisibilityAttr" or "WeakAttr" or "WeakImportAttr");
+
+        if (specialStorage || specialLinkage ||
+            CTypeSpellingParser.Parse(canonical) is not PrimitiveType { Kind: not PrimitiveKind.Void } scalar)
+        {
+            diagnostics.Warning(DiagnosticIds.UnsupportedDeclaration,
+                $"Native global '{name}' omitted: only ordinary externally linked scalar storage is supported.", GetLocation(node));
+            return;
+        }
+
+        model.Add(new GlobalDeclaration(name, scalar, qualifiers.Contains("const", StringComparer.Ordinal))
+        {
+            NativeTypeSpelling = spelling,
+            Documentation = ExtractDocumentation(node),
+            Location = GetLocation(node)
+        });
     }
 
     private void ParseFunction(JsonElement node, BindingModel model)
