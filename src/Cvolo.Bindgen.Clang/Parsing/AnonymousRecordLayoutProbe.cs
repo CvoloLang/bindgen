@@ -42,7 +42,7 @@ internal static class AnonymousRecordLayoutProbe
     public static async Task<BindingModel> ReadAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> syntheticNames, IReadOnlySet<string> eligible, IReadOnlyDictionary<string, string> dumpKeys, DiagnosticBag diagnostics, CancellationToken cancellationToken)
     {
         var records = model.Declarations
-            .Where(declaration => declaration is StructDeclaration or UnionDeclaration)
+            .Where(declaration => declaration is StructDeclaration { IsOpaque: false } or UnionDeclaration { IsOpaque: false })
             .Where(declaration => eligible.Contains(declaration.NativeName))
             .ToDictionary(declaration => declaration.NativeName, StringComparer.Ordinal);
         if (!records.Values.Any(record => GetFields(record).Any(field => field.IsAnonymous)))

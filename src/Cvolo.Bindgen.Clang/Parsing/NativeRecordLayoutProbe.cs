@@ -35,8 +35,8 @@ internal static class NativeRecordLayoutProbe
 
             IReadOnlyList<Field>? fields = declaration switch
             {
-                StructDeclaration record => record.Fields,
-                UnionDeclaration union => union.Fields,
+                StructDeclaration { IsOpaque: false } record => record.Fields,
+                UnionDeclaration { IsOpaque: false } union => union.Fields,
                 _ => null
             };
 

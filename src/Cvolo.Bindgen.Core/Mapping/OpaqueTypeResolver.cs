@@ -5,9 +5,9 @@ using Cvolo.Bindgen.Core.Models.Types;
 namespace Cvolo.Bindgen.Core.Mapping;
 
 /// <summary>
-/// Resolves opaque native records through typedef chains. A typedef to an
-/// opaque record has no Cvolo by-value representation; a pointer to it still
-/// has the ABI of a single native address.
+/// Resolves unsupported inline native storage through typedef chains.
+/// Opaque records and C arrays without a positive extent have no Cvolo
+/// by-value representation; a pointer to them is still a native address.
 /// </summary>
 public static class OpaqueTypeResolver
 {
@@ -21,6 +21,8 @@ public static class OpaqueTypeResolver
             case PointerType:
             case FunctionPointerType:
                 return false;
+            case ArrayType { Length: null or <= 0 } when model.SourceKind == "clang":
+                return true;
             case ArrayType array:
                 return ReferencesOpaqueByValue(array.ElementType, model, activeAliases);
             case NamedType named:

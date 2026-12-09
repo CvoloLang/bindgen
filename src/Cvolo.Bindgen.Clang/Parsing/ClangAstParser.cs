@@ -44,7 +44,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         _previewLayout = request.PreviewLayout && !isCpp;
         if (_previewLayout)
         {
-            model.Metadata["layout.preview"] = "INC 11.9 v0.3.0; unverified source preview";
+            model.Metadata["layout.preview"] = "INC 11.9 v0.6.0; unverified F1/F2 source preview";
             diagnostics.Warning(DiagnosticIds.UnverifiedLayoutPreview,
                 "Experimental INC 11.9 layout source preview. Compiler support and native storage are not verified. Do not use these bindings at runtime until independently validated.");
         }
@@ -260,6 +260,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             case PointerType:
             case FunctionPointerType:
                 return false; // Only the address is embedded.
+            case ArrayType { Length: null or <= 0 }:
+                return true;
             case ArrayType array:
                 return ContainsEmbeddedOpaqueType(array.ElementType, model, opaqueNames, visited);
             case NamedType named:

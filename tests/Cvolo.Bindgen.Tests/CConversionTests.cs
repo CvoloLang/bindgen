@@ -359,6 +359,78 @@ public sealed class CConversionTests
             diagnostic.Message.Contains("'unsupported'"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectsIncompleteArrayStorageThroughAliases(bool previewLayout)
+    {
+        var result = await GenerateAsync("Records", "array_alias_layout.h", allowPartial: true, previewLayout: previewLayout);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Byte), null), model.Find<AliasDeclaration>("tail")!.TargetType);
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Byte), 0), model.Find<AliasDeclaration>("empty")!.TargetType);
+        Assert.Equal(new NamedType("tail"), model.Find<AliasDeclaration>("tail_alias")!.TargetType);
+        Assert.Equal(new NamedType("empty"), model.Find<AliasDeclaration>("empty_alias")!.TargetType);
+
+        foreach (var name in new[] { "flexible", "zero" })
+        {
+            var record = model.Find<StructDeclaration>(name)!;
+            Assert.True(record.IsOpaque);
+            Assert.Null(record.NativeLayout);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        var ordinary = model.Find<StructDeclaration>("ordinary")!;
+        Assert.False(ordinary.IsOpaque);
+        Assert.False(model.Find<StructDeclaration>("pointers")!.IsOpaque);
+        if (previewLayout)
+        {
+            Assert.NotNull(ordinary.NativeLayout);
+            Assert.Equal(8, ordinary.NativeLayout.Size);
+            Assert.Equal(new NativeFieldLayout("bytes", 4, 4, 1), ordinary.NativeLayout.Fields[1]);
+            Assert.NotNull(ordinary.PreviewLayout);
+            Assert.Contains("v0.6.0", model.Metadata["layout.preview"]);
+        }
+
+        var types = string.Join("\n", result.Output!.Files.Where(file =>
+            file.RelativePath.EndsWith("Types.cvl", StringComparison.Ordinal)).Select(file => file.Content));
+        Assert.Contains("alias Fixed = byte[4];", types);
+        Assert.Contains("Fixed Bytes;", types);
+        Assert.Contains("void* Flexible;", types);
+        Assert.Contains("void* Zero;", types);
+        Assert.Contains("void* Tail;", types);
+        Assert.Contains("void* Empty;", types);
+        Assert.DoesNotContain("alias Tail", types);
+        Assert.DoesNotContain("alias Empty", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseFlexible(void* value)", native);
+        Assert.Contains("UseZero(void* value)", native);
+        Assert.Contains("UseOrdinary(Ordinary* value)", native);
+        Assert.Contains("UsePointers(Pointers* value)", native);
+        Assert.Contains("UseTail(void* value)", native);
+        Assert.Contains("UseEmpty(void* value)", native);
+        Assert.DoesNotContain("GetFlexible(", native);
+        Assert.DoesNotContain("GetZero(", native);
+        Assert.Null(model.Find<FunctionDeclaration>("get_flexible"));
+        Assert.Null(model.Find<FunctionDeclaration>("get_zero"));
+    }
+
+    [Fact]
+    public async Task RejectsIncompleteArrayAliasRecordsByValueInStrictMode()
+    {
+        var result = await GenerateAsync("Records", "array_alias_layout.h");
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        foreach (var name in new[] { "get_flexible", "get_zero" })
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
     [Fact]
     public async Task EmitsSeparateCompilerLayoutChecksWithFinalTypeNames()
     {

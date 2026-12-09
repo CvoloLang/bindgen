@@ -63,6 +63,12 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
                 if (pointer.ElementType is PrimitiveType { Kind: PrimitiveKind.Void })
                     return new CvoloType("void*", RequiresUnsafe: true, IsPointerLike: true);
 
+                // An incomplete or zero-length C array typedef cannot be
+                // emitted as a fixed array or silently turned into a pointer
+                // alias. Preserve only its address at the FFI boundary.
+                if (model.SourceKind == "clang" && OpaqueTypeResolver.ReferencesOpaqueByValue(pointer.ElementType, model))
+                    return new CvoloType("void*", RequiresUnsafe: true, IsPointerLike: true);
+
                 if (pointer.ElementType is NamedType named &&
                     (IsOpaque(named.Name, model) || IsNativeFileHandle(named.Name)))
                     return new CvoloType("void*", RequiresUnsafe: true, IsPointerLike: true);
