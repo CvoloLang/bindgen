@@ -32,7 +32,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
-        ProcessTopLevel(children, model);
+        ProcessTopLevel(children, model, isCpp);
         var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model), diagnostics);
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
         if (!isCpp)
@@ -279,7 +279,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
     }
 
-    private void ProcessTopLevel(JsonElement children, BindingModel model)
+    private void ProcessTopLevel(JsonElement children, BindingModel model, bool isCpp)
     {
         string? currentFile = null;
         foreach (var node in children.EnumerateArray())
@@ -297,6 +297,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     ParseFunction(node, model);
                     break;
                 case "RecordDecl":
+                    if (!isCpp)
+                        ParseNestedTags(node, model);
+
                     ParseRecord(node, model);
                     break;
                 case "EnumDecl":
@@ -305,6 +308,39 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 case "TypedefDecl":
                     ParseTypedef(node, model);
                     break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Imports named C tags declared inside a record. Clang nests these
+    /// declarations in the AST even though C tag names belong to the enclosing
+    /// scope. C++ nested types have different scope and are not flattened.
+    /// Anonymous aggregates still follow the existing opaque-layout policy.
+    /// </summary>
+    private void ParseNestedTags(JsonElement record, BindingModel model)
+    {
+        if (!record.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
+            return;
+
+        foreach (var child in children.EnumerateArray())
+        {
+            if (GetBool(child, "isImplicit"))
+                continue;
+
+            var kind = GetString(child, "kind");
+            var name = GetString(child, "name");
+            if (kind == "RecordDecl")
+            {
+                ParseNestedTags(child, model);
+                if (!string.IsNullOrWhiteSpace(name))
+                    ParseRecord(child, model);
+            }
+            else if (kind == "EnumDecl" && !string.IsNullOrWhiteSpace(name) &&
+                child.TryGetProperty("inner", out var members) && members.ValueKind == JsonValueKind.Array &&
+                members.EnumerateArray().Any(member => GetString(member, "kind") == "EnumConstantDecl"))
+            {
+                ParseEnum(child, model);
             }
         }
     }

@@ -247,6 +247,86 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task ImportsNamedTagsDeclaredInsideRecords()
+    {
+        var result = await GenerateAsync("Records", "nested_named_tags.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var envelope = model.Find<StructDeclaration>("envelope")!;
+        var payload = model.Find<StructDeclaration>("payload")!;
+        var point = model.Find<StructDeclaration>("point")!;
+        Assert.False(envelope.IsOpaque);
+        Assert.False(payload.IsOpaque);
+        Assert.False(point.IsOpaque);
+        Assert.Equal(new NamedType("payload"), envelope.Fields[0].Type);
+        Assert.Equal(new NamedType("number"), envelope.Fields[1].Type);
+        Assert.Equal(new NamedType("status"), envelope.Fields[2].Type);
+        Assert.Equal(new NamedType("point"), payload.Fields[0].Type);
+        Assert.Equal(2, point.Fields.Count);
+        Assert.False(model.Find<UnionDeclaration>("number")!.IsOpaque);
+        Assert.Equal(2, model.Find<EnumDeclaration>("status")!.Values.Count);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("public struct Point", types);
+        Assert.Contains("Point Origin;", types);
+        Assert.Contains("Payload Data;", types);
+        Assert.Contains("Number Value;", types);
+        Assert.Contains("Status State;", types);
+        Assert.True(types.IndexOf("struct Point", StringComparison.Ordinal) < types.IndexOf("struct Payload", StringComparison.Ordinal));
+        Assert.True(types.IndexOf("struct Payload", StringComparison.Ordinal) < types.IndexOf("struct Envelope", StringComparison.Ordinal));
+        Assert.True(types.IndexOf("union Number", StringComparison.Ordinal) < types.IndexOf("struct Envelope", StringComparison.Ordinal));
+        Assert.True(types.IndexOf("enum Status", StringComparison.Ordinal) < types.IndexOf("struct Envelope", StringComparison.Ordinal));
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseEnvelope(Envelope* value)", native);
+        Assert.Contains("UsePayload(Payload* value)", native);
+        Assert.Contains("UsePoint(Point* value)", native);
+        Assert.Contains("UseNumber(Number* value)", native);
+    }
+
+    [Fact]
+    public async Task PreservesRecursiveRecordsAndForwardDeclarations()
+    {
+        var result = await GenerateAsync("Records", "recursive_records.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var node = Assert.Single(model.Structs, record => record.NativeName == "node");
+        var parent = Assert.Single(model.Structs, record => record.NativeName == "parent");
+        var child = Assert.Single(model.Structs, record => record.NativeName == "child");
+        var handle = Assert.Single(model.Structs, record => record.NativeName == "handle");
+
+        Assert.False(node.IsOpaque);
+        Assert.False(parent.IsOpaque);
+        Assert.False(child.IsOpaque);
+        Assert.False(handle.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("incomplete")!.IsOpaque);
+
+        Assert.Equal(new PointerType(new NamedType("node")), node.Fields[1].Type);
+        Assert.Equal(new PointerType(new NamedType("child")), Assert.Single(parent.Fields).Type);
+        Assert.Equal(new PointerType(new NamedType("parent")), Assert.Single(child.Fields).Type);
+        Assert.Equal(new PointerType(new NamedType("incomplete")), Assert.Single(handle.Fields).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("Node* Next;", types);
+        Assert.Contains("Child* First;", types);
+        Assert.Contains("Parent* Owner;", types);
+        Assert.Contains("void* Context;", types);
+        Assert.DoesNotContain("alias Node = Node;", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseNode(Node* value)", native);
+        Assert.Contains("UseParent(Parent* value)", native);
+        Assert.Contains("UseHandle(Handle* value)", native);
+
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+            diagnostic.Message.Contains("declaration cycle"));
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+            diagnostic.Message.Contains("'node'") && diagnostic.Message.Contains("declaration cycle"));
+    }
+
+    [Fact]
     public async Task ConvertsCallbackTypedefsAndFields()
     {
         var result = await GenerateAsync("Functions", "callbacks.h");
