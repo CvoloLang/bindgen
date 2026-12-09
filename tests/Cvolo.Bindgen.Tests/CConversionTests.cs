@@ -335,6 +335,63 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task PreservesStorageOfAnonymousAggregateMembers()
+    {
+        var result = await GenerateAsync("Records", "anonymous_members.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var envelope = model.Find<StructDeclaration>("envelope")!;
+        Assert.False(envelope.IsOpaque);
+        Assert.Equal(4, envelope.Fields.Count);
+        Assert.Equal("tag", envelope.Fields[0].Name);
+        Assert.False(envelope.Fields[0].IsAnonymous);
+        Assert.Equal("anonymous_2", envelope.Fields[1].Name);
+        Assert.True(envelope.Fields[1].IsAnonymous);
+        Assert.Equal(new NamedType("envelope_anonymous_2_record"), envelope.Fields[1].Type);
+        Assert.Equal("anonymous_3", envelope.Fields[2].Name);
+        Assert.True(envelope.Fields[2].IsAnonymous);
+        Assert.Equal(new NamedType("envelope_anonymous_3_record"), envelope.Fields[2].Type);
+        Assert.Equal("anonymous_1", envelope.Fields[3].Name);
+        Assert.False(envelope.Fields[3].IsAnonymous);
+
+        var number = model.Find<UnionDeclaration>("envelope_anonymous_2_record")!;
+        Assert.False(number.IsOpaque);
+        Assert.Equal(2, number.Fields.Count);
+        Assert.Equal("integer", number.Fields[0].Name);
+        Assert.True(number.Fields[1].IsAnonymous);
+        var halvesType = Assert.IsType<NamedType>(number.Fields[1].Type);
+        var halves = model.Find<StructDeclaration>(halvesType.Name)!;
+        Assert.Equal(new[] { "low", "high" }, halves.Fields.Select(field => field.Name));
+        var point = model.Find<StructDeclaration>("envelope_anonymous_3_record")!;
+        Assert.Equal(new[] { "x", "y" }, point.Fields.Select(field => field.Name));
+
+        var overlay = model.Find<UnionDeclaration>("overlay")!;
+        Assert.False(overlay.IsOpaque);
+        Assert.Equal(2, overlay.Fields.Count);
+        Assert.True(overlay.Fields[0].IsAnonymous);
+        Assert.Equal(new NamedType("overlay_anonymous_1_record"), overlay.Fields[0].Type);
+        Assert.Equal("whole", overlay.Fields[1].Name);
+        Assert.True(model.Find<StructDeclaration>("bad")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("bad_parent")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("unnamed_bitfield")!.IsOpaque);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("EnvelopeAnonymous2Record Anonymous2;", types);
+        Assert.Contains("EnvelopeAnonymous3Record Anonymous3;", types);
+        Assert.Contains("int Anonymous1;", types);
+        Assert.Contains("OverlayAnonymous1Record Anonymous1;", types);
+        Assert.DoesNotContain("(anonymous ", types);
+        Assert.DoesNotContain("(unnamed ", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseEnvelope(Envelope* value)", native);
+        Assert.Contains("UseOverlay(Overlay* value)", native);
+        Assert.Contains("UseBadParent(void* value)", native);
+        Assert.Contains("UseUnnamedBitfield(void* value)", native);
+    }
+
+    [Fact]
     public async Task PreservesRecursiveRecordsAndForwardDeclarations()
     {
         var result = await GenerateAsync("Records", "recursive_records.h");

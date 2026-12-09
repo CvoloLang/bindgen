@@ -4,7 +4,14 @@ using Cvolo.Bindgen.Core.Models.Types;
 namespace Cvolo.Bindgen.Core.Models.Declarations;
 
 public sealed record Parameter(string Name, BindingType Type);
-public sealed record Field(string Name, BindingType Type, int? BitWidth = null);
+public sealed record Field(string Name, BindingType Type, int? BitWidth = null)
+{
+    /// <summary>
+    /// Indicates a C anonymous aggregate member whose synthetic name provides
+    /// access to the original nested storage without flattening its fields.
+    /// </summary>
+    public bool IsAnonymous { get; init; }
+}
 public sealed record EnumValue(string Name, string? Value);
 
 public sealed record FunctionDeclaration(

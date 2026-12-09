@@ -8,6 +8,7 @@ using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Pipeline;
 using Cvolo.Bindgen.Core.Mapping;
+using Cvolo.Bindgen.Core.Naming;
 
 namespace Cvolo.Bindgen.Clang.Parsing;
 
@@ -253,7 +254,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
     private static bool IsClangAnonymousSpelling(string name)
         => name.StartsWith("(unnamed ", StringComparison.Ordinal) ||
-           name.StartsWith("(anonymous ", StringComparison.Ordinal);
+           name.StartsWith("(anonymous ", StringComparison.Ordinal) ||
+           name.Contains("::(unnamed ", StringComparison.Ordinal) ||
+           name.Contains("::(anonymous ", StringComparison.Ordinal);
 
     private static int ScoreRecord(BindingDeclaration record) => record switch
     {
@@ -430,12 +433,25 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             return;
 
         var fields = new List<Field>();
+        var anonymousIndex = 0;
+        var usedFieldNames = new HashSet<string>(StringComparer.Ordinal);
         var hasUnsupportedLayout = false;
         var isPacked = false;
         int? explicitAlignment = null;
 
         if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
         {
+            // Reserve emitted field names before allocating anonymous members.
+            // IndirectFieldDecl entries are lookup aliases, not stored fields.
+            foreach (var member in inner.EnumerateArray())
+            {
+                if (GetString(member, "kind") == "FieldDecl" &&
+                    GetString(member, "name") is { Length: > 0 } existingName)
+                {
+                    usedFieldNames.Add(CvoloIdentifier.PascalCase(existingName));
+                }
+            }
+
             foreach (var child in inner.EnumerateArray())
             {
                 var childKind = GetString(child, "kind");
@@ -470,10 +486,30 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
                 var fieldName = GetString(child, "name");
                 var typeSpelling = GetTypeSpelling(child);
-                if (string.IsNullOrWhiteSpace(fieldName) || string.IsNullOrWhiteSpace(typeSpelling))
+                if (string.IsNullOrWhiteSpace(typeSpelling))
                 {
                     hasUnsupportedLayout = true;
                     continue;
+                }
+
+                var isAnonymous = string.IsNullOrWhiteSpace(fieldName);
+                var fieldType = CTypeSpellingParser.Parse(typeSpelling);
+                if (isAnonymous)
+                {
+                    // C11 anonymous struct/union members are implicit FieldDecl
+                    // nodes. Do not confuse them with unnamed bitfields.
+                    if (!_materializeAnonymousFields || !GetBool(child, "isImplicit") ||
+                        fieldType is not NamedType anonymous || !IsClangAnonymousSpelling(anonymous.Name))
+                    {
+                        hasUnsupportedLayout = true;
+                        continue;
+                    }
+
+                    do
+                    {
+                        fieldName = "anonymous_" + ++anonymousIndex;
+                    }
+                    while (!usedFieldNames.Add(CvoloIdentifier.PascalCase(fieldName)));
                 }
 
                 int? bitWidth = null;
@@ -483,7 +519,6 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     hasUnsupportedLayout = true;
                 }
 
-                var fieldType = CTypeSpellingParser.Parse(typeSpelling!);
                 if (_materializeAnonymousFields && ContainsAnonymousRecord(fieldType))
                     fieldType = ResolveAnonymousFieldType(fieldType, child, inner, name!, fieldName!, model);
 
@@ -504,7 +539,10 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     });
                     fieldType = new NamedType(callbackName);
                 }
-                fields.Add(new Field(fieldName!, fieldType, bitWidth));
+                fields.Add(new Field(fieldName!, fieldType, bitWidth)
+                {
+                    IsAnonymous = isAnonymous
+                });
             }
         }
 
@@ -544,7 +582,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     }
 
     /// <summary>
-    /// Resolves a named field's anonymous record using Clang's shared source
+    /// Resolves an anonymous record field using Clang's shared source
     /// offset for the tag and the field's declarator. Multiple fields from the
     /// same declaration reuse the same synthetic type. If the AST does not
     /// establish this relationship, retain the original unresolved type.

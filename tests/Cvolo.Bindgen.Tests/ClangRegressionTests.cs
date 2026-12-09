@@ -51,7 +51,7 @@ public sealed class ClangRegressionTests
                 int use_collision_enum(fixture_collision_callbacks_status__proc value);
                 typedef struct { int left; int right; } pair;
                 typedef struct {
-                    struct { int x; int y; };
+                    struct { unsigned x : 3; int y; };
                 } fixture_nested;
                 typedef struct { fixture_nested value; } fixture_nested_parent;
                 int visit_nested(fixture_nested* ptr);
@@ -114,7 +114,7 @@ public sealed class ClangRegressionTests
                 "Clang: anonymous typedef struct is materialized");
             Assert.True(clangModel.Find<StructDeclaration>("fixture_nested") is { IsOpaque: true } &&
                   clangModel.Find<StructDeclaration>("fixture_nested_parent") is { IsOpaque: true },
-                "Clang: unsupported anonymous member promotion makes parent opaque transitively");
+                "Clang: bitfields in an anonymous member make embedding records opaque transitively");
             Assert.True(clangModel.Callbacks.Count(c => c.NativeName.StartsWith("fixture_io_callbacks_", StringComparison.Ordinal)) == 3,
                 "Clang: inline function pointer fields become named native delegates");
             Assert.True(clangModel.Find<EnumDeclaration>("ma_result") is { Values.Count: 2 } &&

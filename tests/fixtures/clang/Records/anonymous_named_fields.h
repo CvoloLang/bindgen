@@ -45,7 +45,7 @@ struct unsupported
 {
     union
     {
-        int integer;
+        unsigned flags : 3;
         float real;
     };
 };
