@@ -60,6 +60,28 @@ public sealed class VulkanBootstrapTests : IDisposable
         Assert.DoesNotContain("vkCreateDevice", native);
     }
 
+    [Fact]
+    public async Task DeviceProfileExtendsBootstrapWithoutChangingHandleAbi()
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request with { Profile = "device" }, writeOutput: false);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+
+        var model = result.Model!;
+        Assert.Equal("device", model.Metadata["profile"]);
+        Assert.Equal(12, model.Functions.Count());
+        var queue = model.Find<StructDeclaration>("VkDeviceQueueCreateInfo")!;
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Float), true), queue.Fields.Single(field => field.Name == "pQueuePriorities").Type);
+        var properties = model.Find<StructDeclaration>("VkQueueFamilyProperties")!;
+        Assert.Equal(new NamedType("VkExtent3D"), properties.Fields.Single(field => field.Name == "minImageTransferGranularity").Type);
+        Assert.True(model.Find<StructDeclaration>("VkDevice")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("VkQueue")!.IsOpaque);
+        var native = result.Output!.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
+        Assert.Contains("int CreateDevice(void* physicalDevice, VkDeviceCreateInfo* pCreateInfo, void* pAllocator, nint* pDevice)", native);
+        Assert.Contains("void GetDeviceQueue(void* device, uint queueFamilyIndex, uint queueIndex, nint* pQueue)", native);
+        Assert.Contains("[ImportName(\"vkGetDeviceProcAddr\")]", native);
+    }
+
     [Theory]
     [InlineData(null, "1.0", "x86_64-unknown-linux-gnu", null)]
     [InlineData("core", "1.0", "x86_64-unknown-linux-gnu", null)]
@@ -120,6 +142,29 @@ public sealed class VulkanBootstrapTests : IDisposable
                 <type category="bitmask">typedef <type>VkFlags</type> <name>VkInstanceCreateFlags</name>;</type>
                 <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkInstance</name>)</type>
                 <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkPhysicalDevice</name>)</type>
+                <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkDevice</name>)</type>
+                <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkQueue</name>)</type>
+                <type category="basetype">typedef <type>uint32_t</type> <name>VkBool32</name>;</type>
+                <type category="bitmask">typedef <type>VkFlags</type> <name>VkDeviceQueueCreateFlags</name>;</type>
+                <type category="struct" name="VkDeviceQueueCreateInfo">
+                  <member><type>VkDeviceQueueCreateFlags</type> <name>flags</name></member>
+                  <member>const <type>float</type>* <name>pQueuePriorities</name></member>
+                </type>
+                <type category="struct" name="VkPhysicalDeviceFeatures">
+                  <member><type>VkBool32</type> <name>robustBufferAccess</name></member>
+                </type>
+                <type category="struct" name="VkDeviceCreateInfo">
+                  <member>const <type>VkDeviceQueueCreateInfo</type>* <name>pQueueCreateInfos</name></member>
+                  <member>const <type>VkPhysicalDeviceFeatures</type>* <name>pEnabledFeatures</name></member>
+                </type>
+                <type category="struct" name="VkExtent3D">
+                  <member><type>uint32_t</type> <name>width</name></member>
+                  <member><type>uint32_t</type> <name>height</name></member>
+                  <member><type>uint32_t</type> <name>depth</name></member>
+                </type>
+                <type category="struct" name="VkQueueFamilyProperties">
+                  <member><type>VkExtent3D</type> <name>minImageTransferGranularity</name></member>
+                </type>
                 <type category="enum" name="VkResult"/>
                 <type category="enum" name="VkStructureType"/>
                 <type category="funcpointer">typedef void (VKAPI_PTR *<name>PFN_vkVoidFunction</name>)(void);</type>
@@ -193,6 +238,37 @@ public sealed class VulkanBootstrapTests : IDisposable
                 </command>
                 <command export="vulkan">
                   <proto><type>VkResult</type> <name>vkCreateDevice</name></proto>
+                  <param><type>VkPhysicalDevice</type> <name>physicalDevice</name></param>
+                  <param>const <type>VkDeviceCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkDevice</type>* <name>pDevice</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkGetPhysicalDeviceQueueFamilyProperties</name></proto>
+                  <param><type>VkPhysicalDevice</type> <name>physicalDevice</name></param>
+                  <param><type>uint32_t</type>* <name>pQueueFamilyPropertyCount</name></param>
+                  <param><type>VkQueueFamilyProperties</type>* <name>pQueueFamilyProperties</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyDevice</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkGetDeviceQueue</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>uint32_t</type> <name>queueFamilyIndex</name></param>
+                  <param><type>uint32_t</type> <name>queueIndex</name></param>
+                  <param><type>VkQueue</type>* <name>pQueue</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>PFN_vkVoidFunction</type> <name>vkGetDeviceProcAddr</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>char</type>* <name>pName</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkDeviceWaitIdle</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
                 </command>
               </commands>
               <feature api="vulkan,vulkansc" number="1.0">
@@ -204,6 +280,11 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <command name="vkEnumerateInstanceExtensionProperties"/>
                   <command name="vkEnumerateInstanceLayerProperties"/>
                   <command name="vkCreateDevice"/>
+                  <command name="vkGetPhysicalDeviceQueueFamilyProperties"/>
+                  <command name="vkDestroyDevice"/>
+                  <command name="vkGetDeviceQueue"/>
+                  <command name="vkGetDeviceProcAddr"/>
+                  <command name="vkDeviceWaitIdle"/>
                 </require>
               </feature>
             </registry>
