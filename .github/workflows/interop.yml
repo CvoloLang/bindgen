@@ -152,7 +152,7 @@ jobs:
       - name: Install Vulkan loader and software ICD
         if: matrix.case == 'vulkan'
         run: sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
-      - name: Compile and run Vulkan bootstrap bindings
+      - name: Compile Vulkan bootstrap bindings
         if: matrix.case == 'vulkan'
         shell: bash
         run: |
@@ -174,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/vulkan-interop"
-          mapfile -t drivers < <(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\\.[^/]+)?\\.json)
+          mapfile -t drivers < <(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd([.][^/]+)?[.]json$')
           if [ "${#drivers[@]}" -ne 1 ]; then
             printf 'Expected one lavapipe manifest, found %s\\n' "${#drivers[@]}"
             printf '%s\\n' "${drivers[@]}"
