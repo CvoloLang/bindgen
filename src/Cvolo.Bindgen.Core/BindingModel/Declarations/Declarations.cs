@@ -121,7 +121,7 @@ public sealed record ConstantDeclaration(
     BindingType? Type = null) : BindingDeclaration(Name)
 {
     /// <summary>
-    /// Compiler-evaluated integer literal, when available. Value retains
+    /// Compiler-evaluated numeric literal, when available. Value retains
     /// the original native macro spelling for diagnostic inspection.
     /// </summary>
     public string? EvaluatedValue { get; init; }

@@ -10,19 +10,20 @@ using Cvolo.Bindgen.Core.Pipeline;
 namespace Cvolo.Bindgen.Clang.Preprocessor;
 
 /// <summary>
-/// Evaluates C integer macro expressions in the actual header context.
+/// Evaluates C numeric macro expressions in the actual header context.
 /// Clang performs token expansion, integer promotions and constant folding.
+/// Floating results are measured as exact IEEE-754 bits, not AST display text.
 /// Invalid expressions never fall back to the untyped source evaluator.
 /// </summary>
-internal static class IntegerMacroProbe
+internal static class NumericMacroProbe
 {
     private const int BatchSize = 128;
 
-    internal sealed record EvaluatedInteger(PrimitiveType Type, string Value);
+    internal sealed record EvaluatedNumber(PrimitiveType Type, string Value);
 
-    public static async Task<Dictionary<string, EvaluatedInteger>> EvaluateAsync(string[] names, BindingRequest request, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+    public static async Task<Dictionary<string, EvaluatedNumber>> EvaluateAsync(string[] names, BindingRequest request, DiagnosticBag diagnostics, CancellationToken cancellationToken, bool floating = false)
     {
-        var evaluated = new Dictionary<string, EvaluatedInteger>(StringComparer.Ordinal);
+        var evaluated = new Dictionary<string, EvaluatedNumber>(StringComparer.Ordinal);
         if (names.Length == 0)
             return evaluated;
 
@@ -41,7 +42,7 @@ internal static class IntegerMacroProbe
             async Task EvaluateBatchAsync(string[] batch)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await File.WriteAllTextAsync(path, BuildProbe(batch, prefix), cancellationToken);
+                await File.WriteAllTextAsync(path, BuildProbe(batch, prefix, floating), cancellationToken);
                 var args = MacroCollector.BuildBaseArguments(request);
                 args.AddRange(["-x", "c", "-std=c11", "-include", Path.GetFullPath(request.InputPath),
                     "-Werror=integer-overflow", "-Werror=implicitly-unsigned-literal",
@@ -49,6 +50,9 @@ internal static class IntegerMacroProbe
                     "-Werror=shift-negative-value", "-Werror=shift-sign-overflow", "-Werror=division-by-zero",
                     "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter", "-Xclang", prefix,
                     "-fsyntax-only", path]);
+                if (floating)
+                    args.Add("-Werror=literal-range");
+
                 var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
                 if (result.ExitCode != 0)
                 {
@@ -56,7 +60,7 @@ internal static class IntegerMacroProbe
                     // constants. Split only failed batches, not every macro.
                     if (batch.Length == 1)
                     {
-                        ReportSkipped(batch[0], diagnostics);
+                        ReportSkipped(batch[0], diagnostics, floating);
                         return;
                     }
 
@@ -73,10 +77,14 @@ internal static class IntegerMacroProbe
 
                 for (var i = 0; i < batch.Length; i++)
                 {
-                    if (constants.TryGetValue($"{prefix}_{i}", out var constant) && ReadInteger(constant) is { } value)
+                    var member = $"{prefix}_{i}";
+                    var value = floating
+                        ? ReadFloating(constants, member)
+                        : constants.TryGetValue(member, out var constant) ? ReadInteger(constant) : null;
+                    if (value is not null)
                         evaluated.Add(batch[i], value);
                     else
-                        ReportSkipped(batch[i], diagnostics);
+                        ReportSkipped(batch[i], diagnostics, floating);
                 }
             }
         }
@@ -91,9 +99,15 @@ internal static class IntegerMacroProbe
     /// initializer also enables shift/overflow diagnostics that Clang can
     /// suppress in an enumerator context. Neither object is built or run.
     /// </summary>
-    private static string BuildProbe(string[] names, string prefix)
+    private static string BuildProbe(string[] names, string prefix, bool floating)
     {
         var source = new StringBuilder();
+        if (floating)
+        {
+            // The bit-cast representation below requires binary32/binary64
+            // and equally sized unsigned integer storage on this C target.
+            source.AppendLine("_Static_assert(sizeof(float) == 4 && sizeof(double) == 8 && sizeof(unsigned int) == 4 && sizeof(unsigned long long) == 8 && __CHAR_BIT__ == 8 && __FLT_RADIX__ == 2 && __FLT_MANT_DIG__ == 24 && __DBL_MANT_DIG__ == 53 && __FLT_MAX_EXP__ == 128 && __DBL_MAX_EXP__ == 1024, \"Unsupported floating representation\");");
+        }
         var guardPrefix = "__cvolo_bindgen_guard_" + prefix["__cvolo_bindgen_macro_".Length..];
         for (var i = 0; i < names.Length; i++)
         {
@@ -105,7 +119,19 @@ internal static class IntegerMacroProbe
         source.AppendLine("{");
         for (var i = 0; i < names.Length; i++)
         {
-            source.AppendLine($"    {prefix}_{i} = ({names[i]}),");
+            if (!floating)
+            {
+                source.AppendLine($"    {prefix}_{i} = ({names[i]}),");
+                continue;
+            }
+
+            var expression = $"({names[i]})";
+            var isFloat = $"__builtin_types_compatible_p(__typeof__({expression}), float)";
+            var isDouble = $"__builtin_types_compatible_p(__typeof__({expression}), double)";
+            source.AppendLine($"    {prefix}_{i}_type = {isFloat} ? 1 : {isDouble} ? 2 : 0,");
+            var storage = $"__typeof__(__builtin_choose_expr({isFloat}, 0U, 0ULL))";
+            var operand = $"__builtin_choose_expr({isFloat}, (float){expression}, (double){expression})";
+            source.AppendLine($"    {prefix}_{i}_bits = __builtin_bit_cast({storage}, {operand}),");
         }
 
         source.AppendLine("};");
@@ -117,7 +143,7 @@ internal static class IntegerMacroProbe
     /// enum's selected underlying type or an implicit cast to that type.
     /// Keep values exact up to the supported 64-bit integer domain.
     /// </summary>
-    private static EvaluatedInteger? ReadInteger(JsonElement node)
+    private static EvaluatedNumber? ReadInteger(JsonElement node)
     {
         if (node.GetProperty("kind").GetString() == "ConstantExpr")
         {
@@ -140,7 +166,7 @@ internal static class IntegerMacroProbe
             if (kind == PrimitiveKind.Void || number < long.MinValue || number > ulong.MaxValue)
                 return null;
 
-            return new EvaluatedInteger(new PrimitiveType(kind), number.ToString(CultureInfo.InvariantCulture));
+            return new EvaluatedNumber(new PrimitiveType(kind), number.ToString(CultureInfo.InvariantCulture));
         }
 
         if (node.TryGetProperty("inner", out var children))
@@ -155,9 +181,53 @@ internal static class IntegerMacroProbe
         return null;
     }
 
-    private static void ReportSkipped(string name, DiagnosticBag diagnostics)
+    /// <summary>
+    /// Reads the exact binary result and formats a round-trippable decimal.
+    /// Nonfinite values and types outside float/double are not emitted.
+    /// </summary>
+    private static EvaluatedNumber? ReadFloating(IReadOnlyDictionary<string, JsonElement> constants, string name)
     {
+        if (!constants.TryGetValue(name + "_type", out var typeNode) ||
+            !constants.TryGetValue(name + "_bits", out var bitsNode))
+            return null;
+
+        var type = ReadInteger(typeNode)?.Value;
+        var bits = ReadInteger(bitsNode)?.Value;
+        if (bits is null)
+            return null;
+
+        if (type == "1" && uint.TryParse(bits, NumberStyles.None, CultureInfo.InvariantCulture, out var singleBits))
+        {
+            var value = BitConverter.Int32BitsToSingle(unchecked((int)singleBits));
+            if (!float.IsFinite(value))
+                return null;
+
+            var text = singleBits == 0x80000000U ? "-0" : value.ToString("R", CultureInfo.InvariantCulture);
+            return new EvaluatedNumber(new PrimitiveType(PrimitiveKind.Float), FormatFloating(text));
+        }
+
+        if (type == "2" && ulong.TryParse(bits, NumberStyles.None, CultureInfo.InvariantCulture, out var doubleBits))
+        {
+            var value = BitConverter.Int64BitsToDouble(unchecked((long)doubleBits));
+            if (!double.IsFinite(value))
+                return null;
+
+            var text = doubleBits == 0x8000000000000000UL ? "-0" : value.ToString("R", CultureInfo.InvariantCulture);
+            return new EvaluatedNumber(new PrimitiveType(PrimitiveKind.Double), FormatFloating(text));
+        }
+
+        return null;
+    }
+
+    private static string FormatFloating(string text)
+    {
+        return text.IndexOfAny(['.', 'e', 'E']) >= 0 ? text : text + ".0";
+    }
+
+    private static void ReportSkipped(string name, DiagnosticBag diagnostics, bool floating)
+    {
+        var kind = floating ? "finite float/double" : "integer";
         diagnostics.Warning(DiagnosticIds.UnsupportedMacro,
-            $"Macro '{name}' skipped (Clang could not verify a supported integer constant expression).");
+            $"Macro '{name}' skipped (Clang could not verify a supported {kind} constant expression).");
     }
 }

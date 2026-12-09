@@ -51,7 +51,7 @@ internal static partial class MacroCollector
             changed = false;
             foreach (var name in valid.ToArray())
             {
-                var identifiers = MacroIdentifiers(values[name]);
+                var identifiers = MacroIdentifiers(values[name], isCpp);
                 if (identifiers.Any(id => !valid.Contains(id)))
                 {
                     valid.Remove(name);
@@ -73,19 +73,25 @@ internal static partial class MacroCollector
         // Even a single integer literal has a target-dependent C type:
         // suffixes and the literal's radix/range determine its candidate
         // types. Let Clang resolve both the value and type uniformly.
-        var integerNames = declarations.Where(declaration =>
-            IsIntegerExpression(declaration.NativeName, values, new HashSet<string>(StringComparer.Ordinal)))
-            .Select(declaration => declaration.NativeName).ToArray();
-        var evaluated = await IntegerMacroProbe.EvaluateAsync(integerNames, request, diagnostics, cancellationToken);
-        var candidates = integerNames.ToHashSet(StringComparer.Ordinal);
+        var kinds = declarations.ToDictionary(declaration => declaration.NativeName,
+            declaration => ClassifyExpression(declaration.NativeName, values, new HashSet<string>(StringComparer.Ordinal)),
+            StringComparer.Ordinal);
+        var integerNames = kinds.Where(pair => pair.Value == ExpressionKind.Integer).Select(pair => pair.Key).ToArray();
+        var floatingNames = kinds.Where(pair => pair.Value == ExpressionKind.Floating).Select(pair => pair.Key).ToArray();
+        var evaluated = await NumericMacroProbe.EvaluateAsync(integerNames, request, diagnostics, cancellationToken);
+        var floating = await NumericMacroProbe.EvaluateAsync(floatingNames, request, diagnostics, cancellationToken, floating: true);
+        foreach (var (name, value) in floating)
+        {
+            evaluated.Add(name, value);
+        }
         var retained = new List<ConstantDeclaration>();
         foreach (var declaration in declarations)
         {
-            if (evaluated.TryGetValue(declaration.NativeName, out var integer))
+            if (evaluated.TryGetValue(declaration.NativeName, out var number))
             {
-                retained.Add(declaration with { Type = integer.Type, EvaluatedValue = integer.Value });
+                retained.Add(declaration with { Type = number.Type, EvaluatedValue = number.Value });
             }
-            else if (!candidates.Contains(declaration.NativeName))
+            else if (kinds[declaration.NativeName] == ExpressionKind.Other)
             {
                 // Parenthesized noninteger expressions are not part of this
                 // integer feature. Preserve the existing literal subset.
@@ -236,22 +242,41 @@ internal static partial class MacroCollector
         return true;
     }
 
+    private enum ExpressionKind
+    {
+        Integer,
+        Floating,
+        Other
+    }
+
     /// <summary>
-    /// Separates the existing string/floating literal subset from integer
-    /// expressions, following object-like macro references without evaluating
-    /// them. Cyclic integer references are sent to Clang and rejected there.
+    /// Classifies the source tokens, following aliases without evaluating
+    /// them. Clang determines the actual result type. Expressions involving
+    /// floating operands are probed separately from integer expressions;
+    /// strings keep the existing literal handling.
     /// </summary>
-    private static bool IsIntegerExpression(string name, IReadOnlyDictionary<string, string> values, HashSet<string> active)
+    private static ExpressionKind ClassifyExpression(string name, IReadOnlyDictionary<string, string> values, HashSet<string> active)
     {
         if (!active.Add(name))
-            return true;
+            return ExpressionKind.Integer; // Clang diagnoses cyclic expansion.
 
         try
         {
-            if (!values.TryGetValue(name, out var value) || value.Contains('"') || value.Contains('.'))
-                return false;
+            if (!values.TryGetValue(name, out var value) || value.Contains('"'))
+                return ExpressionKind.Other;
 
-            return MacroIdentifiers(value).All(identifier => IsIntegerExpression(identifier, values, active));
+            var kind = FloatingLiteralRegex().IsMatch(value) ? ExpressionKind.Floating : ExpressionKind.Integer;
+            foreach (var identifier in MacroIdentifiers(value, isCpp: false))
+            {
+                var dependency = ClassifyExpression(identifier, values, active);
+                if (dependency == ExpressionKind.Other)
+                    return dependency;
+
+                if (dependency == ExpressionKind.Floating)
+                    kind = dependency;
+            }
+
+            return kind;
         }
         finally
         {
@@ -259,11 +284,11 @@ internal static partial class MacroCollector
         }
     }
 
-    private static IEnumerable<string> MacroIdentifiers(string value)
+    private static IEnumerable<string> MacroIdentifiers(string value, bool isCpp)
     {
-        // Hex literals (0x...) should not create bogus 'x...' identifier references.
         if (value.StartsWith('"') && value.EndsWith('"')) return [];
-        var withoutNumbers = NumericLiteralRegex().Replace(value, " ");
+        var pattern = isCpp ? LegacyNumericLiteralRegex() : NumericLiteralRegex();
+        var withoutNumbers = pattern.Replace(value, " ");
         return IdentifierTokenRegex().Matches(withoutNumbers).Select(m => m.Value);
     }
 
@@ -282,6 +307,14 @@ internal static partial class MacroCollector
     [GeneratedRegex(@"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*")]
     private static partial Regex IdentifierTokenRegex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:[uUlLfF]+)?")]
+    private const string FloatingTokenPattern = @"(?:0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+|[0-9]+\.[0-9]*|\.[0-9]+)[fFlL]?";
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])" + FloatingTokenPattern + @"(?![A-Za-z0-9_])")]
+    private static partial Regex FloatingLiteralRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:" + FloatingTokenPattern + @"|0[xX][0-9a-fA-F]+[uUlL]*|[0-9]+[uUlL]*)")]
     private static partial Regex NumericLiteralRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:[uUlLfF]+)?")]
+    private static partial Regex LegacyNumericLiteralRegex();
 }

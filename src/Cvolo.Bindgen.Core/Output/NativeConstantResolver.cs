@@ -24,7 +24,12 @@ internal static class NativeConstantResolver
         error = string.Empty;
         if (declaration.EvaluatedValue is { } evaluated)
         {
-            literal = FormatEvaluatedInteger(declaration.Value, evaluated, mappedType);
+            literal = mappedType switch
+            {
+                "float" => evaluated + "f",
+                "double" => evaluated,
+                _ => FormatEvaluatedInteger(declaration.Value, evaluated, mappedType)
+            };
             return true;
         }
 

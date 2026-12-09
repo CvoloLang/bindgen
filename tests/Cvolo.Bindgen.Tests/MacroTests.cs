@@ -13,6 +13,66 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class MacroTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    [InlineData("i686-unknown-linux-gnu")]
+    public async Task PreservesRoundedFloatingMacroValues(string target)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "floating_values.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var expected = new (string NativeName, string Name, PrimitiveKind Kind, string Value)[]
+        {
+            ("SINGLE", "Single", PrimitiveKind.Float, "1.25"),
+            ("DOUBLE_VALUE", "DoubleValue", PrimitiveKind.Double, "1.25"),
+            ("EXPONENT", "Exponent", PrimitiveKind.Double, "1000.0"),
+            ("SINGLE_EXPONENT", "SingleExponent", PrimitiveKind.Float, "0.002"),
+            ("LEADING_DOT", "LeadingDot", PrimitiveKind.Float, "0.5"),
+            ("TRAILING_DOT", "TrailingDot", PrimitiveKind.Double, "2.0"),
+            ("HEX_FLOAT", "HexFloat", PrimitiveKind.Float, "0.140625"),
+            ("HEX_DOUBLE", "HexDouble", PrimitiveKind.Double, "6.0"),
+            ("FLOAT_BASE", "FloatBase", PrimitiveKind.Float, "0.1"),
+            ("FLOAT_SUM", "FloatSum", PrimitiveKind.Float, "0.3"),
+            ("DOUBLE_SUM", "DoubleSum", PrimitiveKind.Double, "0.30000000000000004"),
+            ("MIXED_SUM", "MixedSum", PrimitiveKind.Double, "3.0"),
+            ("FLOAT_ALIAS", "FloatAlias", PrimitiveKind.Float, "0.140625"),
+            ("NEGATIVE_ZERO", "NegativeZero", PrimitiveKind.Float, "-0.0"),
+            ("NEGATIVE_DOUBLE_ZERO", "NegativeDoubleZero", PrimitiveKind.Double, "-0.0"),
+            ("AFTER_INVALID", "AfterInvalid", PrimitiveKind.Float, "1.5")
+        };
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, kind, value) in expected)
+        {
+            var constant = Assert.Single(result.Model.Constants, item => item.NativeName == nativeName);
+            Assert.Equal(new PrimitiveType(kind), constant.Type);
+            Assert.Equal(value, constant.EvaluatedValue);
+
+            var type = kind == PrimitiveKind.Float ? "float" : "double";
+            var suffix = kind == PrimitiveKind.Float ? "f" : "";
+            Assert.Contains($"public global {type} {name} = {value}{suffix};", constants);
+        }
+
+        Assert.Equal("0x1.2p-3f", result.Model.Constants.Single(item => item.NativeName == "HEX_FLOAT").Value);
+        Assert.Contains("public global int IntegerHex = 0x1e3;", constants);
+        Assert.Contains("public global string TextAlias = \"1e3\";", constants);
+        foreach (var name in new[] { "LONG_DOUBLE", "INFINITY_VALUE", "OVERFLOW_VALUE", "FLOAT_COMPARISON" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", true)]
     [InlineData("x86_64-pc-windows-msvc", false)]
     [InlineData("aarch64-unknown-linux-gnu", true)]
