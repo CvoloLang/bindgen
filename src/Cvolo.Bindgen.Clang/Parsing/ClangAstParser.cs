@@ -24,6 +24,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly Dictionary<string, string> _recordDumpKeys = new(StringComparer.Ordinal);
     private byte[]? _sourceBytes;
     private readonly HashSet<string> _nonDefaultFunctions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _aggregateGlobals = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
     private bool _materializeAnonymousFields;
@@ -86,7 +87,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
         if (!isCpp)
         {
-            await AggregateAbiVerifier.VerifyAsync(resolved, request, _recordSpellings, _nonDefaultFunctions, diagnostics, cancellationToken);
+            await AggregateAbiVerifier.VerifyAsync(resolved, request, _recordSpellings, _nonDefaultFunctions, _aggregateGlobals, diagnostics, cancellationToken);
+            resolved = DropUnverifiedAggregateGlobals(resolved);
         }
 
         return resolved;
@@ -463,7 +465,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 GetString(child, "kind") is "AsmLabelAttr" or "VisibilityAttr" or "WeakAttr" or "WeakImportAttr");
 
         var storage = CTypeSpellingParser.Parse(canonical);
-        if (specialStorage || specialLinkage || !IsSupportedGlobalStorage(storage))
+        var aggregateCandidate = storage is NamedType &&
+            Regex.IsMatch(canonical, @"^(?:const\s+)?struct\s+[A-Za-z_][A-Za-z0-9_]*(?:\s+const)?$");
+        if (specialStorage || specialLinkage || (!aggregateCandidate && !IsSupportedGlobalStorage(storage)))
         {
             diagnostics.Warning(DiagnosticIds.UnsupportedDeclaration,
                 $"Native global '{name}' omitted: only ordinary externally linked scalar, pointer or fixed scalar array storage is supported.", GetLocation(node));
@@ -478,6 +482,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         {
             storage = ResolveGlobalCallbackType(named, model) ?? storage;
         }
+
+        if (aggregateCandidate)
+            _aggregateGlobals.Add(name);
 
         model.Add(new GlobalDeclaration(name, storage, CTypeSpellingParser.HasTopLevelConst(canonical))
         {
@@ -507,6 +514,35 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             PointerType => true,
             _ => false
         };
+    }
+
+    /// <summary>
+    /// A candidate structure is not foreign storage until Clang confirms
+    /// its layout against the supported SDK profile. Unsupported objects
+    /// retain the existing global-omission warning policy.
+    /// </summary>
+    private BindingModel DropUnverifiedAggregateGlobals(BindingModel model)
+    {
+        var result = new BindingModel(model.SourceName, model.SourceKind);
+        foreach (var (key, value) in model.Metadata)
+        {
+            result.Metadata[key] = value;
+        }
+
+        foreach (var declaration in model.Declarations)
+        {
+            if (declaration is GlobalDeclaration global && _aggregateGlobals.Contains(global.NativeName) &&
+                !model.Metadata.ContainsKey("abi.global.verified." + global.NativeName))
+            {
+                diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
+                    $"Native global '{global.NativeName}' omitted: native structure storage layout is not verified for this SDK and target.", global.Location);
+                continue;
+            }
+
+            result.Add(declaration);
+        }
+
+        return result;
     }
 
     private static NamedType? ResolveGlobalCallbackType(NamedType type, BindingModel model)

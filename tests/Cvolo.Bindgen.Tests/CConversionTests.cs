@@ -1179,6 +1179,51 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task ImportsOnlyVerifiedNativeStructureGlobals(string target, bool verified)
+    {
+        var result = await GenerateAsync("Functions", "record_globals.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+        var native = GetOutput(result, "Native");
+
+        foreach (var name in new[] { "live", "readonly_pair", "three", "with_padding" })
+        {
+            Assert.Equal(verified, model.Find<GlobalDeclaration>(name) is not null);
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.global.verified." + name));
+            if (!verified)
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                    diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        foreach (var name in new[] { "floating", "const_member", "volatile_field", "unaligned", "unknown" })
+        {
+            Assert.Null(model.Find<GlobalDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.Null(model.Find<GlobalDeclaration>("ambiguous"));
+        Assert.Null(model.Find<FunctionDeclaration>("by_value"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+            diagnostic.Message.Contains("'by_value'"));
+        Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified.by_value"));
+
+        if (!verified)
+            return;
+
+        Assert.Equal(new NamedType("pair"), model.Find<GlobalDeclaration>("live")!.Type);
+        Assert.True(model.Find<GlobalDeclaration>("readonly_pair")!.IsReadOnly);
+        Assert.Contains("public global var Pair Live;", native);
+        Assert.Contains("public global Pair ReadonlyPair;", native);
+        Assert.Contains("public global var Twelve Three;", native);
+        Assert.Contains("public global var Padded WithPadding;", native);
+        Assert.Contains("public struct Pair", GetOutput(result, "Types"));
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", "ulong")]
     [InlineData("x86_64-pc-windows-msvc", "uint")]
     [InlineData("aarch64-unknown-linux-gnu", "ulong")]
@@ -1268,7 +1313,19 @@ public sealed class CConversionTests
         Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Int), 4), model.Find<GlobalDeclaration>("data")!.Type);
         Assert.Contains("public global var int[4] Data;", native);
 
-        foreach (var name in new[] { "status", "atomic_count", "tls_count", "extended", "object", "renamed" })
+        if (target == "x86_64-unknown-linux-gnu")
+        {
+            Assert.Equal(new NamedType("payload"), model.Find<GlobalDeclaration>("object")!.Type);
+            Assert.True(model.Metadata.ContainsKey("abi.global.verified.object"));
+        }
+        else
+        {
+            Assert.Null(model.Find<GlobalDeclaration>("object"));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Message.Contains("'object'"));
+        }
+
+        foreach (var name in new[] { "status", "atomic_count", "tls_count", "extended", "renamed" })
         {
             Assert.Null(model.Find<GlobalDeclaration>(name));
             Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&

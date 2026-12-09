@@ -18,13 +18,13 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 internal static class AggregateAbiVerifier
 {
     /// <summary>
-    /// Verifies complete function signatures in one syntax-only Clang probe.
+    /// Verifies function signatures and eligible foreign record storage in one syntax-only Clang probe.
     /// No target code is executed. Missing evidence leaves the existing
     /// strict/partial policy in effect.
     /// </summary>
-    public static async Task VerifyAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> recordSpellings, IReadOnlySet<string> nonDefaultFunctions, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+    public static async Task VerifyAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> recordSpellings, IReadOnlySet<string> nonDefaultFunctions, IReadOnlySet<string> aggregateGlobals, DiagnosticBag diagnostics, CancellationToken cancellationToken)
     {
-        var candidates = new List<(FunctionDeclaration Function, string[] Checks)>();
+        var candidates = new List<(string MetadataKey, string[] Checks)>();
 
         foreach (var function in model.Functions)
         {
@@ -52,8 +52,33 @@ internal static class AggregateAbiVerifier
 
             if (supported)
             {
-                candidates.Add((function, checks.ToArray()));
+                candidates.Add(("abi.aggregate.verified." + function.NativeName, checks.ToArray()));
             }
+        }
+
+        foreach (var global in model.Globals.Where(global => aggregateGlobals.Contains(global.NativeName)))
+        {
+            if (global.Type is not NamedType named ||
+                model.Find<StructDeclaration>(named.Name) is not { } record ||
+                !recordSpellings.TryGetValue(record.NativeName, out var spelling))
+                continue;
+
+            var checks = new List<string>();
+            if (!TryBuildLayoutChecks(record, spelling, checks, forCall: false))
+                continue;
+
+            checks.Add($"__builtin_types_compatible_p(__typeof__({global.NativeName}), {spelling})");
+            checks.Add($"sizeof({global.NativeName}) == sizeof({spelling})");
+            foreach (var field in record.Fields)
+            {
+                // A scalar BindingType does not encode top-level qualifiers
+                // on a field. Never import such storage as a mutable record.
+                var access = $"(({spelling}*)0)->{field.Name}";
+                checks.Add($"!__builtin_types_compatible_p(__typeof__(&({access})), const __typeof__({access}) *)");
+                checks.Add($"!__builtin_types_compatible_p(__typeof__(&({access})), volatile __typeof__({access}) *)");
+            }
+
+            candidates.Add(("abi.global.verified." + global.NativeName, checks.ToArray()));
         }
 
         if (candidates.Count == 0)
@@ -91,7 +116,7 @@ internal static class AggregateAbiVerifier
             var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
             if (result.ExitCode != 0)
             {
-                diagnostics.Warning(DiagnosticIds.UnsupportedLayout, "Could not verify native aggregate layouts with Clang; aggregate signatures remain unsupported. " + result.StdErr.Trim());
+                diagnostics.Warning(DiagnosticIds.UnsupportedLayout, "Could not verify native aggregate layouts with Clang; aggregate signatures and storage remain unsupported. " + result.StdErr.Trim());
                 return;
             }
 
@@ -108,7 +133,7 @@ internal static class AggregateAbiVerifier
             {
                 if (verified.Contains($"{probeName}_{i}"))
                 {
-                    model.Metadata["abi.aggregate.verified." + candidates[i].Function.NativeName] = "cvolo-0.0.21-alpha-linux-x64";
+                    model.Metadata[candidates[i].MetadataKey] = "cvolo-0.0.21-alpha-linux-x64";
                 }
             }
         }
@@ -152,9 +177,10 @@ internal static class AggregateAbiVerifier
     /// Computes the natural Cvolo layout for flat integer fields and asks
     /// Clang to verify every field offset, field size, aggregate size and
     /// alignment. The compiler's unimplemented split-register class (9..16
-    /// bytes) and non-natural layouts are deliberately excluded.
+    /// bytes) is excluded for function calls only; globals are storage,
+    /// not argument transport. Non-natural layouts are always excluded.
     /// </summary>
-    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, List<string> checks)
+    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, List<string> checks, bool forCall = true)
     {
         if (record.IsOpaque || record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null ||
             record.PreviewLayout is { Pack: not null } or { Align: not null } or { Size: not null } or { IsExplicit: true } ||
@@ -190,7 +216,7 @@ internal static class AggregateAbiVerifier
         }
 
         var totalSize = AlignUp(offset, alignment);
-        if (totalSize is not (1 or 2 or 4 or 8) && totalSize <= 16)
+        if (forCall && totalSize is not (1 or 2 or 4 or 8) && totalSize <= 16)
             return false;
 
         checks.Add($"sizeof({spelling}) == {totalSize}");

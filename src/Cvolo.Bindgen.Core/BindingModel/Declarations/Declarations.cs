@@ -128,7 +128,7 @@ public sealed record CallbackDeclaration(
 }
 
 /// <summary>
-/// A native externally linked scalar, pointer or fixed array object, imported by symbol rather
+/// A native externally linked object with supported storage, imported by symbol rather
 /// than copied into a generated constant. Read-only describes the C
 /// declaration's top-level const qualifier.
 /// </summary>

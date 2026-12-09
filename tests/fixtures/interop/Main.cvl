@@ -145,5 +145,30 @@ int Main()
         return 19;
     }
 
+    if (StateSize() != 12 || sizeof<State>() != 12)
+    {
+        return 20;
+    }
+
+    if (Fixture.Native.StateValue.A != 10 || Fixture.Native.StateValue.B != 20 ||
+        Fixture.Native.StateValue.C != 30 || Fixture.Native.FixedState.A != 1 ||
+        Fixture.Native.FixedState.B != 2 || Fixture.Native.FixedState.C != 3)
+    {
+        return 21;
+    }
+
+    BumpState();
+    if (Fixture.Native.StateValue.A != 11 || Fixture.Native.StateValue.B != 22 ||
+        Fixture.Native.StateValue.C != 33)
+    {
+        return 22;
+    }
+
+    Fixture.Native.StateValue.B = 42;
+    if (ReadState() != 86)
+    {
+        return 23;
+    }
+
     return 0;
 }

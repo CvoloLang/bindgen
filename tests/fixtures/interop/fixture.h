@@ -42,6 +42,19 @@ typedef struct
     int g;
 } fixture_info;
 
+struct fixture_state
+{
+    int a;
+    int b;
+    int c;
+};
+
+extern struct fixture_state fixture_state_value;
+extern const struct fixture_state fixture_fixed_state;
+int fixture_state_size(void);
+int fixture_read_state(void);
+void fixture_bump_state(void);
+
 fixture_pair fixture_bump_pair(fixture_pair value);
 fixture_info fixture_make_info(int start);
 fixture_info fixture_bump_info(fixture_info value);

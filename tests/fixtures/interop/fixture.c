@@ -25,6 +25,26 @@ void fixture_bump_values(void)
     }
 }
 
+struct fixture_state fixture_state_value = { 10, 20, 30 };
+const struct fixture_state fixture_fixed_state = { 1, 2, 3 };
+
+int fixture_state_size(void)
+{
+    return (int)sizeof(struct fixture_state);
+}
+
+int fixture_read_state(void)
+{
+    return fixture_state_value.a + fixture_state_value.b + fixture_state_value.c;
+}
+
+void fixture_bump_state(void)
+{
+    fixture_state_value.a += 1;
+    fixture_state_value.b += 2;
+    fixture_state_value.c += 3;
+}
+
 int fixture_read_pointer(void)
 {
     return *fixture_pointer;
