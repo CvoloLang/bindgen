@@ -51,4 +51,9 @@ public sealed record FunctionPointerType(
     CallingConvention CallingConvention) : BindingType
 {
     public bool IsVariadic { get; init; }
+
+    /// <summary>
+    /// Distinguishes C's unspecified parameter list from a void prototype.
+    /// </summary>
+    public bool HasPrototype { get; init; } = true;
 }

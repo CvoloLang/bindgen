@@ -61,7 +61,14 @@ public sealed record FunctionDeclaration(
     BindingType ReturnType,
     IReadOnlyList<Parameter> Parameters,
     CallingConvention CallingConvention = CallingConvention.C,
-    bool IsVariadic = false) : BindingDeclaration(Name);
+    bool IsVariadic = false) : BindingDeclaration(Name)
+{
+    /// <summary>
+    /// False for a C declaration with an unspecified parameter list.
+    /// An empty parameter collection alone does not establish zero arity.
+    /// </summary>
+    public bool HasPrototype { get; init; } = true;
+}
 
 public sealed record StructDeclaration(
     string Name,
@@ -113,6 +120,11 @@ public sealed record CallbackDeclaration(
     CallingConvention CallingConvention = CallingConvention.C) : BindingDeclaration(Name)
 {
     public bool IsVariadic { get; init; }
+
+    /// <summary>
+    /// False for a C function pointer with an unspecified parameter list.
+    /// </summary>
+    public bool HasPrototype { get; init; } = true;
 }
 
 public sealed record ConstantDeclaration(

@@ -1036,6 +1036,65 @@ public sealed class CConversionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task RejectsUnspecifiedCParameterLists(bool allowPartial)
+    {
+        var result = await GenerateAsync("Functions", "nonprototype.h", allowPartial: allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+
+        var model = result.Model;
+        Assert.True(model.Find<FunctionDeclaration>("modern")!.HasPrototype);
+        Assert.Empty(model.Find<FunctionDeclaration>("modern")!.Parameters);
+        var upgraded = Assert.Single(model.Functions, function => function.NativeName == "upgraded");
+        Assert.True(upgraded.HasPrototype);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), Assert.Single(upgraded.Parameters).Type);
+        Assert.True(model.Find<FunctionDeclaration>("reverse")!.HasPrototype);
+        Assert.True(model.Find<FunctionDeclaration>("modern_factory")!.HasPrototype);
+        Assert.True(Assert.IsType<FunctionPointerType>(model.Find<FunctionDeclaration>("modern_factory")!.ReturnType).HasPrototype);
+        Assert.True(model.Find<CallbackDeclaration>("modern_callback")!.HasPrototype);
+
+        if (!allowPartial)
+        {
+            Assert.False(model.Find<FunctionDeclaration>("legacy")!.HasPrototype);
+            Assert.False(model.Find<FunctionDeclaration>("legacy_factory")!.HasPrototype);
+            Assert.True(model.Find<FunctionDeclaration>("legacy_return")!.HasPrototype);
+            Assert.False(Assert.IsType<FunctionPointerType>(model.Find<FunctionDeclaration>("legacy_return")!.ReturnType).HasPrototype);
+            Assert.False(model.Find<CallbackDeclaration>("legacy_callback")!.HasPrototype);
+            Assert.False(model.Find<CallbackDeclaration>("legacy_inline_callback_proc")!.HasPrototype);
+            Assert.False(Assert.IsType<FunctionPointerType>(Assert.Single(model.Find<FunctionDeclaration>("register_inline")!.Parameters).Type).HasPrototype);
+
+            foreach (var name in new[] { "legacy", "legacy_factory", "legacy_return", "legacy_callback", "legacy_inline_callback_proc", "register_inline", "register_nested" })
+            {
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                    diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{name}'") &&
+                    diagnostic.Message.Contains("unspecified parameter list"));
+            }
+
+            return;
+        }
+
+        AssertSuccessful(result);
+        foreach (var name in new[] { "legacy", "legacy_factory", "legacy_return", "legacy_callback", "legacy_alias", "legacy_holder",
+            "legacy_inline", "legacy_inline_callback_proc", "use_legacy", "use_holder", "use_inline_holder", "register_inline", "register_nested" })
+        {
+            Assert.DoesNotContain(model.Declarations, declaration => declaration.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("Modern()", native);
+        Assert.Contains("Upgraded(int value)", native);
+        Assert.Contains("Reverse(int value)", native);
+        Assert.Contains("UseModern(ModernCallback callback)", native);
+        Assert.Contains("Independent(int value)", native);
+        Assert.DoesNotContain("Legacy()", native);
+        Assert.DoesNotContain("RegisterInline(", native);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task RejectsVariadicCallbacksWithoutMisclassifyingOuterFunctions(bool allowPartial)
     {
         var result = await GenerateAsync("Functions", "variadic_callbacks.h", allowPartial: allowPartial);

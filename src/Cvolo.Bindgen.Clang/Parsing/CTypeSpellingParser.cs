@@ -7,7 +7,7 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 
 internal static partial class CTypeSpellingParser
 {
-    public static BindingType Parse(string spelling)
+    public static BindingType Parse(string spelling, bool isCpp = false)
     {
         var text = Normalize(spelling);
         // Leave nested attributes in callback parameter spellings. They
@@ -17,13 +17,14 @@ internal static partial class CTypeSpellingParser
         var functionPointer = FunctionPointerRegex().Match(text);
         if (functionPointer.Success)
         {
-            var returnType = Parse(functionPointer.Groups["ret"].Value);
+            var returnType = Parse(functionPointer.Groups["ret"].Value, isCpp);
             var parametersText = functionPointer.Groups["args"].Value.Trim();
-            var parameters = ParseFunctionPointerParameters(parametersText);
+            var parameters = ParseFunctionPointerParameters(parametersText, isCpp);
             var callbackParts = functionPointer.Groups["pointers"].Value.Split('*');
             BindingType callbackType = new FunctionPointerType(returnType, parameters, ParseConvention(spelling))
             {
-                IsVariadic = SplitTopLevel(parametersText).LastOrDefault() == "..."
+                IsVariadic = SplitTopLevel(parametersText).LastOrDefault() == "...",
+                HasPrototype = isCpp || parametersText.Length != 0
             };
 
             // The first star is represented by FunctionPointerType itself.
@@ -61,7 +62,7 @@ internal static partial class CTypeSpellingParser
         if (arrayMatches.Count > 0 && arrayPointer.Success)
         {
             var element = arrayPointer.Groups["element"].Value;
-            BindingType arrayType = Parse(element);
+            BindingType arrayType = Parse(element, isCpp);
             foreach (var length in arrayMatches)
             {
                 arrayType = new ArrayType(arrayType, length);
@@ -181,7 +182,7 @@ internal static partial class CTypeSpellingParser
         }
     }
 
-    private static IReadOnlyList<Parameter> ParseFunctionPointerParameters(string text)
+    private static IReadOnlyList<Parameter> ParseFunctionPointerParameters(string text, bool isCpp)
     {
         if (string.IsNullOrWhiteSpace(text) || text == "void")
             return [];
@@ -192,7 +193,7 @@ internal static partial class CTypeSpellingParser
 
         var result = new List<Parameter>(parts.Count);
         for (var i = 0; i < parts.Count; i++)
-            result.Add(new Parameter($"arg{i}", Parse(parts[i])));
+            result.Add(new Parameter($"arg{i}", Parse(parts[i], isCpp)));
         return result;
     }
 

@@ -28,7 +28,7 @@ internal static class AggregateAbiVerifier
 
         foreach (var function in model.Functions)
         {
-            if (function.IsVariadic || function.CallingConvention != CallingConvention.C ||
+            if (!function.HasPrototype || function.IsVariadic || function.CallingConvention != CallingConvention.C ||
                 nonDefaultFunctions.Contains(function.NativeName))
                 continue;
 

@@ -27,6 +27,11 @@ internal static class CallbackAbiValidator
                 diagnostics.Error(DiagnosticIds.UnsupportedDeclaration,
                     $"Native declaration '{declaration.NativeName}' contains an unsupported or ambiguous calling convention for the target. Cvolo supports C and target-specific system conventions.", declaration.Location);
             }
+            else if (HasUnspecifiedParameters(declaration))
+            {
+                diagnostics.Error(DiagnosticIds.UnsupportedDeclaration,
+                    $"Native declaration '{declaration.NativeName}' contains a C callable with an unspecified parameter list. A fixed zero-parameter signature would not preserve its ABI.", declaration.Location);
+            }
             else if (HasVariadicCallback(declaration))
             {
                 diagnostics.Error(DiagnosticIds.UnsupportedDeclaration,
@@ -53,12 +58,15 @@ internal static class CallbackAbiValidator
         foreach (var declaration in model.Declarations)
         {
             var unsupportedConvention = HasUnsupportedConvention(declaration, model);
+            var unspecifiedParameters = HasUnspecifiedParameters(declaration);
             var hasVariadicCallback = HasVariadicCallback(declaration);
-            if (unsupportedConvention || hasVariadicCallback || HasUnsupportedCallback(declaration, model))
+            if (unsupportedConvention || unspecifiedParameters || hasVariadicCallback || HasUnsupportedCallback(declaration, model))
             {
                 var reason = "contains a callback with an unverified by-value ABI";
                 if (unsupportedConvention)
                     reason = "contains an unsupported or ambiguous calling convention for the target";
+                else if (unspecifiedParameters)
+                    reason = "contains a C callable with an unspecified parameter list";
                 else if (hasVariadicCallback)
                     reason = "contains a variadic callback unsupported by Cvolo native delegates";
                 ReportOmission(declaration, reason, diagnostics);
@@ -185,6 +193,29 @@ internal static class CallbackAbiValidator
             return false;
 
         return target.Contains("windows", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// An unspecified C parameter list cannot be emitted as a callable with
+    /// fixed arity. Inspect inline types as well as named declarations; the
+    /// partial dependency closure handles references to omitted named types.
+    /// </summary>
+    private static bool HasUnspecifiedParameters(BindingDeclaration declaration)
+    {
+        return declaration is FunctionDeclaration { HasPrototype: false } or CallbackDeclaration { HasPrototype: false } ||
+            GetReferencedTypes(declaration).Any(ContainsUnspecifiedParameters);
+    }
+
+    private static bool ContainsUnspecifiedParameters(BindingType type)
+    {
+        return type switch
+        {
+            FunctionPointerType callback => !callback.HasPrototype || ContainsUnspecifiedParameters(callback.ReturnType) ||
+                callback.Parameters.Any(parameter => ContainsUnspecifiedParameters(parameter.Type)),
+            PointerType pointer => ContainsUnspecifiedParameters(pointer.ElementType),
+            ArrayType array => ContainsUnspecifiedParameters(array.ElementType),
+            _ => false
+        };
     }
 
     /// <summary>

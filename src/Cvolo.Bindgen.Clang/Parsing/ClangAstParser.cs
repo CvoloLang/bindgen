@@ -27,6 +27,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
     private bool _materializeAnonymousFields;
     private bool _previewLayout;
+    private bool _isCpp;
 
     public async Task<BindingModel> ParseAsync(string json, BindingRequest request, bool isCpp, CancellationToken cancellationToken)
     {
@@ -37,6 +38,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (!root.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
             return model;
 
+        _isCpp = isCpp;
         ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
@@ -66,7 +68,11 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
 
         ProcessTopLevel(children, model, isCpp);
-        var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model), diagnostics);
+        var normalized = CoalesceRecordDeclarations(model);
+        if (!isCpp)
+            normalized = PreferPrototypedFunctions(normalized);
+
+        normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(normalized, diagnostics);
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
         if (_previewLayout)
         {
@@ -111,7 +117,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 continue;
 
             var spelling = GetString(type, "desugaredQualType") ?? GetString(type, "qualType");
-            if (spelling is not null && CTypeSpellingParser.Parse(spelling) is PrimitiveType primitive)
+            if (spelling is not null && CTypeSpellingParser.Parse(spelling, _isCpp) is PrimitiveType primitive)
             {
                 model.Metadata["typedef." + name] = primitive.Kind.ToString();
                 continue;
@@ -129,7 +135,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             }
             else if (spelling is not null &&
                 (spelling.StartsWith("struct ", StringComparison.Ordinal) || spelling.StartsWith("union ", StringComparison.Ordinal)) &&
-                CTypeSpellingParser.Parse(spelling) is NamedType)
+                CTypeSpellingParser.Parse(spelling, _isCpp) is NamedType)
             {
                 model.Metadata["typedef.opaque." + name] = "true";
             }
@@ -207,6 +213,28 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             result.Add(declaration);
         foreach (var (name, value) in source.Metadata)
             result.Metadata[name] = value;
+        return result;
+    }
+
+    /// <summary>
+    /// A later C prototype supplies the parameter types missing from an
+    /// earlier non-prototype declaration. Keep the real prototype rather
+    /// than letting first-name emission select the incomplete signature.
+    /// Other redeclaration handling and C++ overloads are unchanged.
+    /// </summary>
+    private static BindingModel PreferPrototypedFunctions(BindingModel source)
+    {
+        var prototypes = source.Functions.Where(function => function.HasPrototype)
+            .Select(function => function.NativeName).ToHashSet(StringComparer.Ordinal);
+        var result = new BindingModel(source.SourceName, source.SourceKind);
+        result.AddRange(source.Declarations.Where(declaration =>
+            declaration is not FunctionDeclaration { HasPrototype: false } function ||
+            !prototypes.Contains(function.NativeName)));
+        foreach (var (key, value) in source.Metadata)
+        {
+            result.Metadata[key] = value;
+        }
+
         return result;
     }
 
@@ -407,7 +435,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             _nonDefaultFunctions.Add(name!);
         }
 
-        var returnSpelling = GetFunctionReturnSpelling(functionSpelling);
+        var returnSpelling = GetFunctionReturnSpelling(functionSpelling, out var unspecifiedParameters);
         var convention = CTypeSpellingParser.ParseConvention(functionSpelling);
         // A trailing non-C attribute on a complex return declarator can
         // describe either the outer function or the returned callable.
@@ -426,7 +454,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 if (string.IsNullOrWhiteSpace(parameterName))
                     parameterName = "arg" + index;
                 var parameterType = GetTypeSpelling(child) ?? "void*";
-                parameters.Add(new Parameter(parameterName!, CTypeSpellingParser.Parse(parameterType)));
+                parameters.Add(new Parameter(parameterName!, CTypeSpellingParser.Parse(parameterType, _isCpp)));
                 index++;
             }
         }
@@ -434,11 +462,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         var isVariadic = GetBool(node, "variadic");
         var declaration = new FunctionDeclaration(
             name!,
-            CTypeSpellingParser.Parse(returnSpelling),
+            CTypeSpellingParser.Parse(returnSpelling, _isCpp),
             parameters,
             convention,
             isVariadic)
         {
+            HasPrototype = _isCpp || !unspecifiedParameters,
             Documentation = ExtractDocumentation(node),
             Location = GetLocation(node)
         };
@@ -522,7 +551,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
                 var isBitField = GetBool(child, "isBitfield");
                 var isAnonymous = !isBitField && string.IsNullOrWhiteSpace(fieldName);
-                var fieldType = CTypeSpellingParser.Parse(typeSpelling);
+                var fieldType = CTypeSpellingParser.Parse(typeSpelling, _isCpp);
                 if (isAnonymous)
                 {
                     // C11 anonymous struct/union members are implicit FieldDecl
@@ -569,6 +598,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                         functionPointer.Parameters, functionPointer.CallingConvention)
                     {
                         IsVariadic = functionPointer.IsVariadic,
+                        HasPrototype = functionPointer.HasPrototype,
                         Location = GetLocation(child)
                     });
                     fieldType = new NamedType(callbackName);
@@ -819,7 +849,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     // An untagged enum without a typedef exposes individual
                     // enumerators, not a native type that can be named in Cvolo.
                     var spelling = GetTypeSpelling(child);
-                    if (spelling is not null && CTypeSpellingParser.Parse(spelling) is PrimitiveType primitive)
+                    if (spelling is not null && CTypeSpellingParser.Parse(spelling, _isCpp) is PrimitiveType primitive)
                     {
                         model.Add(new ConstantDeclaration(valueName!, value, primitive)
                         {
@@ -900,12 +930,13 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             }
         }
 
-        var parsed = CTypeSpellingParser.Parse(spelling!);
+        var parsed = CTypeSpellingParser.Parse(spelling!, _isCpp);
         if (parsed is FunctionPointerType functionPointer)
         {
             model.Add(new CallbackDeclaration(name!, functionPointer.ReturnType, functionPointer.Parameters, functionPointer.CallingConvention)
             {
                 IsVariadic = functionPointer.IsVariadic,
+                HasPrototype = functionPointer.HasPrototype,
                 Documentation = ExtractDocumentation(node),
                 Location = GetLocation(node)
             });
@@ -956,8 +987,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         return false;
     }
 
-    private static string GetFunctionReturnSpelling(string functionSpelling)
+    private static string GetFunctionReturnSpelling(string functionSpelling, out bool unspecifiedParameters)
     {
+        unspecifiedParameters = false;
         var text = CTypeSpellingParser.StripTopLevelAttributes(functionSpelling);
         var index = text.IndexOf('(');
         if (index <= 0)
@@ -990,12 +1022,15 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     }
                     else if (text[i] == ')' && --depth == 0)
                     {
+                        unspecifiedParameters = string.IsNullOrWhiteSpace(text[(parameterStart + 1)..i]);
                         return text.Remove(parameterStart, i - parameterStart + 1).Trim();
                     }
                 }
             }
         }
 
+        var parameterEnd = text.IndexOf(')', index + 1);
+        unspecifiedParameters = parameterEnd >= 0 && string.IsNullOrWhiteSpace(text[(index + 1)..parameterEnd]);
         return text[..index].Trim();
     }
 
