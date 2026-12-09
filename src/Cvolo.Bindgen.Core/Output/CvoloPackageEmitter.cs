@@ -119,7 +119,7 @@ public sealed partial class CvoloPackageEmitter
             if (!isPublic) internalCount++;
         }
 
-        foreach (var callback in DistinctByName(model.Callbacks))
+        void EmitCallback(CallbackDeclaration callback)
         {
             SelectWriter(callback);
             writer.Documentation(callback.Documentation, $"Native callback type {callback.NativeName}.");
@@ -130,13 +130,13 @@ public sealed partial class CvoloPackageEmitter
             writer.Line();
         }
 
-        foreach (var record in DistinctByName(model.Structs))
+        void EmitStruct(StructDeclaration record)
         {
             SelectWriter(record);
             if (record.IsOpaque)
             {
                 writer.Line($"// Opaque native type {record.NativeName}; pointer uses lower to void* in this binding version.");
-                continue;
+                return;
             }
 
             writer.Documentation(record.Documentation, $"Native struct {record.NativeName}.");
@@ -157,13 +157,13 @@ public sealed partial class CvoloPackageEmitter
             writer.Line();
         }
 
-        foreach (var union in DistinctByName(model.Unions))
+        void EmitUnion(UnionDeclaration union)
         {
             SelectWriter(union);
             if (union.IsOpaque)
             {
                 writer.Line($"// Opaque native union {union.NativeName}; pointer uses lower to void* in this binding version.");
-                continue;
+                return;
             }
 
             writer.Documentation(union.Documentation, $"Native union {union.NativeName}.");
@@ -182,7 +182,7 @@ public sealed partial class CvoloPackageEmitter
             writer.Line();
         }
 
-        foreach (var @enum in DistinctByName(model.Enums))
+        void EmitEnum(EnumDeclaration @enum)
         {
             SelectWriter(@enum);
             writer.Documentation(@enum.Documentation, $"Native enum {@enum.NativeName}.");
@@ -200,31 +200,36 @@ public sealed partial class CvoloPackageEmitter
             writer.Line();
         }
 
-        var concreteNames = model.Structs.Select(x => x.NativeName)
-            .Concat(model.Unions.Select(x => x.NativeName))
-            .Concat(model.Enums.Select(x => x.NativeName))
-            .Concat(model.Callbacks.Select(x => x.NativeName))
-            .ToHashSet(StringComparer.Ordinal);
-
-        foreach (var alias in DistinctByName(model.Aliases))
+        void EmitAlias(AliasDeclaration alias)
         {
-            if (concreteNames.Contains(alias.NativeName))
-                continue;
-            if (alias.TargetType is NamedType named && string.Equals(named.Name, alias.NativeName, StringComparison.Ordinal))
-                continue;
-            // A typedef to an opaque struct/union cannot be declared by value.
-            // Do not emit `alias SoundGroup = Sound` if Sound was omitted.
-            // Pointers referring to this typedef are still lowered to void*
-            // by CAbiTypeMapper, including transitive typedef chains.
-            if (OpaqueTypeResolver.ReferencesOpaqueByValue(alias.TargetType, model))
-                continue;
-
             SelectWriter(alias);
             var mapped = profile.TypeMapper.Map(alias.TargetType, model, TypeUsage.Alias, diagnostics);
             writer.Documentation(alias.Documentation, $"Native type alias {alias.NativeName}.");
             // Cvolo type aliases currently have no visibility modifier in the grammar.
             writer.Line($"alias {profile.Naming.Type(alias)} = {mapped.Text};");
             writer.Line();
+        }
+
+        foreach (var declaration in NativeTypeEmissionOrder.Sort(model, diagnostics))
+        {
+            switch (declaration)
+            {
+                case CallbackDeclaration callback:
+                    EmitCallback(callback);
+                    break;
+                case StructDeclaration record:
+                    EmitStruct(record);
+                    break;
+                case UnionDeclaration union:
+                    EmitUnion(union);
+                    break;
+                case EnumDeclaration enumeration:
+                    EmitEnum(enumeration);
+                    break;
+                case AliasDeclaration alias:
+                    EmitAlias(alias);
+                    break;
+            }
         }
 
         return (publicWriter.ToString(), internalCount > 0 ? internalWriter.ToString() : string.Empty);
