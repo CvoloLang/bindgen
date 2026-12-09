@@ -160,7 +160,7 @@ public sealed class ClangRegressionTests
                   fixtureNative.Contains("UsePackParent(void* value)"),
                 "Emitter: opaque packed records preserve pointer-only imports");
             Assert.True(fixtureNative.Contains("internal int CheckFormat(uint fmt, uint mode)") &&
-                  clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("Native.CheckFormat((uint)fmt, (uint)mode)"),
+                  clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("Fixture.Native.CheckFormat((uint)fmt, (uint)mode)"),
                 "Clang: typedef enum parameters and result use ABI-safe integer native signatures");
 
             var sourceRegistry = new BindingSourceRegistry([new ClangBindingSource()]);

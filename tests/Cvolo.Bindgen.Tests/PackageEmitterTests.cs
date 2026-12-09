@@ -73,7 +73,8 @@ public sealed class PackageEmitterTests
         Assert.True(Get("SimpleNative.cvl").Contains("[LibraryImport(\"simple\")]"),
             "legacy library-only import preserved without explicit platform paths");
 
-        Assert.True(Get("SimpleApi.cvl").Contains("Native.SimpleAdd(someValue, b)"), "wrapper calls renamed native symbol");
+        Assert.True(Get("SimpleApi.cvl").Contains("Simple.Native.SimpleAdd(someValue, b)"), "wrapper calls renamed native symbol");
+        Assert.DoesNotContain("using Native =", Get("SimpleApi.cvl"));
         Assert.True(Get("SimpleTypes.cvl").Contains("public float X;") && Get("SimpleTypes.cvl").Contains("public float SomeValue;"), "field names PascalCase");
         Assert.True(Get("SimpleTypes.cvl").Contains("public struct SimplePoint"), "public API struct stays public");
         Assert.True(Get("SimpleTypes.cvl").Contains("public struct PublicPointerData") && !Get("SimpleTypes.cvl").Contains("unsafe struct"), "pointer-bearing structs use valid Cvolo syntax");
@@ -162,9 +163,9 @@ public sealed class PackageEmitterTests
             "C ABI: enum argument lowered to uint and typedef enum return to int");
         Assert.True(EGet("MiniaudioApi.cvl").Contains("public unsafe Result DeviceStart(void* device)"),
             "public API keeps enum result and marks checked-boundary conversion unsafe");
-        Assert.True(EGet("MiniaudioApi.cvl").Contains("return (Result)Native.DeviceStart(device);"),
+        Assert.True(EGet("MiniaudioApi.cvl").Contains("return (Result)Miniaudio.Native.DeviceStart(device);"),
             "public wrapper casts native integer result explicitly");
-        Assert.True(EGet("MiniaudioApi.cvl").Contains("Native.Convert((uint)format, bytes)"),
+        Assert.True(EGet("MiniaudioApi.cvl").Contains("Miniaudio.Native.Convert((uint)format, bytes)"),
             "public wrapper casts enum argument to ABI integer explicitly");
         Assert.True(EGet("MiniaudioTypes.cvl").Contains("delegate int OnFormatProc(uint format)"),
             "native callback signature lowers enum return/argument to integers");

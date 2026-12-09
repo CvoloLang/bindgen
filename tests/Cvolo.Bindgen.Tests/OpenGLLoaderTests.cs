@@ -33,12 +33,14 @@ public sealed class OpenGLLoaderTests
         var loaderText = glProfile.Loader.Build(glModel,
             request with { Namespace = "OpenGL" },
             glProfile.Naming, glProfile.TypeMapper, new DiagnosticBag())!;
+        Assert.DoesNotContain("using Native =", loaderText);
+        Assert.Contains("OpenGL.Native.ProcAddressLoader loader = (OpenGL.Native.ProcAddressLoader)loaderAddress;", loaderText);
         Assert.True(!loaderText.Contains(" && "), "OpenGL loader contains no deep logical-and chain");
-        Assert.True(loaderText.Split("if (Native.", StringSplitOptions.None).Length - 1 == 2 * 657,
+        Assert.True(loaderText.Split("if (OpenGL.Native.", StringSplitOptions.None).Length - 1 == 2 * 657,
             "OpenGL Load + IsLoaded each independently validate all 657 entry points");
         Assert.True(loaderText.Split("return true;", StringSplitOptions.None).Length - 1 == 2,
             "both loader methods succeed when all pointers are present");
-        Assert.True(loaderText.Contains("Native.SmokeFunction656 == null"),
+        Assert.True(loaderText.Contains("OpenGL.Native.SmokeFunction656 == null"),
             "last OpenGL entry point is validated");
     }
 }

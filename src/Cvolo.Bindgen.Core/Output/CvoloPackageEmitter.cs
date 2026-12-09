@@ -332,8 +332,6 @@ public sealed partial class CvoloPackageEmitter
     private static string EmitApi(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
     {
         var writer = Header(request, "Thin public wrappers over the raw native ABI.");
-        writer.Line($"using Native = {request.Namespace}.Native;");
-        writer.Line();
         writer.Line($"namespace {request.Namespace};");
         writer.Line();
 
@@ -375,7 +373,7 @@ public sealed partial class CvoloPackageEmitter
                 var nativeType = NativeAbiTypeLowering.Map(p.Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics).Text;
                 return $"({nativeType}){name}";
             }));
-            var call = $"Native.{profile.Naming.NativeFunction(function)}({callParameters})";
+            var call = $"{request.Namespace}.Native.{profile.Naming.NativeFunction(function)}({callParameters})";
             if (ret.Text == "void")
                 writer.Line($"    {call};");
             else if (hasEnumReturn)
