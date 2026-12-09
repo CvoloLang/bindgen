@@ -1,0 +1,75 @@
+# Cvolo.Bindgen
+
+Experimental native API binding generator for the Cvolo programming language.
+It converts C headers and Khronos OpenGL XML registries into Cvolo library projects.
+
+## Requirements
+
+- .NET 10 SDK
+- Clang on PATH for C header generation (or specify `--clang`)
+- The Cvolo SDK to compile generated bindings
+
+## Build
+
+```sh
+dotnet restore Cvolo.Bindgen.slnx
+dotnet build Cvolo.Bindgen.slnx -c Release
+```
+
+## Usage
+
+Generate bindings from a C header:
+
+```sh
+dotnet run --project src/Cvolo.Bindgen -- generate path/to/library.h --api c --namespace Library --library library --out Generated/Library
+```
+
+Generate OpenGL 4.6 core bindings from the Khronos registry:
+
+```sh
+dotnet run --project src/Cvolo.Bindgen -- generate path/to/gl.xml --api opengl --version 4.6 --profile core --namespace OpenGL --out Generated/OpenGL
+```
+
+Inspect the binding model without writing generated files:
+
+```sh
+dotnet run --project src/Cvolo.Bindgen -- inspect path/to/library.h --api c --json
+```
+
+For available options:
+
+```sh
+dotnet run --project src/Cvolo.Bindgen -- generate --help
+dotnet run --project src/Cvolo.Bindgen -- inspect --help
+```
+
+Use `--target` to specify a Clang target triple, `--clang-args` for semicolon-separated Clang arguments, and `--strip-prefix` to override native name prefix removal. Use `--extensions` to select OpenGL extensions and `--refpages` to supply a local OpenGL reference pages checkout.
+
+## Generated output
+
+The output contains a `.cvlproj` library project and `.cvl` files for types, constants, native declarations, metadata, wrappers, and a loader when applicable. Native symbol names are preserved. Use `--emit-model-json` to include the normalized binding model.
+
+C header bindings use native library imports. Optional `--library-win`, `--library-linux`, and `--library-mac` paths are relative to the consuming executable project. OpenGL bindings require a procedure address resolver and an appropriate current context.
+
+## Tests
+
+Run the existing smoke checks:
+
+```sh
+dotnet run --project tests/Cvolo.Bindgen.Smoke
+```
+
+Include the real-Clang regression checks:
+
+```sh
+dotnet run --project tests/Cvolo.Bindgen.Smoke -- --clang-regression
+```
+
+## Current limitations
+
+- The Clang frontend uses AST JSON via the Clang executable; general C++ bindings are not supported.
+- Vulkan registry detection exists, but Vulkan generation is not implemented.
+- Native layouts, enum storage types, callbacks, macros, and platform-specific ABI require further validation. Review generated bindings before use. `--allow-partial` permits skipping certain unsupported ABI signatures.
+- Generated code must be validated against the current Cvolo SDK.
+- Generate into a fresh output directory; stale files are not automatically removed.
+- Native libraries and upstream registry/header files are not bundled.
