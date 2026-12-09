@@ -76,5 +76,5 @@ The Cvolo interoperability workflow uses the pinned Linux x64 Cvolo compiler rel
 - Callbacks passing or returning aggregates by value are rejected, including in partial mode; callback ABI verification and dependency-aware omission are not yet implemented.
 - Native layouts, enum storage types, callbacks, macros, and platform-specific ABI require further validation. Review generated bindings before use. `--allow-partial` permits skipping certain unsupported ABI signatures.
 - Generated code must be validated against the current Cvolo SDK.
-- Generate into a fresh output directory; stale files are not automatically removed.
+- Regeneration tracks owned files and their SHA-256 hashes in `.cvolo-bindgen-manifest.json`. Unchanged stale files are removed; modified or conflicting unowned files cause an error before writing. Legacy output without a manifest can be adopted only when existing files match the newly generated contents. Otherwise use a fresh directory.
 - Native libraries and upstream registry/header files are not bundled.
