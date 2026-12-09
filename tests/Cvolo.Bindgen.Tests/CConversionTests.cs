@@ -770,6 +770,86 @@ public sealed class CConversionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task PreviewsInc119LayoutWithoutAdmittingCustomByValueCalls(bool allowPartial)
+    {
+        var result = await GenerateAsync("Records", "record_layout_attributes.h", allowPartial: allowPartial, previewLayout: true);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var model = result.Model;
+        Assert.Contains("unverified", model.Metadata["layout.preview"]);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnverifiedLayoutPreview &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Warning);
+
+        foreach (var name in new[] { "ordinary", "packed_record", "aligned_record", "packed_aligned_record", "embedding", "array_embedding", "references" })
+        {
+            Assert.False(model.Find<StructDeclaration>(name)!.IsOpaque);
+        }
+
+        Assert.False(model.Find<UnionDeclaration>("packed_union")!.IsOpaque);
+        Assert.False(model.Find<UnionDeclaration>("aligned_union")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("pragma_record")!.IsOpaque);
+
+        var types = GetOutput(result, "Types").Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("[Layout]\npublic struct Ordinary", types);
+        Assert.Contains("[Layout(Pack = 1)]\npublic struct PackedRecord", types);
+        Assert.Contains("[Layout(Align = 16)]\npublic struct AlignedRecord", types);
+        Assert.Contains("[Layout(Pack = 1, Align = 8)]\npublic struct PackedAlignedRecord", types);
+        Assert.Contains("[Layout(Pack = 1)]\npublic unsafe union PackedUnion", types);
+        Assert.Contains("[Layout(Align = 16)]\npublic unsafe union AlignedUnion", types);
+        Assert.Contains("PackedRecord Record;", types);
+        Assert.Contains("AlignedUnion[2] Values;", types);
+        Assert.Contains("PackedRecord* Record;", types);
+        Assert.Contains("AlignedUnion* Value;", types);
+        Assert.Contains("native storage and SDK support are not verified", types);
+        Assert.DoesNotContain("[Packed]", types);
+        Assert.DoesNotContain("[Align(", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UsePacked(PackedRecord* value)", native);
+        Assert.Contains("UseAlignedUnion(AlignedUnion* value)", native);
+        Assert.Contains("UsePragma(void* value)", native);
+
+        foreach (var name in new[] { "get_packed", "get_aligned_union" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id ==
+                (allowPartial ? DiagnosticIds.PartialAbiSkipped : DiagnosticIds.UnsupportedLayout) &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        if (allowPartial)
+        {
+            Assert.Null(model.Find<FunctionDeclaration>("get_packed"));
+            Assert.Null(model.Find<FunctionDeclaration>("get_aligned_union"));
+            Assert.DoesNotContain("GetPacked(", native);
+            Assert.DoesNotContain("GetAlignedUnion(", native);
+        }
+    }
+
+    [Fact]
+    public async Task LayoutPreviewDoesNotExposeUnsupportedFieldLayouts()
+    {
+        var result = await GenerateAsync("Records", "preview_unsupported_fields.h", previewLayout: true);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        foreach (var name in new[] { "field_packed", "field_aligned", "flexible", "bit_fields" })
+        {
+            Assert.True(model.Find<StructDeclaration>(name)!.IsOpaque);
+        }
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseFieldPacked(void* value)", native);
+        Assert.Contains("UseFieldAligned(void* value)", native);
+        Assert.Contains("UseFlexible(void* value)", native);
+        Assert.Contains("UseBitFields(void* value)", native);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task PreservesUnsupportedRecordLayoutAttributes(bool allowPartial)
     {
         var result = await GenerateAsync("Records", "record_layout_attributes.h", allowPartial: allowPartial);
@@ -879,10 +959,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

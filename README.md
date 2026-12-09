@@ -73,6 +73,12 @@ The C conversion suite runs real Clang and checks both the normalized model and 
 
 Record-level C packing and explicit alignment are retained in the binding model but lowered to opaque records for Cvolo 0.0.21-alpha. The compiler does not implement `[Packed]` or `[Align]` layout semantics; emitting those attributes would not establish compatible field offsets. Pointer uses remain available, while embedding such records by value propagates opacity and unverified by-value calls are rejected or omitted in partial mode.
 
+### Experimental INC 11.9 layout source preview
+
+`--preview-layout` opts into the proposed Cvolo 0.0.21 syntax for C headers: `[Layout]`, `[Layout(Pack = 1)]`, `[Layout(Align = 16)]` and combined named arguments. Ordinary records also receive the sequential directive to preserve C declaration order. Use `--allow-partial` if unsupported native by-value calls must be omitted.
+
+This produces **unverified source for review**, not a verified SDK-compatible native package (CVLX2011). Do not compile or execute preview bindings against the pinned alpha. The flag does not establish compiler support or Clang/Cvolo storage agreement, and does not enable custom aggregate transport by value. Default generation retains the opaque fallback. Numeric pragma packing, exact size/field offsets, field-specific alignment/packing, bitfields and flexible arrays are not enabled by this preview. Explicit layout selection and target-specific layout proof remain separate work.
+
 ### Upstream integration checks
 
 The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, miniaudio and the Khronos OpenGL and Vulkan registries into the runner's temporary directory. It checks generation independently for each library. Miniaudio currently uses partial generation; the other inputs use strict mode. These checks do not compile or execute the generated Cvolo bindings.

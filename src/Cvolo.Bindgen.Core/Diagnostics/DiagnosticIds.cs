@@ -13,4 +13,5 @@ public static class DiagnosticIds
     public const string ToolFailure = "CVLX2008";
     public const string PointerIndirectionErased = "CVLX2009";
     public const string PartialAbiSkipped = "CVLX2010";
+    public const string UnverifiedLayoutPreview = "CVLX2011";
 }

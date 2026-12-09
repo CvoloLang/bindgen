@@ -22,6 +22,12 @@ public sealed record BindingRequest
     public string? Target { get; init; }
     public bool EmitWrappers { get; init; } = true;
     public bool AllowPartial { get; init; } = false;
+
+    /// <summary>
+    /// Generates experimental INC 11.9 layout declarations for source review.
+    /// This is not evidence that the installed Cvolo SDK supports the layout.
+    /// </summary>
+    public bool PreviewLayout { get; init; }
     public bool EmitModelJson { get; init; } = false;
     public bool Verbose { get; init; }
 

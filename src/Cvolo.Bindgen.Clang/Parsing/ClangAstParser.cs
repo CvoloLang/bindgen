@@ -23,6 +23,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
     private bool _materializeAnonymousFields;
+    private bool _previewLayout;
 
     public async Task<BindingModel> ParseAsync(string json, BindingRequest request, bool isCpp, CancellationToken cancellationToken)
     {
@@ -37,6 +38,17 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
         _materializeAnonymousFields = !isCpp;
+        _previewLayout = request.PreviewLayout && !isCpp;
+        if (_previewLayout)
+        {
+            model.Metadata["layout.preview"] = "INC 11.9 v0.3.0; unverified source preview";
+            diagnostics.Warning(DiagnosticIds.UnverifiedLayoutPreview,
+                "Experimental INC 11.9 layout source preview. Compiler support and native storage are not verified. Do not use these bindings at runtime until independently validated.");
+        }
+        else if (request.PreviewLayout)
+        {
+            diagnostics.Error(DiagnosticIds.UnsupportedLayout, "Layout preview currently supports C headers only.");
+        }
         if (_materializeAnonymousFields)
         {
             _reservedNames.UnionWith(_anonymousNames.Values);
@@ -546,11 +558,17 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             }
         }
 
-        // Cvolo 0.0.21-alpha does not implement record-level Packed/Align
-        // attributes. Preserve the native attributes in the model, but do not
-        // expose fields whose layout the compiler would compute naturally.
-        if (isPacked || explicitAlignment is not null)
+        // The default path keeps the safe alpha fallback. Only the explicit
+        // source preview permits record-wide attributes without SDK proof.
+        // Other unsupported layout constructs remain opaque in either mode.
+        if (!_previewLayout && (isPacked || explicitAlignment is not null))
             hasUnsupportedLayout = true;
+
+        if (explicitAlignment is int alignmentValue &&
+            (alignmentValue <= 0 || (alignmentValue & (alignmentValue - 1)) != 0))
+        {
+            hasUnsupportedLayout = true;
+        }
 
         var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
         var opaque = !complete || hasUnsupportedLayout;

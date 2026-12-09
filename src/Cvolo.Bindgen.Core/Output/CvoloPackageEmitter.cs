@@ -72,6 +72,13 @@ public sealed partial class CvoloPackageEmitter
         writer.Line($"namespace {request.Namespace};");
         writer.Line();
 
+        if (model.Metadata.TryGetValue("layout.preview", out var preview))
+        {
+            writer.Line($"// Layout: {preview}");
+            writer.Line("// This package is an unverified source preview, not a native ABI guarantee.");
+            writer.Line();
+        }
+
         if (model.Metadata.TryGetValue("version.major", out var major))
             writer.Line($"public global int TargetVersionMajor = {major};");
         if (model.Metadata.TryGetValue("version.minor", out var minor))
@@ -116,6 +123,36 @@ public sealed partial class CvoloPackageEmitter
         var typeVisibility = new PublicTypeReachability(model);
         var writer = publicWriter;
         var internalCount = 0;
+        var previewLayout = request.PreviewLayout && model.Metadata.ContainsKey("layout.preview");
+        if (previewLayout)
+        {
+            publicWriter.Line("// INC 11.9 source preview: native storage and SDK support are not verified.");
+            publicWriter.Line();
+            internalWriter.Line("// INC 11.9 source preview: native storage and SDK support are not verified.");
+            internalWriter.Line();
+        }
+
+        // A default Layout directive selects sequential order under INC 11.9,
+        // rather than the compiler's automatic layout optimization.
+        void EmitRecordLayout(bool packed, int? alignment)
+        {
+            if (!previewLayout)
+            {
+                if (packed || alignment is not null)
+                    diagnostics.Error(DiagnosticIds.UnsupportedLayout, "Custom native record layout requires explicit preview mode.");
+
+                return;
+            }
+
+            var arguments = new List<string>();
+            if (packed)
+                arguments.Add("Pack = 1");
+            if (alignment is int value)
+                arguments.Add($"Align = {value.ToString(CultureInfo.InvariantCulture)}");
+
+            writer.Line(arguments.Count == 0 ? "[Layout]" : $"[Layout({string.Join(", ", arguments)})]");
+        }
+
         void SelectWriter(BindingDeclaration declaration)
         {
             var isPublic = typeVisibility.Visibility(declaration) == "public";
@@ -144,10 +181,7 @@ public sealed partial class CvoloPackageEmitter
             }
 
             writer.Documentation(record.Documentation, $"Native struct {record.NativeName}.");
-            if (record.IsPacked)
-                writer.Line("[Packed]");
-            if (record.ExplicitAlignment is int alignment)
-                writer.Line($"[Align({alignment})]");
+            EmitRecordLayout(record.IsPacked, record.ExplicitAlignment);
             var mappedFields = record.Fields
                 .Select(field => (Field: field, Type: profile.TypeMapper.Map(field.Type, model, TypeUsage.Field, diagnostics)))
                 .ToArray();
@@ -171,10 +205,7 @@ public sealed partial class CvoloPackageEmitter
             }
 
             writer.Documentation(union.Documentation, $"Native union {union.NativeName}.");
-            if (union.IsPacked)
-                writer.Line("[Packed]");
-            if (union.ExplicitAlignment is int alignment)
-                writer.Line($"[Align({alignment})]");
+            EmitRecordLayout(union.IsPacked, union.ExplicitAlignment);
             writer.Line($"{typeVisibility.Visibility(union)} unsafe union {profile.Naming.Type(union)}");
             writer.Line("{");
             foreach (var field in union.Fields)
