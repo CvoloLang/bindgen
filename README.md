@@ -72,6 +72,8 @@ The Cvolo interoperability workflow uses the pinned Linux x64 Cvolo compiler rel
 - The Clang frontend uses AST JSON via the Clang executable; general C++ bindings are not supported.
 - Vulkan registry detection exists, but Vulkan generation is not implemented.
 - By-value structs are admitted only for the verified Cvolo 0.0.21-alpha Linux x64 ABI subset: naturally aligned, flat integer fields, with Clang-confirmed size, alignment and field offsets. Only 1, 2, 4, 8 or more than 16 bytes are supported by this initial verifier; unions, other targets, explicit calling conventions and other aggregate shapes remain fail-closed.
+- Included scalar typedefs use Clang-resolved native types. Records embedding unverified external aggregates remain opaque. Unknown by-value types are errors.
+- Callbacks passing or returning aggregates by value are rejected, including in partial mode; callback ABI verification and dependency-aware omission are not yet implemented.
 - Native layouts, enum storage types, callbacks, macros, and platform-specific ABI require further validation. Review generated bindings before use. `--allow-partial` permits skipping certain unsupported ABI signatures.
 - Generated code must be validated against the current Cvolo SDK.
 - Generate into a fresh output directory; stale files are not automatically removed.

@@ -9,6 +9,8 @@ public static class BindingModelValidator
 {
     public static void Validate(BindingModel model, DiagnosticBag diagnostics)
     {
+        CallbackAbiValidator.Validate(model, diagnostics);
+
         foreach (var declaration in model.Declarations)
         {
             var hasNestedPointer = declaration switch
