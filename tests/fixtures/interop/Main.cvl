@@ -1,6 +1,7 @@
 /// <summary>
 /// Feature: generated native bindings invoke a C function and pass a
-/// Cvolo callback through the real C ABI.
+/// Cvolo callback through the real C ABI, and round-trip small and large
+/// integer-class C structs by value.
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64.
@@ -24,6 +25,27 @@ int Main()
     if (Apply(transform, 40) != 42)
     {
         return 2;
+    }
+
+    Pair pair(A: 10, B: 20);
+    val pairOut = BumpPair(pair);
+    if (pairOut.A != 11 || pairOut.B != 22)
+    {
+        return 3;
+    }
+
+    val info = MakeInfo(1);
+    if (info.A != 1 || info.B != 2 || info.C != 3 || info.D != 4 ||
+        info.E != 5 || info.F != 6 || info.G != 7)
+    {
+        return 4;
+    }
+
+    val infoOut = BumpInfo(info);
+    if (infoOut.A != 11 || infoOut.B != 22 || infoOut.C != 33 || infoOut.D != 44 ||
+        infoOut.E != 55 || infoOut.F != 66 || infoOut.G != 77)
+    {
+        return 5;
     }
 
     return 0;

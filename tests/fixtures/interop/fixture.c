@@ -9,3 +9,28 @@ int fixture_apply(fixture_transform transform, int value)
 {
     return transform(value);
 }
+
+fixture_pair fixture_bump_pair(fixture_pair value)
+{
+    value.a += 1;
+    value.b += 2;
+    return value;
+}
+
+fixture_info fixture_make_info(int start)
+{
+    fixture_info result = { start, start + 1, start + 2, start + 3, start + 4, start + 5, start + 6 };
+    return result;
+}
+
+fixture_info fixture_bump_info(fixture_info value)
+{
+    value.a += 10;
+    value.b += 20;
+    value.c += 30;
+    value.d += 40;
+    value.e += 50;
+    value.f += 60;
+    value.g += 70;
+    return value;
+}

@@ -179,10 +179,10 @@ public sealed class ClangRegressionTests
             var partialApi = partial.Output!.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content;
             Assert.True(!partialApi.Contains("NewPackOne(") && partialApi.Contains("UsePackOne(void* value)"),
                 "--allow-partial retains packed record pointers but omits by-value returns");
-            Assert.True(!partialApi.Contains("NewUnsupported(") && !partialApi.Contains("NewEngine(") &&
-                  !partialApi.Contains("NewPair(") && partialApi.Contains("UseCallbacks(") &&
+            Assert.True(!partialApi.Contains("NewUnsupported(") && partialApi.Contains("NewEngine(") &&
+                  partialApi.Contains("NewPair(") && partialApi.Contains("UseCallbacks(") &&
                   partialApi.Contains("VisitNested(void* ptr)"),
-                "--allow-partial omits unverified aggregate returns but retains pointer-only C ABI functions");
+                "--allow-partial retains verified small integer aggregates and pointer-only C ABI functions");
             Assert.True(File.Exists(Path.Combine(fixtureRequest.OutputDirectory, "FixtureApi.cvl")),
                 "--allow-partial writes the safely reduced package");
         }

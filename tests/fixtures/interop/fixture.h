@@ -6,4 +6,25 @@ typedef int (*fixture_transform)(int value);
 int fixture_add(int left, int right);
 int fixture_apply(fixture_transform transform, int value);
 
+typedef struct
+{
+    int a;
+    int b;
+} fixture_pair;
+
+typedef struct
+{
+    int a;
+    int b;
+    int c;
+    int d;
+    int e;
+    int f;
+    int g;
+} fixture_info;
+
+fixture_pair fixture_bump_pair(fixture_pair value);
+fixture_info fixture_make_info(int start);
+fixture_info fixture_bump_info(fixture_info value);
+
 #endif

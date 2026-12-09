@@ -1,0 +1,202 @@
+using System.Text;
+using System.Text.Json;
+using Cvolo.Bindgen.Clang.Preprocessor;
+using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
+using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Pipeline;
+
+namespace Cvolo.Bindgen.Clang.Parsing;
+
+/// <summary>
+/// Verifies the initial aggregate ABI subset supported by Cvolo 0.0.21-alpha
+/// on Linux x64. Admission requires both a supported Cvolo field shape and
+/// agreement with the layout computed by the same Clang target.
+/// </summary>
+internal static class AggregateAbiVerifier
+{
+    /// <summary>
+    /// Verifies complete function signatures in one syntax-only Clang probe.
+    /// No target code is executed. Missing evidence leaves the existing
+    /// strict/partial policy in effect.
+    /// </summary>
+    public static async Task VerifyAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> recordSpellings, IReadOnlySet<string> nonDefaultFunctions, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+    {
+        var candidates = new List<(FunctionDeclaration Function, string[] Checks)>();
+
+        foreach (var function in model.Functions)
+        {
+            if (function.IsVariadic || function.CallingConvention != CallingConvention.C ||
+                nonDefaultFunctions.Contains(function.NativeName))
+                continue;
+
+            var records = new HashSet<StructDeclaration>();
+            var types = function.Parameters.Select(parameter => parameter.Type).Prepend(function.ReturnType);
+            if (!types.All(type => CollectRecords(type, model, records, new HashSet<string>(StringComparer.Ordinal))) || records.Count == 0)
+                continue;
+
+            var checks = new List<string>();
+            var supported = true;
+
+            foreach (var record in records)
+            {
+                if (!recordSpellings.TryGetValue(record.NativeName, out var spelling) ||
+                    !TryBuildLayoutChecks(record, spelling, checks))
+                {
+                    supported = false;
+                    break;
+                }
+            }
+
+            if (supported)
+            {
+                candidates.Add((function, checks.ToArray()));
+            }
+        }
+
+        if (candidates.Count == 0)
+            return;
+
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-aggregate-").FullName;
+        try
+        {
+            var probeName = "__cvolo_bindgen_aggregate_" + Guid.NewGuid().ToString("N");
+            var path = Path.Combine(directory, "aggregate.c");
+            var source = new StringBuilder();
+            source.AppendLine($"enum {probeName}");
+            source.AppendLine("{");
+            source.AppendLine("#if defined(__linux__) && defined(__x86_64__) && defined(__LP64__)");
+
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var layout = string.Join(" && ", candidates[i].Checks);
+                source.AppendLine($"    {probeName}_{i} = (__builtin_types_compatible_p(void (*)(void), void (__attribute__((sysv_abi)) *)(void)) && {layout}),");
+            }
+
+            source.AppendLine("#else");
+
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                source.AppendLine($"    {probeName}_{i} = 0,");
+            }
+
+            source.AppendLine("#endif");
+            source.AppendLine("};");
+            await File.WriteAllTextAsync(path, source.ToString(), cancellationToken);
+
+            var args = MacroCollector.BuildBaseArguments(request);
+            args.AddRange(["-x", "c", "-std=c11", "-include", Path.GetFullPath(request.InputPath), "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter", "-Xclang", probeName, "-fsyntax-only", path]);
+            var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
+            if (result.ExitCode != 0)
+            {
+                diagnostics.Warning(DiagnosticIds.UnsupportedLayout, "Could not verify native aggregate layouts with Clang; aggregate signatures remain unsupported. " + result.StdErr.Trim());
+                return;
+            }
+
+            using var document = JsonDocument.Parse(result.StdOut);
+            var verified = document.RootElement.GetProperty("inner").EnumerateArray()
+                .Where(node => node.GetProperty("kind").GetString() == "EnumConstantDecl" &&
+                    node.GetProperty("inner").EnumerateArray().Any(child =>
+                        child.GetProperty("kind").GetString() == "ConstantExpr" &&
+                        child.TryGetProperty("value", out var value) && value.GetString() == "1"))
+                .Select(node => node.GetProperty("name").GetString())
+                .ToHashSet(StringComparer.Ordinal);
+
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                if (verified.Contains($"{probeName}_{i}"))
+                {
+                    model.Metadata["abi.aggregate.verified." + candidates[i].Function.NativeName] = "cvolo-0.0.21-alpha-linux-x64";
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Resolves direct record positions through typedefs. Pointer targets are
+    /// not passed by value; unions, arrays and cyclic aliases are excluded.
+    /// </summary>
+    private static bool CollectRecords(BindingType type, BindingModel model, HashSet<StructDeclaration> records, HashSet<string> visited)
+    {
+        if (type is ArrayType)
+            return false;
+
+        if (type is not NamedType named)
+            return true;
+
+        if (!visited.Add(named.Name))
+            return false;
+
+        if (model.Find<StructDeclaration>(named.Name) is { } record)
+        {
+            records.Add(record);
+            return true;
+        }
+
+        if (model.Find<UnionDeclaration>(named.Name) is not null)
+            return false;
+
+        if (model.Find<AliasDeclaration>(named.Name) is { } alias)
+            return CollectRecords(alias.TargetType, model, records, visited);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Computes the natural Cvolo layout for flat integer fields and asks
+    /// Clang to verify every field offset, field size, aggregate size and
+    /// alignment. The compiler's unimplemented split-register class (9..16
+    /// bytes) and non-natural layouts are deliberately excluded.
+    /// </summary>
+    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, List<string> checks)
+    {
+        if (record.IsOpaque || record.IsPacked || record.ExplicitAlignment is not null || record.Fields.Count == 0)
+            return false;
+
+        long offset = 0;
+        var alignment = 1;
+
+        foreach (var field in record.Fields)
+        {
+            if (field.BitWidth is not null || field.Type is not PrimitiveType primitive)
+                return false;
+
+            var size = primitive.Kind switch
+            {
+                PrimitiveKind.SByte or PrimitiveKind.Byte => 1,
+                PrimitiveKind.Short or PrimitiveKind.UShort => 2,
+                PrimitiveKind.Int or PrimitiveKind.UInt => 4,
+                PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong => 8,
+                _ => 0
+            };
+
+            if (size == 0)
+                return false;
+
+            offset = AlignUp(offset, size);
+            checks.Add($"__builtin_offsetof({spelling}, {field.Name}) == {offset}");
+            checks.Add($"sizeof((({spelling}*)0)->{field.Name}) == {size}");
+            offset += size;
+            alignment = Math.Max(alignment, size);
+        }
+
+        var totalSize = AlignUp(offset, alignment);
+        if (totalSize is not (1 or 2 or 4 or 8) && totalSize <= 16)
+            return false;
+
+        checks.Add($"sizeof({spelling}) == {totalSize}");
+        checks.Add($"_Alignof({spelling}) == {alignment}");
+        return true;
+    }
+
+    private static long AlignUp(long offset, int alignment)
+    {
+        return (offset + alignment - 1) / alignment * alignment;
+    }
+}

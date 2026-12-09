@@ -14,6 +14,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly Dictionary<string, string> _anonymousNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _recordNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _recordSpellings = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _nonDefaultFunctions = new(StringComparer.Ordinal);
 
     public async Task<BindingModel> ParseAsync(string json, BindingRequest request, bool isCpp, CancellationToken cancellationToken)
     {
@@ -29,7 +31,13 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         BuildAnonymousNameMap(children);
         ProcessTopLevel(children, model);
         var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model));
-        return await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
+        var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
+        if (!isCpp)
+        {
+            await AggregateAbiVerifier.VerifyAsync(resolved, request, _recordSpellings, _nonDefaultFunctions, diagnostics, cancellationToken);
+        }
+
+        return resolved;
     }
 
     /// <summary>
@@ -257,7 +265,14 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(functionSpelling))
             return;
 
-        var returnSpelling = GetFunctionReturnSpelling(functionSpelling!);
+        // Explicit calling convention attributes are outside the verified
+        // aggregate ABI subset, even if the ordinary type parser lowers them to C.
+        if (functionSpelling!.Contains("__attribute__", StringComparison.Ordinal))
+        {
+            _nonDefaultFunctions.Add(name!);
+        }
+
+        var returnSpelling = GetFunctionReturnSpelling(functionSpelling);
         var parameters = new List<Parameter>();
         if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
         {
@@ -385,6 +400,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
         if (tag == "struct")
         {
+            if (complete)
+            {
+                var tagName = GetString(node, "name");
+                _recordSpellings[name!] = string.IsNullOrWhiteSpace(tagName) ? name! : $"struct {tagName}";
+            }
+
             model.Add(new StructDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
             {
                 Documentation = ExtractDocumentation(node),

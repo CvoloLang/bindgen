@@ -86,9 +86,17 @@ public sealed class BindingPipeline(
                 function.Location);
     }
 
+    /// <summary>
+    /// Admits aggregate signatures only when the frontend has verified the
+    /// actual native layout against the supported Cvolo ABI subset.
+    /// </summary>
     private static bool HasUnverifiedAggregateByValue(FunctionDeclaration function, BindingModel model)
-        => IsUnverifiedAggregate(function.ReturnType, model, new HashSet<string>(StringComparer.Ordinal)) ||
-           function.Parameters.Any(p => IsUnverifiedAggregate(p.Type, model, new HashSet<string>(StringComparer.Ordinal)));
+    {
+        var hasAggregate = IsUnverifiedAggregate(function.ReturnType, model, new HashSet<string>(StringComparer.Ordinal)) ||
+            function.Parameters.Any(p => IsUnverifiedAggregate(p.Type, model, new HashSet<string>(StringComparer.Ordinal)));
+
+        return hasAggregate && !model.Metadata.ContainsKey("abi.aggregate.verified." + function.NativeName);
+    }
 
     private static bool IsUnverifiedAggregate(BindingType type, BindingModel model, HashSet<string> visited)
     {
