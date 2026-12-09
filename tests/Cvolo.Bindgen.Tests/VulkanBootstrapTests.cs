@@ -1,0 +1,230 @@
+using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Output;
+using Cvolo.Bindgen.Core.Pipeline;
+using Cvolo.Bindgen.Core.Profiles;
+using Cvolo.Bindgen.Core.Sources;
+using Cvolo.Bindgen.Khronos;
+using Cvolo.Bindgen.Khronos.Vulkan;
+using Xunit;
+
+namespace Cvolo.Bindgen.Tests;
+
+public sealed class VulkanBootstrapTests : IDisposable
+{
+    private readonly string _directory = Directory.CreateTempSubdirectory("bindgen-vulkan-").FullName;
+
+    [Fact]
+    public async Task GeneratesOnlyExportedBootstrapCommandsAndReachableTypes()
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request, writeOutput: false);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+
+        var model = result.Model!;
+        Assert.Equal("vulkan", model.Metadata["api"]);
+        Assert.Equal("bootstrap", model.Metadata["profile"]);
+        Assert.Equal("8", model.Metadata["sizeof.pointer"]);
+        Assert.Equal(6, model.Functions.Count());
+        Assert.Null(model.Find<FunctionDeclaration>("vkCreateDevice"));
+
+        var resultType = model.Find<EnumDeclaration>("VkResult")!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), resultType.StorageType);
+        Assert.Contains(resultType.Values, value => value.Name == "VK_ERROR_INITIALIZATION_FAILED" && value.Value == "-3");
+
+        var structure = model.Find<StructDeclaration>("VkInstanceCreateInfo")!;
+        Assert.False(structure.IsOpaque);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.UInt), structure.Fields.Single(field => field.Name == "flags").Type);
+        Assert.IsType<PointerType>(Assert.IsType<PointerType>(structure.Fields.Single(field => field.Name == "ppEnabledExtensionNames").Type).ElementType);
+        Assert.True(model.Find<StructDeclaration>("VkAllocationCallbacks")!.IsOpaque);
+
+        var extension = model.Find<StructDeclaration>("VkExtensionProperties")!;
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Char), 256), extension.Fields[0].Type);
+
+        var create = model.Find<FunctionDeclaration>("vkCreateInstance")!;
+        Assert.Equal(new PointerType(new NamedType("VkInstance")), Assert.IsType<PointerType>(create.Parameters[2].Type).ElementType);
+        Assert.Equal(new NamedType("PFN_vkVoidFunction"), model.Find<FunctionDeclaration>("vkGetInstanceProcAddr")!.ReturnType);
+        Assert.Empty(model.Find<CallbackDeclaration>("PFN_vkVoidFunction")!.Parameters);
+
+        var native = result.Output!.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
+        var types = result.Output.Files.Single(file => file.RelativePath == "VulkanTypes.cvl").Content;
+        Assert.Contains("[LibraryImport(\"vulkan\")]", native);
+        Assert.Contains("[ImportName(\"vkCreateInstance\")]", native);
+        Assert.Contains("int CreateInstance(InstanceCreateInfo* pCreateInfo, void* pAllocator, nint* pInstance)", native);
+        Assert.Contains("char[256] ExtensionName;", types);
+        Assert.Contains("nint* PpEnabledExtensionNames;", types);
+        Assert.DoesNotContain("vkCreateDevice", native);
+    }
+
+    [Theory]
+    [InlineData(null, "1.0", "x86_64-unknown-linux-gnu", null)]
+    [InlineData("core", "1.0", "x86_64-unknown-linux-gnu", null)]
+    [InlineData("bootstrap", "1.1", "x86_64-unknown-linux-gnu", null)]
+    [InlineData("bootstrap", "1.0", "i686-unknown-linux-gnu", null)]
+    [InlineData("bootstrap", "1.0", "x86_64-pc-windows-msvc", null)]
+    [InlineData("bootstrap", "1.0", null, null)]
+    [InlineData("bootstrap", "1.0", "x86_64-unknown-linux-gnu", "VK_KHR_surface")]
+    public async Task RejectsUnsupportedRequests(string? profile, string version, string? target, string? extensions)
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request with
+        {
+            Profile = profile,
+            Version = version,
+            Target = target,
+            Extensions = extensions
+        }, writeOutput: false);
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+            diagnostic.Message.Contains("Vulkan"));
+    }
+
+    [Fact]
+    public async Task RejectsNonDispatchableHandleInBootstrapSignature()
+    {
+        var request = await CreateRequestAsync();
+        var xml = await File.ReadAllTextAsync(request.InputPath);
+        await File.WriteAllTextAsync(request.InputPath, xml.Replace("VK_DEFINE_HANDLE", "VK_DEFINE_NON_DISPATCHABLE_HANDLE", StringComparison.Ordinal));
+
+        var result = await CreatePipeline().RunAsync(request, writeOutput: false);
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("Non-dispatchable Vulkan handle"));
+    }
+
+    [Fact]
+    public async Task RejectsMissingCoreCommand()
+    {
+        var request = await CreateRequestAsync();
+        var xml = await File.ReadAllTextAsync(request.InputPath);
+        await File.WriteAllTextAsync(request.InputPath, xml.Replace("<command name=\"vkCreateInstance\"/>", "", StringComparison.Ordinal));
+
+        var result = await CreatePipeline().RunAsync(request, writeOutput: false);
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("does not require bootstrap command 'vkCreateInstance'"));
+    }
+
+    private async Task<BindingRequest> CreateRequestAsync()
+    {
+        var input = Path.Combine(_directory, "vk.xml");
+        await File.WriteAllTextAsync(input, """
+            <registry>
+              <types>
+                <type category="basetype">typedef <type>uint32_t</type> <name>VkFlags</name>;</type>
+                <type category="bitmask">typedef <type>VkFlags</type> <name>VkInstanceCreateFlags</name>;</type>
+                <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkInstance</name>)</type>
+                <type category="handle"><type>VK_DEFINE_HANDLE</type>(<name>VkPhysicalDevice</name>)</type>
+                <type category="enum" name="VkResult"/>
+                <type category="enum" name="VkStructureType"/>
+                <type category="funcpointer">typedef void (VKAPI_PTR *<name>PFN_vkVoidFunction</name>)(void);</type>
+                <type category="struct" name="VkAllocationCallbacks"/>
+                <type category="struct" name="VkApplicationInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>uint32_t</type> <name>apiVersion</name></member>
+                </type>
+                <type category="struct" name="VkInstanceCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member><type>VkInstanceCreateFlags</type> <name>flags</name></member>
+                  <member>const <type>VkApplicationInfo</type>* <name>pApplicationInfo</name></member>
+                  <member>const <type>char</type>* const* <name>ppEnabledExtensionNames</name></member>
+                </type>
+                <type category="struct" name="VkExtensionProperties">
+                  <member><type>char</type> <name>extensionName</name>[<enum>VK_MAX_EXTENSION_NAME_SIZE</enum>]<comment>Ignored text *</comment></member>
+                  <member><type>uint32_t</type> <name>specVersion</name></member>
+                </type>
+                <type category="struct" name="VkLayerProperties">
+                  <member><type>char</type> <name>layerName</name>[<enum>VK_MAX_EXTENSION_NAME_SIZE</enum>]</member>
+                </type>
+              </types>
+              <enums name="API Constants">
+                <enum name="VK_MAX_EXTENSION_NAME_SIZE" value="256"/>
+              </enums>
+              <enums name="VkResult" type="enum">
+                <enum name="VK_SUCCESS" value="0"/>
+                <enum name="VK_ERROR_INITIALIZATION_FAILED" value="-3"/>
+              </enums>
+              <enums name="VkStructureType" type="enum">
+                <enum name="VK_STRUCTURE_TYPE_APPLICATION_INFO" value="0"/>
+                <enum name="VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO" value="1"/>
+              </enums>
+              <commands>
+                <command export="vulkan,vulkansc">
+                  <proto><type>VkResult</type> <name>vkCreateInstance</name></proto>
+                  <param>const <type>VkInstanceCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkInstance</type>* <name>pInstance</name></param>
+                </command>
+                <command api="vulkansc" export="vulkansc">
+                  <proto><type>void</type> <name>vkCreateInstance</name></proto>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyInstance</name></proto>
+                  <param><type>VkInstance</type> <name>instance</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkEnumeratePhysicalDevices</name></proto>
+                  <param><type>VkInstance</type> <name>instance</name></param>
+                  <param><type>uint32_t</type>* <name>pPhysicalDeviceCount</name></param>
+                  <param><type>VkPhysicalDevice</type>* <name>pPhysicalDevices</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>PFN_vkVoidFunction</type> <name>vkGetInstanceProcAddr</name></proto>
+                  <param><type>VkInstance</type> <name>instance</name></param>
+                  <param>const <type>char</type>* <name>pName</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkEnumerateInstanceExtensionProperties</name></proto>
+                  <param>const <type>char</type>* <name>pLayerName</name></param>
+                  <param><type>uint32_t</type>* <name>pPropertyCount</name></param>
+                  <param><type>VkExtensionProperties</type>* <name>pProperties</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkEnumerateInstanceLayerProperties</name></proto>
+                  <param><type>uint32_t</type>* <name>pPropertyCount</name></param>
+                  <param><type>VkLayerProperties</type>* <name>pProperties</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateDevice</name></proto>
+                </command>
+              </commands>
+              <feature api="vulkan,vulkansc" number="1.0">
+                <require>
+                  <command name="vkCreateInstance"/>
+                  <command name="vkDestroyInstance"/>
+                  <command name="vkEnumeratePhysicalDevices"/>
+                  <command name="vkGetInstanceProcAddr"/>
+                  <command name="vkEnumerateInstanceExtensionProperties"/>
+                  <command name="vkEnumerateInstanceLayerProperties"/>
+                  <command name="vkCreateDevice"/>
+                </require>
+              </feature>
+            </registry>
+            """);
+
+        return new BindingRequest
+        {
+            InputPath = input,
+            OutputDirectory = _directory,
+            Namespace = "Vulkan",
+            Profile = "bootstrap",
+            Version = "1.0",
+            Target = "x86_64-unknown-linux-gnu"
+        };
+    }
+
+    private static BindingPipeline CreatePipeline()
+    {
+        return new BindingPipeline(new BindingSourceRegistry([new KhronosBindingSource()]),
+            new BindingProfileRegistry([new VulkanProfileProvider()]), new CvoloPackageEmitter());
+    }
+
+    public void Dispose()
+    {
+        Directory.Delete(_directory, recursive: true);
+    }
+}
