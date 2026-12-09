@@ -17,6 +17,71 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class OpenGLLoaderTests
 {
     [Fact]
+    public async Task PreservesConstAtEachRegistryPointerLayer()
+    {
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-registry-const-").FullName;
+        try
+        {
+            var input = Path.Combine(directory, "gl.xml");
+            await File.WriteAllTextAsync(input, """
+                <registry>
+                  <commands>
+                    <command>
+                      <proto>const <ptype>GLubyte</ptype> *<name>glGetText</name></proto>
+                      <param>const <ptype>GLchar</ptype> *const* <name>strings</name></param>
+                      <param><ptype>GLchar</ptype> *const* <name>slots</name></param>
+                      <param>const <ptype>GLchar</ptype> **<name>readOnlyBytes</name></param>
+                      <param><ptype>GLint</ptype> *const <name>topConst</name></param>
+                      <param>const void *<name>context</name></param>
+                      <param><ptype>GLint</ptype> <name>count</name></param>
+                    </command>
+                    <command>
+                      <proto>void <name>glPlain</name></proto>
+                      <param>int <name>t</name></param>
+                    </command>
+                  </commands>
+                  <feature api="gl" name="GL_VERSION_4_3" number="4.3">
+                    <require>
+                      <command name="glGetText"/>
+                      <command name="glPlain"/>
+                    </require>
+                  </feature>
+                </registry>
+                """);
+
+            var request = new BindingRequest { InputPath = input, OutputDirectory = directory, Namespace = "OpenGL", Api = "opengl", Version = "4.3", Profile = "core" };
+            var diagnostics = new DiagnosticBag();
+            var model = await new Cvolo.Bindgen.Khronos.KhronosBindingSource().ReadAsync(request, diagnostics);
+            var function = model.Functions.Single(item => item.NativeName == "glGetText");
+            var nativeChar = new NamedType("GLchar");
+
+            Assert.Equal(new PointerType(new NamedType("GLubyte"), IsConst: true), function.ReturnType);
+            Assert.Equal(new PointerType(new PointerType(nativeChar, IsConst: true), IsConst: true), function.Parameters[0].Type);
+            Assert.Equal(new PointerType(new PointerType(nativeChar), IsConst: true), function.Parameters[1].Type);
+            Assert.Equal(new PointerType(new PointerType(nativeChar, IsConst: true)), function.Parameters[2].Type);
+            Assert.Equal(new PointerType(new NamedType("GLint")), function.Parameters[3].Type);
+            Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Void), IsConst: true), function.Parameters[4].Type);
+            Assert.Equal(new NamedType("GLint"), function.Parameters[5].Type);
+
+            var plain = model.Functions.Single(item => item.NativeName == "glPlain");
+            Assert.Equal(new NamedType("int"), Assert.Single(plain.Parameters).Type);
+
+            // The current Cvolo emitter intentionally lowers nested pointer
+            // shapes to address slots. Preserving qualifiers changes the
+            // diagnostic model, not that ABI policy.
+            var profile = new Cvolo.Bindgen.Khronos.OpenGL.OpenGLProfileProvider().Create();
+            var mapped = function.Parameters.Take(3).Select(parameter =>
+                profile.TypeMapper.Map(parameter.Type, model, Cvolo.Bindgen.Core.Mapping.TypeUsage.Parameter, diagnostics).Text);
+            Assert.All(mapped, type => Assert.Equal("nint*", type));
+            Assert.False(diagnostics.HasErrors);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task PreservesDebugCallbackRegistrationSignature()
     {
         var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-debug-callback-").FullName;
@@ -44,7 +109,7 @@ public sealed class OpenGLLoaderTests
             var function = Assert.Single(model.Functions);
             Assert.Equal(CallingConvention.System, function.CallingConvention);
             Assert.Equal(new NamedType("GLDEBUGPROC"), function.Parameters[0].Type);
-            Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Void)), function.Parameters[1].Type);
+            Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Void), IsConst: true), function.Parameters[1].Type);
             var callback = Assert.Single(model.Callbacks);
             Assert.Equal(7, callback.Parameters.Count);
             Assert.Equal(CallingConvention.System, callback.CallingConvention);

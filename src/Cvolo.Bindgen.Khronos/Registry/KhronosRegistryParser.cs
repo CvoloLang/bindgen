@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Cvolo.Bindgen.Khronos.Registry;
@@ -24,17 +25,16 @@ internal static class KhronosRegistryParser
                 if (string.IsNullOrWhiteSpace(name))
                     continue;
 
-                var (returnType, returnPointers, _) = ParseTypedNode(proto);
+                var returnType = ParseTypedNode(proto);
                 var parameters = commandNode.Elements("param").Select(parameterNode =>
                 {
                     var parameterName = parameterNode.Element("name")?.Value.Trim();
                     if (string.IsNullOrWhiteSpace(parameterName))
                         parameterName = "value";
-                    var (type, pointers, isConst) = ParseTypedNode(parameterNode);
-                    return new RegistryParameter(parameterName!, type, pointers, isConst);
+                    return new RegistryParameter(parameterName!, ParseTypedNode(parameterNode));
                 }).ToArray();
 
-                commands[name!] = new RegistryCommand(name!, returnType, returnPointers, parameters);
+                commands[name!] = new RegistryCommand(name!, returnType, parameters);
             }
         }
 
@@ -58,31 +58,39 @@ internal static class KhronosRegistryParser
         return (doc, new KhronosRegistryModel(commands, enums));
     }
 
-    private static (string Type, int PointerDepth, bool IsConst) ParseTypedNode(XElement node)
+    /// <summary>
+    /// Reads the declarator without the XML name node. Const before each
+    /// star qualifies that star's pointee; trailing top-level const is
+    /// intentionally not part of the BindingType pointer model.
+    /// </summary>
+    private static RegistryType ParseTypedNode(XElement node)
     {
-        var name = node.Element("name")?.Value ?? string.Empty;
         var ptype = node.Element("ptype")?.Value.Trim();
         var text = string.Concat(node.Nodes().Select(GetNodeText));
-        if (!string.IsNullOrEmpty(name))
-            text = text.Replace(name, string.Empty, StringComparison.Ordinal);
+        var parts = text.Split('*');
+        var pointerConstness = new bool[parts.Length - 1];
+        for (var i = 0; i < pointerConstness.Length; i++)
+        {
+            pointerConstness[i] = Regex.IsMatch(parts[i], @"\bconst\b");
+        }
 
-        var isConst = text.Contains("const", StringComparison.Ordinal);
-        var pointerDepth = text.Count(c => c == '*');
         if (string.IsNullOrWhiteSpace(ptype))
         {
-            var cleaned = text.Replace("const", string.Empty, StringComparison.Ordinal)
-                .Replace("*", string.Empty, StringComparison.Ordinal)
-                .Trim();
+            var cleaned = Regex.Replace(parts[0], @"\bconst\b", "").Trim();
             ptype = string.IsNullOrWhiteSpace(cleaned) ? "void" : cleaned;
         }
-        return (ptype!, pointerDepth, isConst);
+
+        return new RegistryType(ptype!, pointerConstness);
     }
 
-    private static string GetNodeText(XNode node) => node switch
+    private static string GetNodeText(XNode node)
     {
-        XText text => text.Value,
-        XElement element when element.Name.LocalName == "name" => element.Value,
-        XElement element => string.Concat(element.Nodes().Select(GetNodeText)),
-        _ => string.Empty
-    };
+        return node switch
+        {
+            XText text => text.Value,
+            XElement element when element.Name.LocalName == "name" => string.Empty,
+            XElement element => string.Concat(element.Nodes().Select(GetNodeText)),
+            _ => string.Empty
+        };
+    }
 }

@@ -69,8 +69,8 @@ public sealed class KhronosBindingSource : IBindingSource
         {
             model.Add(new FunctionDeclaration(
                 command.Name,
-                ToType(command.ReturnNativeType, command.ReturnPointerDepth),
-                command.Parameters.Select(x => new Parameter(x.Name, ToType(x.NativeType, x.PointerDepth))).ToArray(),
+                ToType(command.ReturnType),
+                command.Parameters.Select(x => new Parameter(x.Name, ToType(x.Type))).ToArray(),
                 CallingConvention.System));
         }
 
@@ -81,7 +81,7 @@ public sealed class KhronosBindingSource : IBindingSource
         }
 
         var referencedTypes = selection.Commands
-            .SelectMany(x => x.Parameters.Select(p => p.NativeType).Append(x.ReturnNativeType))
+            .SelectMany(x => x.Parameters.Select(p => p.Type.NativeType).Append(x.ReturnType.NativeType))
             .ToHashSet(StringComparer.Ordinal);
 
         if (referencedTypes.Contains("GLDEBUGPROC"))
@@ -109,13 +109,16 @@ public sealed class KhronosBindingSource : IBindingSource
             ],
             CallingConvention.System);
 
-    private static BindingType ToType(string nativeType, int pointerDepth)
+    private static BindingType ToType(RegistryType nativeType)
     {
-        BindingType type = nativeType == "void"
+        BindingType type = nativeType.NativeType == "void"
             ? new PrimitiveType(PrimitiveKind.Void)
-            : new NamedType(nativeType);
-        for (var i = 0; i < pointerDepth; i++)
-            type = new PointerType(type);
+            : new NamedType(nativeType.NativeType);
+        foreach (var isConst in nativeType.PointerConstness)
+        {
+            type = new PointerType(type, isConst);
+        }
+
         return type;
     }
 

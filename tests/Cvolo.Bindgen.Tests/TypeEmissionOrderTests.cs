@@ -71,7 +71,8 @@ public sealed class TypeEmissionOrderTests
                 diagnostic.Message.Contains("declaration cycle", StringComparison.Ordinal));
 
             var types = output.Files.Single(file => file.RelativePath == "FixtureTypes.cvl").Content;
-            Assert.Contains("delegate int VisitProc(Node* value);", types);
+            // Function-pointer typedef spellings in Clang JSON omit parameter names.
+            Assert.Contains("delegate int VisitProc(Node* arg0);", types);
             Assert.Contains("VisitProc Visit;", types);
             Assert.DoesNotContain("void* Visit;", types);
             Assert.Contains("UseNode(Node* value)", output.Files.Single(file => file.RelativePath == "FixtureNative.cvl").Content);
