@@ -118,6 +118,7 @@ public sealed class VulkanBootstrapTests : IDisposable
 
         var model = result.Model!;
         Assert.Equal(31, model.Functions.Count());
+        Assert.Null(model.Find<FunctionDeclaration>("vkCreateImage"));
         Assert.True(model.Find<StructDeclaration>("VkCommandPool")!.IsOpaque);
         Assert.True(model.Find<StructDeclaration>("VkCommandBuffer")!.IsOpaque);
         Assert.True(model.Find<StructDeclaration>("VkFence")!.IsOpaque);
@@ -149,6 +150,50 @@ public sealed class VulkanBootstrapTests : IDisposable
 
         var result = await CreatePipeline().RunAsync(request with { Profile = "commands" }, writeOutput: false);
 
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task ImageProfilePreservesRawUnionAndSampleCountBits()
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request with { Profile = "images" }, writeOutput: false);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+
+        var model = result.Model!;
+        Assert.Equal(39, model.Functions.Count());
+        var color = model.Find<UnionDeclaration>("VkClearColorValue")!;
+        Assert.False(color.IsOpaque);
+        Assert.Equal(3, color.Fields.Count);
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Float), 4), color.Fields[0].Type);
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Int), 4), color.Fields[1].Type);
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.UInt), 4), color.Fields[2].Type);
+
+        var samples = model.Find<EnumDeclaration>("VkSampleCountFlagBits")!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.UInt), samples.StorageType);
+        Assert.Contains(samples.Values, value => value.Name == "VK_SAMPLE_COUNT_4_BIT" && value.Value == "4");
+        Assert.True(model.Find<StructDeclaration>("VkImageView")!.IsOpaque);
+
+        var native = result.Output!.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
+        var types = result.Output.Files.Single(file => file.RelativePath == "VulkanTypes.cvl").Content;
+        Assert.Contains("unsafe union VkClearColorValue", types);
+        Assert.Contains("float[4] Float32;", types);
+        Assert.Contains("int CreateImage(void* device, VkImageCreateInfo* pCreateInfo, void* pAllocator, nint* pImage)", native);
+        Assert.Contains("VkClearColorValue* pColor", native);
+        Assert.Contains("VkBufferImageCopy* pRegions", native);
+    }
+
+    [Theory]
+    [InlineData("bitpos=\"2\" name=\"VK_SAMPLE_COUNT_4_BIT\"", "bitpos=\"31\" name=\"VK_SAMPLE_COUNT_4_BIT\"")]
+    [InlineData("VK_IMAGE_ASPECT_COLOR_BIT", "VK_UNKNOWN_BIT")]
+    public async Task ImageProfileRejectsInvalidOrMissingFlagBits(string original, string replacement)
+    {
+        var request = await CreateRequestAsync();
+        var xml = await File.ReadAllTextAsync(request.InputPath);
+        Assert.Contains(original, xml);
+        await File.WriteAllTextAsync(request.InputPath, xml.Replace(original, replacement, StringComparison.Ordinal));
+
+        var result = await CreatePipeline().RunAsync(request with { Profile = "images" }, writeOutput: false);
         Assert.False(result.Success);
     }
 
@@ -355,6 +400,70 @@ public sealed class VulkanBootstrapTests : IDisposable
                 </type>
                 <type category="enum" name="VkCommandBufferLevel"/>
                 <type category="enum" name="VkImageLayout"/>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkImageView</name>)</type>
+                <type category="struct" name="VkImageCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>VkImageType</type> <name>imageType</name></member>
+                  <member><type>VkFormat</type> <name>format</name></member>
+                  <member><type>VkExtent3D</type> <name>extent</name></member>
+                  <member><type>uint32_t</type> <name>mipLevels</name></member>
+                  <member><type>uint32_t</type> <name>arrayLayers</name></member>
+                  <member><type>VkSampleCountFlagBits</type> <name>samples</name></member>
+                  <member><type>VkImageTiling</type> <name>tiling</name></member>
+                  <member><type>VkFlags</type> <name>usage</name></member>
+                  <member><type>VkSharingMode</type> <name>sharingMode</name></member>
+                  <member><type>uint32_t</type> <name>queueFamilyIndexCount</name></member>
+                  <member>const <type>uint32_t</type>* <name>pQueueFamilyIndices</name></member>
+                  <member><type>VkImageLayout</type> <name>initialLayout</name></member>
+                </type>
+                <type category="struct" name="VkImageSubresourceLayers">
+                  <member><type>VkFlags</type> <name>aspectMask</name></member>
+                  <member><type>uint32_t</type> <name>mipLevel</name></member>
+                  <member><type>uint32_t</type> <name>baseArrayLayer</name></member>
+                  <member><type>uint32_t</type> <name>layerCount</name></member>
+                </type>
+                <type category="struct" name="VkOffset3D">
+                  <member><type>int32_t</type> <name>x</name></member>
+                  <member><type>int32_t</type> <name>y</name></member>
+                  <member><type>int32_t</type> <name>z</name></member>
+                </type>
+                <type category="struct" name="VkBufferImageCopy">
+                  <member><type>VkDeviceSize</type> <name>bufferOffset</name></member>
+                  <member><type>uint32_t</type> <name>bufferRowLength</name></member>
+                  <member><type>uint32_t</type> <name>bufferImageHeight</name></member>
+                  <member><type>VkImageSubresourceLayers</type> <name>imageSubresource</name></member>
+                  <member><type>VkOffset3D</type> <name>imageOffset</name></member>
+                  <member><type>VkExtent3D</type> <name>imageExtent</name></member>
+                </type>
+                <type category="struct" name="VkComponentMapping">
+                  <member><type>VkComponentSwizzle</type> <name>r</name></member>
+                  <member><type>VkComponentSwizzle</type> <name>g</name></member>
+                  <member><type>VkComponentSwizzle</type> <name>b</name></member>
+                  <member><type>VkComponentSwizzle</type> <name>a</name></member>
+                </type>
+                <type category="struct" name="VkImageViewCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>VkImage</type> <name>image</name></member>
+                  <member><type>VkImageViewType</type> <name>viewType</name></member>
+                  <member><type>VkFormat</type> <name>format</name></member>
+                  <member><type>VkComponentMapping</type> <name>components</name></member>
+                  <member><type>VkImageSubresourceRange</type> <name>subresourceRange</name></member>
+                </type>
+                <type category="union" name="VkClearColorValue">
+                  <member><type>float</type> <name>float32</name>[4]</member>
+                  <member><type>int32_t</type> <name>int32</name>[4]</member>
+                  <member><type>uint32_t</type> <name>uint32</name>[4]</member>
+                </type>
+                <type category="enum" name="VkImageType"/>
+                <type category="enum" name="VkFormat"/>
+                <type category="enum" name="VkImageTiling"/>
+                <type category="enum" name="VkImageViewType"/>
+                <type category="enum" name="VkComponentSwizzle"/>
+                <type category="enum" name="VkSampleCountFlagBits"/>
                 <type category="enum" name="VkResult"/>
                 <type category="enum" name="VkStructureType"/>
                 <type category="funcpointer">typedef void (VKAPI_PTR *<name>PFN_vkVoidFunction</name>)(void);</type>
@@ -401,10 +510,12 @@ public sealed class VulkanBootstrapTests : IDisposable
                 <enum name="VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT" bitpos="0"/>
               </enums>
               <enums name="VkAccessFlagBits" type="bitmask">
+                <enum name="VK_ACCESS_TRANSFER_READ_BIT" bitpos="11"/>
                 <enum name="VK_ACCESS_TRANSFER_WRITE_BIT" bitpos="12"/>
                 <enum name="VK_ACCESS_HOST_READ_BIT" bitpos="13"/>
               </enums>
               <enums name="VkPipelineStageFlagBits" type="bitmask">
+                <enum name="VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT" bitpos="0"/>
                 <enum name="VK_PIPELINE_STAGE_TRANSFER_BIT" bitpos="12"/>
                 <enum name="VK_PIPELINE_STAGE_HOST_BIT" bitpos="14"/>
               </enums>
@@ -415,6 +526,33 @@ public sealed class VulkanBootstrapTests : IDisposable
               <enums name="VkImageLayout" type="enum">
                 <enum name="VK_IMAGE_LAYOUT_UNDEFINED" value="0"/>
                 <enum name="VK_IMAGE_LAYOUT_GENERAL" value="1"/>
+              </enums>
+              <enums name="VkImageType" type="enum">
+                <enum name="VK_IMAGE_TYPE_2D" value="1"/>
+              </enums>
+              <enums name="VkFormat" type="enum">
+                <enum name="VK_FORMAT_R8G8B8A8_UNORM" value="37"/>
+              </enums>
+              <enums name="VkImageTiling" type="enum">
+                <enum name="VK_IMAGE_TILING_OPTIMAL" value="0"/>
+              </enums>
+              <enums name="VkImageViewType" type="enum">
+                <enum name="VK_IMAGE_VIEW_TYPE_2D" value="1"/>
+              </enums>
+              <enums name="VkComponentSwizzle" type="enum">
+                <enum name="VK_COMPONENT_SWIZZLE_IDENTITY" value="0"/>
+              </enums>
+              <enums name="VkSampleCountFlagBits" type="bitmask">
+                <enum bitpos="0" name="VK_SAMPLE_COUNT_1_BIT"/>
+                <enum bitpos="2" name="VK_SAMPLE_COUNT_4_BIT"/>
+              </enums>
+              <enums name="VkImageUsageFlagBits" type="bitmask">
+                <enum name="VK_IMAGE_USAGE_TRANSFER_SRC_BIT" bitpos="0"/>
+                <enum name="VK_IMAGE_USAGE_TRANSFER_DST_BIT" bitpos="1"/>
+                <enum name="VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT" bitpos="4"/>
+              </enums>
+              <enums name="VkImageAspectFlagBits" type="bitmask">
+                <enum name="VK_IMAGE_ASPECT_COLOR_BIT" bitpos="0"/>
               </enums>
               <enums name="VkResult" type="enum">
                 <enum name="VK_SUCCESS" value="0"/>
@@ -620,6 +758,63 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <proto><type>VkResult</type> <name>vkQueueWaitIdle</name></proto>
                   <param><type>VkQueue</type> <name>queue</name></param>
                 </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateImage</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkImageCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkImage</type>* <name>pImage</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyImage</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkImage</type> <name>image</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkGetImageMemoryRequirements</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkImage</type> <name>image</name></param>
+                  <param><type>VkMemoryRequirements</type>* <name>pMemoryRequirements</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkBindImageMemory</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkImage</type> <name>image</name></param>
+                  <param><type>VkDeviceMemory</type> <name>memory</name></param>
+                  <param><type>VkDeviceSize</type> <name>memoryOffset</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkCmdClearColorImage</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                  <param><type>VkImage</type> <name>image</name></param>
+                  <param><type>VkImageLayout</type> <name>imageLayout</name></param>
+                  <param>const <type>VkClearColorValue</type>* <name>pColor</name></param>
+                  <param><type>uint32_t</type> <name>rangeCount</name></param>
+                  <param>const <type>VkImageSubresourceRange</type>* <name>pRanges</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkCmdCopyImageToBuffer</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                  <param><type>VkImage</type> <name>srcImage</name></param>
+                  <param><type>VkImageLayout</type> <name>srcImageLayout</name></param>
+                  <param><type>VkBuffer</type> <name>dstBuffer</name></param>
+                  <param><type>uint32_t</type> <name>regionCount</name></param>
+                  <param>const <type>VkBufferImageCopy</type>* <name>pRegions</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateImageView</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkImageViewCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkImageView</type>* <name>pView</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyImageView</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkImageView</type> <name>imageView</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
               </commands>
               <feature api="vulkan,vulkansc" number="1.0">
                 <require>
@@ -654,6 +849,14 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <command name="vkCmdPipelineBarrier"/>
                   <command name="vkQueueSubmit"/>
                   <command name="vkQueueWaitIdle"/>
+                  <command name="vkCreateImage"/>
+                  <command name="vkDestroyImage"/>
+                  <command name="vkGetImageMemoryRequirements"/>
+                  <command name="vkBindImageMemory"/>
+                  <command name="vkCmdClearColorImage"/>
+                  <command name="vkCmdCopyImageToBuffer"/>
+                  <command name="vkCreateImageView"/>
+                  <command name="vkDestroyImageView"/>
                 </require>
               </feature>
             </registry>
