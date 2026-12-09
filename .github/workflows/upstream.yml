@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [glfw, stb_image, miniaudio, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        library: [glfw, stb_image, miniaudio, sqlite, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -49,6 +49,12 @@ jobs:
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/mackron/miniaudio/f40cf03f80cdb7e741d43e53b7e706e8c1394bcf/miniaudio.h -o "$input/miniaudio.h"
               args=("$input/miniaudio.h" --api c --namespace Miniaudio --library miniaudio --strip-prefix ma_ --allow-partial)
               ;;
+            sqlite)
+              curl --fail --silent --show-error --location --retry 3 https://sqlite.org/2024/sqlite-amalgamation-3460100.zip -o "$input/sqlite.zip"
+              echo "77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784  $input/sqlite.zip" | sha256sum --check
+              unzip -q "$input/sqlite.zip" -d "$input"
+              args=("$input/sqlite-amalgamation-3460100/sqlite3.h" --api c --namespace SQLite --library sqlite3 --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu)
+              ;;
             opengl)
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
               args=("$input/gl.xml" --api opengl --version 4.6 --profile core --namespace OpenGL)
@@ -69,11 +75,19 @@ jobs:
           test -s "$output/binding-model.json"
           find "$output" -maxdepth 1 -name '*.cvlproj' -type f -size +0c | grep -q .
           find "$output" -maxdepth 1 -name '*.cvl' -type f -size +0c | grep -q .
-          python3 - "$output/binding-model.json" <<'PY'
+          python3 - "$output/binding-model.json" "$LIBRARY" <<'PY'
           import json
           import sys
           with open(sys.argv[1], encoding="utf-8") as file:
               model = json.load(file)
           assert model["Functions"], "No functions generated"
           print(f"Functions: {len(model['Functions'])}")
+          if sys.argv[2] == "sqlite":
+              functions = {item["NativeName"] for item in model["Functions"]}
+              expected = {
+                  "sqlite3_open", "sqlite3_close", "sqlite3_prepare_v2",
+                  "sqlite3_bind_int", "sqlite3_step", "sqlite3_column_int",
+                  "sqlite3_finalize", "sqlite3_libversion_number",
+              }
+              assert expected <= functions, f"Missing SQLite functions: {expected - functions}"
           PY
