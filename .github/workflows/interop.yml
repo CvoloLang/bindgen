@@ -15,12 +15,22 @@ permissions:
 
 jobs:
   interop:
+    name: ${{ matrix.case }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [compiler-abi, generated-bindings]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Install LLVM 20 compatible Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
       - name: Install pinned Cvolo compiler
         shell: bash
         run: |
@@ -33,6 +43,7 @@ jobs:
           "$RUNNER_TEMP/cvolo/Cvolo" --version
           clang --version
       - name: Verify upstream compiler C ABI fixture
+        if: matrix.case == 'compiler-abi'
         shell: bash
         run: |
           set -euo pipefail
@@ -45,8 +56,10 @@ jobs:
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/NativeCallbackForeignGlobalFixture.cvl" --configuration Release
           "$work/bin/Release/NativeCallbackForeignGlobalFixture"
       - name: Build generator
+        if: matrix.case == 'generated-bindings'
         run: dotnet build src/Cvolo.Bindgen -c Release
       - name: Compile and execute generated bindings
+        if: matrix.case == 'generated-bindings'
         shell: bash
         run: |
           set -euo pipefail
