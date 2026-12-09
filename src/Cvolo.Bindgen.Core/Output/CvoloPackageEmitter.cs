@@ -42,6 +42,11 @@ public sealed partial class CvoloPackageEmitter
         if (!string.IsNullOrWhiteSpace(loader))
             output.Add(layout.LoaderFile(request), loader!);
 
+        if (request.PreviewLayout && model.Metadata.ContainsKey("layout.preview"))
+        {
+            output.Add("layout-checks.cvl.txt", NativeLayoutCheckEmitter.Emit(model, request, profile.Naming));
+        }
+
         if (request.EmitModelJson)
         {
             var json = BindingModelJsonSerializer.Serialize(nativeModel, request.InputPath);

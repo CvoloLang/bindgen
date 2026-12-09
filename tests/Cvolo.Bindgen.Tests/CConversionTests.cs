@@ -359,6 +359,54 @@ public sealed class CConversionTests
             diagnostic.Message.Contains("'unsupported'"));
     }
 
+    [Fact]
+    public async Task EmitsSeparateCompilerLayoutChecksWithFinalTypeNames()
+    {
+        var result = await GenerateAsync("Records", "sdk_layout_checks.h", previewLayout: true);
+        AssertSuccessful(result);
+
+        var output = result.Output!;
+        var checks = Assert.Single(output.Files, file => file.RelativePath == "layout-checks.cvl.txt").Content;
+        Assert.Contains("int Main()", checks);
+        Assert.Contains("if (sizeof<nuint>() != 8)", checks);
+        Assert.Contains("if (sizeof<Fixture.SdkRecord>() != 8)", checks);
+        Assert.Contains("if (alignof<Fixture.SdkRecord>() != 4)", checks);
+        Assert.Contains("if (offsetof<Fixture.SdkRecord>(Tag) != 0)", checks);
+        Assert.Contains("if (offsetof<Fixture.SdkRecord>(Value) != 4)", checks);
+        Assert.Contains("if (sizeof<Fixture.Native.SdkRecord>() != 8)", checks);
+        Assert.Contains("if (alignof<Fixture.Native.SdkRecord>() != 8)", checks);
+        Assert.Contains("if (offsetof<Fixture.Native.SdkRecord>(Value) != 0)", checks);
+        Assert.Contains("if (sizeof<Fixture.MixedFields>() != 12)", checks);
+        Assert.Contains("if (offsetof<Fixture.MixedFields>(PackedValue) != 1)", checks);
+        Assert.Contains("if (offsetof<Fixture.MixedFields>(Value) != 8)", checks);
+        Assert.Contains("Layout mismatch: Fixture.MixedFields.PackedValue: offset; expected 1.", checks);
+        Assert.Contains("Omitted: unsupported", checks);
+        Assert.DoesNotContain("sizeof<Fixture.Unsupported>", checks);
+        Assert.Contains("Layout checks passed for 3 records; 1 omitted.", checks);
+        Assert.Contains("return 1;", checks);
+        Assert.Contains("return 0;", checks);
+        Assert.Contains("public struct SdkRecord", GetOutput(result, "Types"));
+        Assert.Contains("internal struct SdkRecord", GetOutput(result, "NativeTypes"));
+        Assert.DoesNotContain(output.Files.Where(file => file.RelativePath.EndsWith(".cvl", StringComparison.Ordinal)),
+            file => file.Content.Contains("int Main()", StringComparison.Ordinal));
+
+        var normal = await GenerateAsync("Records", "sdk_layout_checks.h");
+        AssertSuccessful(normal);
+        Assert.DoesNotContain(normal.Output!.Files, file => file.RelativePath == "layout-checks.cvl.txt");
+    }
+
+    [Fact]
+    public async Task EmptyLayoutCheckCannotReportSuccess()
+    {
+        var result = await GenerateAsync("Types", "primitives.h", previewLayout: true);
+        AssertSuccessful(result);
+
+        var checks = Assert.Single(result.Output!.Files, file => file.RelativePath == "layout-checks.cvl.txt").Content;
+        Assert.Contains("No complete target layout checks available.", checks);
+        Assert.Contains("return 1;", checks);
+        Assert.DoesNotContain("return 0;", checks);
+    }
+
     [Theory]
     [InlineData("x86_64-unknown-linux-gnu", 8, 8)]
     [InlineData("x86_64-pc-windows-msvc", 4, 8)]
