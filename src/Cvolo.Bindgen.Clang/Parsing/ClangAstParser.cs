@@ -546,6 +546,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             }
         }
 
+        // Cvolo 0.0.21-alpha does not implement record-level Packed/Align
+        // attributes. Preserve the native attributes in the model, but do not
+        // expose fields whose layout the compiler would compute naturally.
+        if (isPacked || explicitAlignment is not null)
+            hasUnsupportedLayout = true;
+
         var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
         var opaque = !complete || hasUnsupportedLayout;
         if (hasUnsupportedLayout)

@@ -770,6 +770,88 @@ public sealed class CConversionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task PreservesUnsupportedRecordLayoutAttributes(bool allowPartial)
+    {
+        var result = await GenerateAsync("Records", "record_layout_attributes.h", allowPartial: allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+
+        var model = result.Model;
+        var ordinary = model.Find<StructDeclaration>("ordinary")!;
+        var packed = model.Find<StructDeclaration>("packed_record")!;
+        var aligned = model.Find<StructDeclaration>("aligned_record")!;
+        var combined = model.Find<StructDeclaration>("packed_aligned_record")!;
+        var packedUnion = model.Find<UnionDeclaration>("packed_union")!;
+        var alignedUnion = model.Find<UnionDeclaration>("aligned_union")!;
+
+        Assert.False(ordinary.IsOpaque);
+        Assert.True(packed.IsOpaque);
+        Assert.True(packed.IsPacked);
+        Assert.Null(packed.ExplicitAlignment);
+        Assert.Equal(2, packed.Fields.Count);
+        Assert.True(aligned.IsOpaque);
+        Assert.False(aligned.IsPacked);
+        Assert.Equal(16, aligned.ExplicitAlignment);
+        Assert.True(combined.IsOpaque);
+        Assert.True(combined.IsPacked);
+        Assert.Equal(8, combined.ExplicitAlignment);
+        Assert.True(packedUnion.IsOpaque);
+        Assert.True(packedUnion.IsPacked);
+        Assert.True(alignedUnion.IsOpaque);
+        Assert.Equal(16, alignedUnion.ExplicitAlignment);
+        Assert.True(model.Find<StructDeclaration>("pragma_record")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("embedding")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("array_embedding")!.IsOpaque);
+        Assert.False(model.Find<StructDeclaration>("references")!.IsOpaque);
+
+        foreach (var name in new[] { "packed_record", "aligned_record", "packed_aligned_record", "packed_union", "aligned_union", "pragma_record", "embedding", "array_embedding" })
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        if (!allowPartial)
+        {
+            foreach (var name in new[] { "get_packed", "get_aligned_union" })
+            {
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                    diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{name}'"));
+            }
+
+            return;
+        }
+
+        AssertSuccessful(result);
+        foreach (var name in new[] { "get_packed", "get_aligned_union" })
+        {
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("public struct Ordinary", types);
+        Assert.Contains("public struct References", types);
+        Assert.Contains("void* Record;", types);
+        Assert.Contains("void* Value;", types);
+        Assert.All(result.Output!.Files.Where(file => file.RelativePath.EndsWith(".cvl")), file =>
+        {
+            Assert.DoesNotContain("[Packed]", file.Content);
+            Assert.DoesNotContain("[Align(", file.Content);
+        });
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseOrdinary(Ordinary* value)", native);
+        Assert.Contains("UseReferences(References* value)", native);
+        foreach (var name in new[] { "UsePacked", "UseAligned", "UsePackedAligned", "UsePackedUnion", "UseAlignedUnion", "UsePragma", "UseEmbedding", "UseArrayEmbedding" })
+        {
+            Assert.Contains($"{name}(void* value)", native);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task RejectsOrOmitsUnverifiedByValueLayouts(bool allowPartial)
     {
         var result = await GenerateAsync("Records", "unsupported_layout.h", allowPartial: allowPartial);
