@@ -1,0 +1,224 @@
+using Cvolo.Bindgen.Clang;
+using Cvolo.Bindgen.Clang.Profiles;
+using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Output;
+using Cvolo.Bindgen.Core.Pipeline;
+using Cvolo.Bindgen.Core.Profiles;
+using Cvolo.Bindgen.Core.Sources;
+using Xunit;
+
+namespace Cvolo.Bindgen.Tests;
+
+public sealed class CConversionTests
+{
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "long", "ulong")]
+    [InlineData("x86_64-pc-windows-msvc", "int", "uint")]
+    [InlineData("i686-unknown-linux-gnu", "int", "uint")]
+    public async Task ConvertsScalarTypes(string target, string nativeLong, string nativeUnsignedLong)
+    {
+        var result = await GenerateAsync("Types", "primitives.h", target);
+        AssertSuccessful(result);
+
+        var expected = new (string NativeName, string PublicName, PrimitiveKind Kind, string Type)[]
+        {
+            ("echo_bool", "EchoBool", PrimitiveKind.Bool, "bool"),
+            ("echo_char", "EchoChar", PrimitiveKind.Char, "char"),
+            ("echo_signed_char", "EchoSignedChar", PrimitiveKind.SByte, "sbyte"),
+            ("echo_unsigned_char", "EchoUnsignedChar", PrimitiveKind.Byte, "byte"),
+            ("echo_short", "EchoShort", PrimitiveKind.Short, "short"),
+            ("echo_unsigned_short", "EchoUnsignedShort", PrimitiveKind.UShort, "ushort"),
+            ("echo_int", "EchoInt", PrimitiveKind.Int, "int"),
+            ("echo_unsigned_int", "EchoUnsignedInt", PrimitiveKind.UInt, "uint"),
+            ("echo_long", "EchoLong", PrimitiveKind.Long, nativeLong),
+            ("echo_unsigned_long", "EchoUnsignedLong", PrimitiveKind.ULong, nativeUnsignedLong),
+            ("echo_long_long", "EchoLongLong", PrimitiveKind.LongLong, "long"),
+            ("echo_unsigned_long_long", "EchoUnsignedLongLong", PrimitiveKind.ULongLong, "ulong"),
+            ("echo_float", "EchoFloat", PrimitiveKind.Float, "float"),
+            ("echo_double", "EchoDouble", PrimitiveKind.Double, "double")
+        };
+
+        var native = GetOutput(result, "Native");
+        var api = GetOutput(result, "Api");
+        Assert.Equal(expected.Length + 1, result.Model!.Functions.Count());
+        foreach (var (nativeName, publicName, kind, type) in expected)
+        {
+            var function = Assert.Single(result.Model.Functions, function => function.NativeName == nativeName);
+            Assert.Equal(new PrimitiveType(kind), function.ReturnType);
+            Assert.Equal(new PrimitiveType(kind), Assert.Single(function.Parameters).Type);
+            Assert.Contains($"[ImportName(\"{nativeName}\")]", native);
+            Assert.Contains($"{type} {publicName}({type} value)", native);
+            Assert.Contains($"{type} {publicName}({type} value)", api);
+        }
+
+        var noResult = Assert.Single(result.Model.Functions, function => function.NativeName == "no_result");
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Void), noResult.ReturnType);
+        Assert.Empty(noResult.Parameters);
+        Assert.Contains("void NoResult();", native);
+    }
+
+    [Fact]
+    public async Task ConvertsPointersAndArrayParameters()
+    {
+        var result = await GenerateAsync("Types", "pointers.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        Assert.Equal(new PointerType(integer, IsConst: true), Assert.Single(model.Find<FunctionDeclaration>("consume")!.Parameters).Type);
+        Assert.Equal(new PointerType(new PointerType(integer)), Assert.Single(model.Find<FunctionDeclaration>("output_address")!.Parameters).Type);
+        Assert.Equal(new PointerType(new PointerType(new PointerType(new PrimitiveType(PrimitiveKind.Void)))),
+            Assert.Single(model.Find<FunctionDeclaration>("output_nested")!.Parameters).Type);
+        Assert.Equal(new PointerType(integer, IsConst: true), Assert.Single(model.Find<FunctionDeclaration>("consume_array")!.Parameters).Type);
+        Assert.True(model.Find<StructDeclaration>("opaque_handle")!.IsOpaque);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("Consume(int* values)", native);
+        Assert.Contains("OutputAddress(nint* value)", native);
+        Assert.Contains("OutputNested(nint* value)", native);
+        Assert.Contains("UseHandle(void* handle)", native);
+        Assert.Contains("ConsumeArray(int* values)", native);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased);
+    }
+
+    [Fact]
+    public async Task ConvertsTypedefChains()
+    {
+        var result = await GenerateAsync("Types", "aliases.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.UInt), model.Find<AliasDeclaration>("item_id")!.TargetType);
+        Assert.Equal(new NamedType("item_id"), model.Find<AliasDeclaration>("item_alias")!.TargetType);
+        var function = model.Find<FunctionDeclaration>("next_item")!;
+        Assert.Equal(new NamedType("item_alias"), function.ReturnType);
+        Assert.Equal(new NamedType("item_id"), Assert.Single(function.Parameters).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("alias ItemId = uint;", types);
+        Assert.Contains("alias ItemAlias = ItemId;", types);
+        Assert.Contains("ItemAlias NextItem(ItemId value)", GetOutput(result, "Native"));
+    }
+
+    [Fact]
+    public async Task ConvertsRecordsAndFixedArrays()
+    {
+        var result = await GenerateAsync("Records", "aggregates.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var container = model.Find<StructDeclaration>("container")!;
+        Assert.False(container.IsOpaque);
+        Assert.Equal(new NamedType("point"), container.Fields[0].Type);
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Int), 4), container.Fields[1].Type);
+        var union = model.Find<UnionDeclaration>("number")!;
+        Assert.False(union.IsOpaque);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), union.Fields[0].Type);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Float), union.Fields[1].Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("public struct Point", types);
+        Assert.Contains("public struct Container", types);
+        Assert.Contains("Point Origin;", types);
+        Assert.Contains("int[4] Values;", types);
+        Assert.Contains("public unsafe union Number", types);
+        Assert.Contains("int Integer;", types);
+        Assert.Contains("float Real;", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ReadContainer(Container* value)", native);
+        Assert.Contains("ReadNumber(Number* value)", native);
+    }
+
+    [Fact]
+    public async Task ConvertsCallbackTypedefsAndFields()
+    {
+        var result = await GenerateAsync("Functions", "callbacks.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var callback = model.Find<CallbackDeclaration>("notify_proc")!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), callback.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), callback.Parameters[0].Type);
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Void)), callback.Parameters[1].Type);
+        var field = Assert.Single(model.Find<StructDeclaration>("callbacks")!.Fields);
+        Assert.Equal(new NamedType("callbacks_read_proc"), field.Type);
+        Assert.NotNull(model.Find<CallbackDeclaration>("callbacks_read_proc"));
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate int NotifyProc(int arg0, void* arg1);", types);
+        Assert.Contains("delegate int CallbacksReadProc(void* arg0, int arg1);", types);
+        Assert.Contains("CallbacksReadProc Read;", types);
+        Assert.Contains("RegisterNotify(NotifyProc callback)", GetOutput(result, "Native"));
+    }
+
+    [Fact]
+    public async Task RetainsExternalAndVariadicDeclarations()
+    {
+        var result = await GenerateAsync("Functions", "linkage.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Null(model.Find<FunctionDeclaration>("internal_helper"));
+        Assert.False(model.Find<FunctionDeclaration>("public_function")!.IsVariadic);
+        Assert.True(model.Find<FunctionDeclaration>("log_message")!.IsVariadic);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("PublicFunction(int value)", native);
+        Assert.Contains("LogMessage(char* format, ...)", native);
+        Assert.DoesNotContain("InternalHelper", native);
+        Assert.DoesNotContain("LogMessage(", GetOutput(result, "Api"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.VariadicWrapperSkipped);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectsOrOmitsUnverifiedByValueLayouts(bool allowPartial)
+    {
+        var result = await GenerateAsync("Records", "unsupported_layout.h", allowPartial: allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+        Assert.True(result.Model.Structs.Single(record => record.NativeName == "flags").IsOpaque);
+
+        if (allowPartial)
+        {
+            Assert.Null(result.Model.Find<FunctionDeclaration>("make_flags"));
+            Assert.NotNull(result.Model.Find<FunctionDeclaration>("read_flags"));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains("'make_flags'"));
+            Assert.Contains("ReadFlags(void* value)", GetOutput(result, "Native"));
+            Assert.DoesNotContain("MakeFlags(", GetOutput(result, "Native"));
+        }
+        else
+        {
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains("'make_flags'"));
+        }
+    }
+
+    /// <summary>
+    /// Runs the real Clang frontend and emitter against an independent header.
+    /// No generated files are written to the source tree.
+    /// </summary>
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        return await pipeline.RunAsync(request, writeOutput: false);
+    }
+
+    private static void AssertSuccessful(BindingResult result)
+    {
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+    }
+
+    private static string GetOutput(BindingResult result, string kind)
+    {
+        return result.Output!.Files.Single(file => file.RelativePath == $"Fixture{kind}.cvl").Content;
+    }
+}
