@@ -3,7 +3,7 @@
 /// resolve all selected OpenGL procedures and read a rendered framebuffer pixel.
 /// </summary>
 /// <remarks>
-/// Compiler Target: Linux x64; OpenGL 4.5 Core, software rendering under Xvfb.
+/// Compiler Target: Linux x64; OpenGL Core, software rendering under Xvfb.
 /// </remarks>
 using GLFW;
 using OpenGL;
@@ -45,8 +45,8 @@ unsafe int Main()
     }
 
     GLFW.WindowHint((int)GLFW.Visible, 0);
-    GLFW.WindowHint((int)GLFW.ContextVersionMajor, 4);
-    GLFW.WindowHint((int)GLFW.ContextVersionMinor, 5);
+    GLFW.WindowHint((int)GLFW.ContextVersionMajor, OpenGL.TargetVersionMajor);
+    GLFW.WindowHint((int)GLFW.ContextVersionMinor, OpenGL.TargetVersionMinor);
     GLFW.WindowHint((int)GLFW.OpenglProfile, (int)GLFW.OpenglCoreProfile);
 
     val window = GLFW.CreateWindow(16, 16, (char*)"Bindgen interoperability", null, null);
