@@ -4,6 +4,7 @@ using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Pipeline;
 
 namespace Cvolo.Bindgen.Clang.Parsing;
 
@@ -14,7 +15,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly Dictionary<string, JsonElement> _recordNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
 
-    public BindingModel Parse(string json)
+    public async Task<BindingModel> ParseAsync(string json, BindingRequest request, bool isCpp, CancellationToken cancellationToken)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -26,7 +27,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
         ProcessTopLevel(children, model);
-        return OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model));
+        var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model));
+        return await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
     }
 
     private void IndexTagNodes(JsonElement nodes)
@@ -370,24 +372,18 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
     private void ParseEnum(JsonElement node, BindingModel model)
     {
-        var name = GetString(node, "name");
+        var tagName = GetString(node, "name");
+        var name = tagName;
         var id = GetString(node, "id");
         if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(id))
             _anonymousNames.TryGetValue(id!, out name);
         if (string.IsNullOrWhiteSpace(name))
             return;
 
-        BindingType storage = new PrimitiveType(PrimitiveKind.Int);
-        var hasFixedStorage = false;
-        if (node.TryGetProperty("fixedUnderlyingType", out var fixedType) && fixedType.ValueKind == JsonValueKind.Object)
-        {
-            var spelling = GetString(fixedType, "qualType");
-            if (!string.IsNullOrWhiteSpace(spelling))
-            {
-                storage = CTypeSpellingParser.Parse(spelling!);
-                hasFixedStorage = true;
-            }
-        }
+        // Keep the native type spelling until Clang verifies its compatible
+        // integer type. Enumerator expression types do not describe enum ABI.
+        var typeSpelling = string.IsNullOrWhiteSpace(tagName) ? name! : $"enum {tagName}";
+        var storage = new NamedType(typeSpelling);
 
         var values = new List<EnumValue>();
         long autoValue = 0;
@@ -400,13 +396,6 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 var valueName = GetString(child, "name");
                 if (string.IsNullOrWhiteSpace(valueName))
                     continue;
-
-                if (!hasFixedStorage)
-                {
-                    var enumValueType = GetTypeSpelling(child);
-                    if (!string.IsNullOrWhiteSpace(enumValueType))
-                        storage = CTypeSpellingParser.Parse(enumValueType!);
-                }
 
                 var explicitValue = FindConstantValue(child);
                 if (explicitValue is not null && long.TryParse(explicitValue, out var numeric))

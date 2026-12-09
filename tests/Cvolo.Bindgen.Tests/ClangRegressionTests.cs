@@ -88,7 +88,8 @@ public sealed class ClangRegressionTests
                 InputPath = fixture,
                 Namespace = "Fixture",
                 OutputDirectory = Path.Combine(fixtureDirectory, "Generated"),
-                LibraryName = "fixture"
+                LibraryName = "fixture",
+                Target = "x86_64-unknown-linux-gnu"
             };
             var clangDiagnostics = new DiagnosticBag();
             var clangModel = await new ClangBindingSource().ReadAsync(fixtureRequest, clangDiagnostics);
@@ -158,8 +159,8 @@ public sealed class ClangRegressionTests
                   fixtureNative.Contains("UsePackTwo(void* value)") &&
                   fixtureNative.Contains("UsePackParent(void* value)"),
                 "Emitter: opaque packed records preserve pointer-only imports");
-            Assert.True(fixtureNative.Contains("internal int CheckFormat(int fmt, int mode)") &&
-                  clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("Native.CheckFormat((int)fmt, (int)mode)"),
+            Assert.True(fixtureNative.Contains("internal int CheckFormat(uint fmt, uint mode)") &&
+                  clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("Native.CheckFormat((uint)fmt, (uint)mode)"),
                 "Clang: typedef enum parameters and result use ABI-safe integer native signatures");
 
             var sourceRegistry = new BindingSourceRegistry([new ClangBindingSource()]);

@@ -33,7 +33,7 @@ public sealed class ClangBindingSource : IBindingSource
         var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
         ClangProcess.ThrowIfFailed(result, "dumping the Clang AST");
 
-        var model = new ClangAstParser(input, diagnostics).Parse(result.StdOut);
+        var model = await new ClangAstParser(input, diagnostics).ParseAsync(result.StdOut, request, isCpp, cancellationToken);
         model.Metadata["api"] = "c";
 
         var compilerMacros = await MacroCollector.ReadCompilerMacrosAsync(request, cancellationToken);
