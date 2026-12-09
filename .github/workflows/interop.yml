@@ -1,0 +1,59 @@
+name: Cvolo interoperability
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Directory.*.props'
+      - 'tests/fixtures/interop/**'
+      - '.github/workflows/interop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install pinned Cvolo compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cvolo-compiler.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 https://github.com/IgorShaposhnikov/Cvolo/releases/download/v0.0.21-alpha/cvolo-compiler-0.0.21-alpha-linux-x64.tar.gz -o "$archive"
+          echo "3b160c028a52cddeddd1d45639894a4684e8d91aacd6d2d54c784c3bdd92f6b8  $archive" | sha256sum --check
+          mkdir "$RUNNER_TEMP/cvolo"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/cvolo"
+          "$RUNNER_TEMP/cvolo/Cvolo" --version
+          clang --version
+      - name: Verify upstream compiler C ABI fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/compiler-abi"
+          mkdir "$work"
+          upstream="https://raw.githubusercontent.com/IgorShaposhnikov/Cvolo/7a3f56035364d9e799bcbbc6ba446d98d6ac5b8c/src/Cvolo.Tests/TestCases/UnsafeCAbi"
+          curl --fail --silent --show-error --location "$upstream/NativeCallbackForeignGlobalFixture.cvl" -o "$work/NativeCallbackForeignGlobalFixture.cvl"
+          curl --fail --silent --show-error --location "$upstream/Fixtures/callback_globals.c" -o "$work/callback_globals.c"
+          clang -std=c11 -c "$work/callback_globals.c" -o "$work/callback_globals.o"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/NativeCallbackForeignGlobalFixture.cvl" --configuration Release
+          "$work/bin/Release/NativeCallbackForeignGlobalFixture"
+      - name: Build generator
+        run: dotnet build src/Cvolo.Bindgen -c Release
+      - name: Compile and execute generated bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/bindgen-interop"
+          mkdir -p "$work/app"
+          cp tests/fixtures/interop/Main.cvl tests/fixtures/interop/Interop.cvlproj "$work/app/"
+          clang -std=c11 -c tests/fixtures/interop/fixture.c -o "$work/app/fixture.o"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate tests/fixtures/interop/fixture.h --api c --namespace Fixture --strip-prefix fixture_ --library fixture --library-linux ./fixture.o --out "$work/bindings"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app/Interop.cvlproj" --configuration Release
+          "$work/app/bin/Release/Interop"

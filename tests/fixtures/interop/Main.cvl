@@ -1,0 +1,30 @@
+/// <summary>
+/// Feature: generated native bindings invoke a C function and pass a
+/// Cvolo callback through the real C ABI.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64.
+/// </remarks>
+using Fixture;
+
+unsafe "C" int AddTwo(int value)
+{
+    return value + 2;
+}
+
+[UnsafeBody]
+int Main()
+{
+    if (Add(20, 22) != 42)
+    {
+        return 1;
+    }
+
+    Transform transform = &AddTwo;
+    if (Apply(transform, 40) != 42)
+    {
+        return 2;
+    }
+
+    return 0;
+}

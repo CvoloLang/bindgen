@@ -63,6 +63,10 @@ dotnet test Cvolo.Bindgen.slnx -c Release
 
 The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, miniaudio and the Khronos OpenGL registry into the runner's temporary directory. It checks generation independently for each library. Miniaudio currently uses partial generation; the other inputs use strict mode. These checks do not compile or execute the generated Cvolo bindings.
 
+### Cvolo interoperability checks
+
+The Cvolo interoperability workflow uses the pinned Linux x64 Cvolo compiler release 0.0.21-alpha. It verifies the compiler's own native ABI fixture and builds and runs an executable consuming generated bindings to a small C fixture. This is separate from the upstream generation checks and does not establish that every upstream library compiles.
+
 ## Current limitations
 
 - The Clang frontend uses AST JSON via the Clang executable; general C++ bindings are not supported.
