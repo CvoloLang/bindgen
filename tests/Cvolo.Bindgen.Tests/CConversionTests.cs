@@ -321,6 +321,46 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task MaterializesInlineCallbacksInCallableSignatures()
+    {
+        var result = await GenerateAsync("Functions", "inline_callbacks.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var inline = model.Find<FunctionDeclaration>("register_inline")!;
+        var callback = Assert.IsType<FunctionPointerType>(inline.Parameters[0].Type);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), callback.ReturnType);
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Void)), callback.Parameters[1].Type);
+        Assert.Null(model.Find<CallbackDeclaration>("register_inline_callback_proc_2"));
+
+        var nested = model.Find<FunctionDeclaration>("register_nested")!;
+        var outer = Assert.IsType<FunctionPointerType>(Assert.Single(nested.Parameters).Type);
+        Assert.IsType<FunctionPointerType>(outer.Parameters[0].Type);
+        var named = model.Find<CallbackDeclaration>("nested_handler")!;
+        Assert.IsType<FunctionPointerType>(Assert.Single(named.Parameters).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("alias RegisterInlineCallbackProc = int;", types);
+        Assert.Contains("delegate int RegisterInlineCallbackProc2(int arg0, void* arg1);", types);
+        Assert.Contains("delegate int RegisterNestedOuterProcArg0Proc(int arg0);", types);
+        Assert.Contains("delegate int RegisterNestedOuterProc(RegisterNestedOuterProcArg0Proc arg0, int arg1);", types);
+        Assert.Contains("delegate void NestedHandlerArg0Proc(int arg0);", types);
+        Assert.Contains("delegate void NestedHandler(NestedHandlerArg0Proc arg0);", types);
+        Assert.True(types.IndexOf("delegate int RegisterNestedOuterProcArg0Proc(", StringComparison.Ordinal) <
+            types.IndexOf("delegate int RegisterNestedOuterProc(", StringComparison.Ordinal));
+
+        var native = GetOutput(result, "Native");
+        var api = GetOutput(result, "Api");
+        Assert.Contains("RegisterInline(RegisterInlineCallbackProc2 callback, void* context)", native);
+        Assert.Contains("RegisterInline(RegisterInlineCallbackProc2 callback, void* context)", api);
+        Assert.Contains("RegisterNested(RegisterNestedOuterProc outer)", native);
+        Assert.Contains("RegisterNamed(NestedHandler handler)", native);
+        Assert.DoesNotContain("fn*(", types);
+        Assert.DoesNotContain("fn*(", native);
+        Assert.DoesNotContain("fn*(", api);
+    }
+
+    [Fact]
     public async Task RetainsExternalAndVariadicDeclarations()
     {
         var result = await GenerateAsync("Functions", "linkage.h");

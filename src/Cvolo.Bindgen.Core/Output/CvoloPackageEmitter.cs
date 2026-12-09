@@ -17,6 +17,10 @@ public sealed partial class CvoloPackageEmitter
 {
     public OutputPackage Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
     {
+        var nativeModel = model;
+        if (model.SourceKind == "clang")
+            model = InlineCallbackLowering.Lower(model);
+
         profile = WithCollisionSafeNames(model, request, profile);
 
         var output = new OutputPackage();
@@ -40,7 +44,7 @@ public sealed partial class CvoloPackageEmitter
 
         if (request.EmitModelJson)
         {
-            var json = BindingModelJsonSerializer.Serialize(model, request.InputPath);
+            var json = BindingModelJsonSerializer.Serialize(nativeModel, request.InputPath);
             output.Add("binding-model.json", json);
         }
 
