@@ -121,8 +121,10 @@ public sealed record ConstantDeclaration(
     BindingType? Type = null) : BindingDeclaration(Name)
 {
     /// <summary>
-    /// Compiler-evaluated numeric literal, when available. Value retains
-    /// the original native macro spelling for diagnostic inspection.
+    /// Compiler-evaluated numeric value or a normalized quoted text literal.
+    /// Value retains the original native macro spelling for inspection.
+    /// Text constants have no primitive native Type: C strings are arrays,
+    /// and the quoted result is a convenience Cvolo text representation.
     /// </summary>
     public string? EvaluatedValue { get; init; }
 }

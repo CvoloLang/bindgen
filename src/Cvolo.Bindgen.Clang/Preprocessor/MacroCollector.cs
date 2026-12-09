@@ -84,6 +84,9 @@ internal static partial class MacroCollector
         {
             evaluated.Add(name, value);
         }
+        var stringNames = kinds.Where(pair => pair.Value == ExpressionKind.Other).Select(pair => pair.Key).ToArray();
+        var strings = await StringMacroProbe.EvaluateAsync(stringNames, request, diagnostics, cancellationToken);
+
         var retained = new List<ConstantDeclaration>();
         foreach (var declaration in declarations)
         {
@@ -91,14 +94,9 @@ internal static partial class MacroCollector
             {
                 retained.Add(declaration with { Type = number.Type, EvaluatedValue = number.Value });
             }
-            else if (kinds[declaration.NativeName] == ExpressionKind.Other)
+            else if (strings.TryGetValue(declaration.NativeName, out var text))
             {
-                // Parenthesized noninteger expressions are not part of this
-                // integer feature. Preserve the existing literal subset.
-                if (declaration.Value.StartsWith('('))
-                    diagnostics.Warning(DiagnosticIds.UnsupportedMacro, $"Macro '{declaration.NativeName}' skipped (unsupported noninteger expression).");
-                else
-                    retained.Add(declaration);
+                retained.Add(declaration with { EvaluatedValue = text });
             }
         }
 
@@ -229,11 +227,11 @@ internal static partial class MacroCollector
     {
         if (string.IsNullOrWhiteSpace(value)) return false;
 
-        // Ordinary C character literals are integer expressions. Ignore
-        // their token contents when filtering declaration fragments and
-        // identifiers; Clang validates the actual escape and width.
+        // Quoted token contents are not declaration fragments, identifiers
+        // or function calls. Clang validates the actual literal spelling.
+        // Leave prefixes outside the mask; wide strings are not supported.
         if (!isCpp)
-            value = WithoutCharacterLiterals(value);
+            value = QuotedTokenRegex().Replace(value, "0");
         if (value.Contains("##", StringComparison.Ordinal) || value.Contains('#') ||
             value.Contains('{') || value.Contains('}') || value.Contains("__", StringComparison.Ordinal))
             return false;
@@ -259,7 +257,7 @@ internal static partial class MacroCollector
     /// Classifies the source tokens, following aliases without evaluating
     /// them. Clang determines the actual result type. Expressions involving
     /// floating operands are probed separately from integer expressions;
-    /// strings keep the existing literal handling.
+    /// strings are verified separately as narrow character arrays.
     /// </summary>
     private static ExpressionKind ClassifyExpression(string name, IReadOnlyDictionary<string, string> values, HashSet<string> active)
     {
@@ -296,9 +294,9 @@ internal static partial class MacroCollector
 
     private static IEnumerable<string> MacroIdentifiers(string value, bool isCpp)
     {
-        if (value.StartsWith('"') && value.EndsWith('"')) return [];
+        if (isCpp && value.StartsWith('"') && value.EndsWith('"')) return [];
         var pattern = isCpp ? LegacyNumericLiteralRegex() : NumericLiteralRegex();
-        var tokens = isCpp ? value : WithoutCharacterLiterals(value);
+        var tokens = isCpp ? value : QuotedTokenRegex().Replace(value, "0");
         var withoutNumbers = pattern.Replace(tokens, " ");
         return IdentifierTokenRegex().Matches(withoutNumbers).Select(m => m.Value);
     }

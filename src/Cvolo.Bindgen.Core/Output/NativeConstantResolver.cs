@@ -27,7 +27,7 @@ internal static class NativeConstantResolver
             literal = mappedType switch
             {
                 "float" => evaluated + "f",
-                "double" => evaluated,
+                "double" or "string" => evaluated,
                 _ => FormatEvaluatedInteger(declaration.Value, evaluated, mappedType)
             };
             return true;

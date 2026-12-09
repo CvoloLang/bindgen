@@ -304,7 +304,9 @@ public sealed partial class CvoloPackageEmitter
                 writer.Documentation(constant.Documentation, $"Native constant {constant.NativeName}.");
             var type = constant.Type is PrimitiveType
                 ? profile.TypeMapper.Map(constant.Type, model, TypeUsage.Constant, diagnostics).Text
-                : InferConstantType(constant, byName, new HashSet<string>(StringComparer.Ordinal));
+                : constant.EvaluatedValue is { } evaluated && evaluated.StartsWith('"')
+                    ? "string"
+                    : InferConstantType(constant, byName, new HashSet<string>(StringComparer.Ordinal));
             // Global initializers cannot reference another global in Cvolo.
             // Fold C macro aliases through to literal values, including bitwise combinations.
             if (!NativeConstantResolver.TryResolve(constant, byName, type, out var value, out var error))

@@ -13,6 +13,59 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class MacroTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task PreservesNarrowStringMacroTextWithoutLosingBytes(string target)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "string_values.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var expected = new (string NativeName, string Name, string Literal)[]
+        {
+            ("EMPTY", "Empty", "\"\""),
+            ("PREFIX", "Prefix", "\"hello\""),
+            ("CONCAT", "Concat", "\"hello, world\""),
+            ("PAREN_TEXT", "ParenText", "\"hello, world\""),
+            ("TEXT_ALIAS", "TextAlias", "\"hello, world\""),
+            ("ESCAPES", "Escapes", "\"a\\nb\\tc\\r\\\"\\\\\""),
+            ("OCTAL_TEXT", "OctalText", "\"AB\""),
+            ("HEX_TEXT", "HexText", "\"AB\""),
+            ("UTF8_TEXT", "Utf8Text", "\"é\""),
+            ("UNICODE_TEXT", "UnicodeText", "\"Привет\""),
+            ("PUNCTUATION", "Punctuation", "\"#{} __name(x) sizeof defined\""),
+            ("QUOTED_TEXT", "QuotedText", "\"it's 'A'\""),
+            ("AFTER_INVALID", "AfterInvalid", "\"ok\"")
+        };
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, literal) in expected)
+        {
+            var constant = result.Model.Constants.SingleOrDefault(item => item.NativeName == nativeName);
+            Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
+            Assert.Null(constant.Type);
+            Assert.Equal(literal, constant.EvaluatedValue);
+            Assert.Contains($"public global string {name} = {literal};", constants);
+        }
+
+        Assert.Equal("PREFIX \", \" \"world\"", result.Model.Constants.Single(item => item.NativeName == "CONCAT").Value);
+        Assert.Contains("public global int Number = 7;", constants);
+        foreach (var name in new[] { "EMBEDDED_NUL", "BINARY_TEXT", "CONTROL_TEXT", "WIDE_TEXT", "BAD_ESCAPE", "POINTER_EXPR", "BAD_ALIAS" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", null, "-1")]
     [InlineData("x86_64-pc-windows-msvc", null, "-1")]
     [InlineData("aarch64-unknown-linux-gnu", null, "255")]
