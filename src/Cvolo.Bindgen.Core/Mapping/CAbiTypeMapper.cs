@@ -55,7 +55,7 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
                 // An nint* gives callers an addressable array of pointer-sized slots
                 // without emitting an invalid nested pointer type such as void**.
                 // Keep the full native pointer graph in BindingModel for future typed lowering.
-                if (pointer.ElementType is PointerType or FunctionPointerType)
+                if (NativePointerShape.IsNestedPointer(pointer, model))
                 {
                     return new CvoloType("nint*", RequiresUnsafe: true, IsPointerLike: true);
                 }
@@ -221,8 +221,10 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
 
             try
             {
-                // Preserve the public alias name in generated signatures. Its own declaration is emitted separately.
-                return new CvoloType(_naming.Type(alias));
+                // Preserve the spelling but inherit safety and representation
+                // from the actual target, including chains of typedefs.
+                var target = MapCore(alias.TargetType, model, usage, diagnostics, resolving);
+                return target with { Text = _naming.Type(alias) };
             }
             finally
             {

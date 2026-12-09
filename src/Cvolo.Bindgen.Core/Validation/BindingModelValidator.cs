@@ -1,6 +1,6 @@
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
-using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Mapping;
 using Cvolo.Bindgen.Core.Diagnostics;
 
 namespace Cvolo.Bindgen.Core.Validation;
@@ -15,13 +15,13 @@ public static class BindingModelValidator
         {
             var hasNestedPointer = declaration switch
             {
-                FunctionDeclaration fn => ContainsNestedPointer(fn.ReturnType)
-                    || fn.Parameters.Any(p => ContainsNestedPointer(p.Type)),
-                CallbackDeclaration cb => ContainsNestedPointer(cb.ReturnType)
-                    || cb.Parameters.Any(p => ContainsNestedPointer(p.Type)),
-                StructDeclaration st => st.Fields.Any(f => ContainsNestedPointer(f.Type)),
-                UnionDeclaration un => un.Fields.Any(f => ContainsNestedPointer(f.Type)),
-                AliasDeclaration alias => ContainsNestedPointer(alias.TargetType),
+                FunctionDeclaration fn => NativePointerShape.ContainsNestedPointer(fn.ReturnType, model)
+                    || fn.Parameters.Any(p => NativePointerShape.ContainsNestedPointer(p.Type, model)),
+                CallbackDeclaration cb => NativePointerShape.ContainsNestedPointer(cb.ReturnType, model)
+                    || cb.Parameters.Any(p => NativePointerShape.ContainsNestedPointer(p.Type, model)),
+                StructDeclaration st => st.Fields.Any(f => NativePointerShape.ContainsNestedPointer(f.Type, model)),
+                UnionDeclaration un => un.Fields.Any(f => NativePointerShape.ContainsNestedPointer(f.Type, model)),
+                AliasDeclaration alias => NativePointerShape.ContainsNestedPointer(alias.TargetType, model),
                 _ => false
             };
             if (hasNestedPointer)
@@ -50,13 +50,4 @@ public static class BindingModelValidator
                 $"Union '{union.NativeName}' contains C bitfields. Direct by-value layout generation is not supported yet.", union.Location);
         }
     }
-    private static bool ContainsNestedPointer(BindingType type) => type switch
-    {
-        PointerType { ElementType: PointerType or FunctionPointerType } => true,
-        PointerType pointer => ContainsNestedPointer(pointer.ElementType),
-        ArrayType array => ContainsNestedPointer(array.ElementType),
-        FunctionPointerType callback => ContainsNestedPointer(callback.ReturnType)
-            || callback.Parameters.Any(p => ContainsNestedPointer(p.Type)),
-        _ => false
-    };
 }

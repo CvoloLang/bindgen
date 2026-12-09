@@ -116,7 +116,7 @@ internal static class NativeTypeEmissionOrder
             case NamedType named:
                 yield return named.Name;
                 break;
-            case PointerType { ElementType: PointerType or FunctionPointerType } when model.SourceKind == "clang":
+            case PointerType nested when model.SourceKind == "clang" && NativePointerShape.IsNestedPointer(nested, model):
                 break;
             case PointerType pointer:
                 if (!OpaqueTypeResolver.ReferencesOpaqueByValue(pointer.ElementType, model))

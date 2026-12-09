@@ -352,7 +352,7 @@ public sealed partial class CvoloPackageEmitter
             }
 
             writer.Documentation(function.Documentation, $"Calls {function.NativeName}.");
-            if (ContainsNestedPointers(function.ReturnType) || function.Parameters.Any(p => ContainsNestedPointers(p.Type)))
+            if (NativePointerShape.ContainsNestedPointer(function.ReturnType, model) || function.Parameters.Any(p => NativePointerShape.ContainsNestedPointer(p.Type, model)))
                 writer.Line("/// <remarks>Nested native pointers are represented as nint* (pointer-sized address slots). Cast individual addresses explicitly.</remarks>");
 
             var ret = profile.TypeMapper.Map(function.ReturnType, model, TypeUsage.Return, diagnostics);
@@ -393,16 +393,6 @@ public sealed partial class CvoloPackageEmitter
 
         return writer.ToString();
     }
-
-    private static bool ContainsNestedPointers(BindingType type) => type switch
-    {
-        PointerType { ElementType: PointerType or FunctionPointerType } => true,
-        PointerType pointer => ContainsNestedPointers(pointer.ElementType),
-        ArrayType array => ContainsNestedPointers(array.ElementType),
-        FunctionPointerType callback => ContainsNestedPointers(callback.ReturnType)
-            || callback.Parameters.Any(p => ContainsNestedPointers(p.Type)),
-        _ => false
-    };
 
     private static string NativeDelegateSignature(FunctionDeclaration function, BindingModel model, BindingProfile profile, DiagnosticBag diagnostics)
     {

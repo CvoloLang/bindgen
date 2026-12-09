@@ -177,6 +177,46 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task PreservesPointerTypedefNamesAndSafety()
+    {
+        var result = await GenerateAsync("Types", "pointer_aliases.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.Int)), model.Find<AliasDeclaration>("int_pointer")!.TargetType);
+        Assert.Equal(new NamedType("int_pointer"), model.Find<AliasDeclaration>("pointer_alias")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("pointer_alias")), model.Find<AliasDeclaration>("pointer_slot")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("pointer_alias"), IsConst: true),
+            Assert.Single(model.Find<FunctionDeclaration>("output_const_pointer")!.Parameters).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("alias IntPointer = int*;", types);
+        Assert.Contains("alias PointerAlias = IntPointer;", types);
+        Assert.Contains("alias PointerSlot = nint*;", types);
+        Assert.Contains("alias RowValues = int[4];", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("PointerAlias AcquirePointer()", native);
+        Assert.Contains("UsePointer(PointerAlias value)", native);
+        Assert.Contains("UseSlot(PointerSlot slot)", native);
+        Assert.Contains("OutputPointer(nint* value)", native);
+        Assert.Contains("OutputConstPointer(nint* value)", native);
+        Assert.Contains("UseRow(RowValues* row)", native);
+
+        var api = GetOutput(result, "Api");
+        Assert.Contains("public unsafe PointerAlias AcquirePointer()", api);
+        Assert.Contains("public unsafe void UsePointer(PointerAlias value)", api);
+        Assert.Contains("public unsafe void UseSlot(PointerSlot slot)", api);
+        Assert.Contains("public unsafe void OutputPointer(nint* value)", api);
+        Assert.Contains("public unsafe void OutputConstPointer(nint* value)", api);
+        Assert.Contains("public ItemId NextId(ItemId value)", api);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&
+            diagnostic.Message.Contains("'output_pointer'"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&
+            diagnostic.Message.Contains("'pointer_slot'"));
+    }
+
+    [Fact]
     public async Task ConvertsRecordsAndFixedArrays()
     {
         var result = await GenerateAsync("Records", "aggregates.h");
