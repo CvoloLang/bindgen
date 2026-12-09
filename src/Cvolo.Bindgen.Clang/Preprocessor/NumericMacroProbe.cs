@@ -46,6 +46,7 @@ internal static class NumericMacroProbe
                 var args = MacroCollector.BuildBaseArguments(request);
                 args.AddRange(["-x", "c", "-std=c11", "-include", Path.GetFullPath(request.InputPath),
                     "-Werror=integer-overflow", "-Werror=implicitly-unsigned-literal",
+                    "-Werror=multichar", "-Werror=four-char-constants", "-Werror=unknown-escape-sequence",
                     "-Werror=shift-count-overflow", "-Werror=shift-count-negative",
                     "-Werror=shift-negative-value", "-Werror=shift-sign-overflow", "-Werror=division-by-zero",
                     "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter", "-Xclang", prefix,
@@ -152,6 +153,11 @@ internal static class NumericMacroProbe
                 !node.TryGetProperty("type", out var type) ||
                 !type.TryGetProperty("qualType", out var spelling))
                 return null;
+
+            // typeof-based bit-casts retain their sugared type spelling
+            // in qualType. Prefer the actual canonical integer type.
+            if (type.TryGetProperty("desugaredQualType", out var underlying))
+                spelling = underlying;
 
             var kind = spelling.GetString() switch
             {

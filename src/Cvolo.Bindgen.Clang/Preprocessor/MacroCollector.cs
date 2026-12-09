@@ -43,7 +43,7 @@ internal static partial class MacroCollector
 
         // Resolve dependency chains: ABI tokens like APIENTRY -> __stdcall and
         // GLAPIENTRY -> APIENTRY must never be emitted as numeric constants.
-        var valid = values.Where(pair => IsSupportedObjectExpression(pair.Value))
+        var valid = values.Where(pair => IsSupportedObjectExpression(pair.Value, isCpp))
             .Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
         var changed = true;
         while (changed)
@@ -225,14 +225,20 @@ internal static partial class MacroCollector
         return new Documentation(summary, remarks.Count == 0 ? null : string.Join(" ", remarks));
     }
 
-    private static bool IsSupportedObjectExpression(string value)
+    private static bool IsSupportedObjectExpression(string value, bool isCpp)
     {
         if (string.IsNullOrWhiteSpace(value)) return false;
+
+        // Ordinary C character literals are integer expressions. Ignore
+        // their token contents when filtering declaration fragments and
+        // identifiers; Clang validates the actual escape and width.
+        if (!isCpp)
+            value = WithoutCharacterLiterals(value);
         if (value.Contains("##", StringComparison.Ordinal) || value.Contains('#') ||
             value.Contains('{') || value.Contains('}') || value.Contains("__", StringComparison.Ordinal))
             return false;
         if (FunctionCallRegex().IsMatch(value)) return false;
-        // Reject declaration fragments, compiler attributes, casts and character escapes.
+        // Reject declaration fragments, compiler attributes and casts.
         // String constants and hex literals are supported; expression identifiers
         // are permitted only when their referenced macros also pass this filter.
         if (value.StartsWith('"') && value.EndsWith('"')) return true;
@@ -262,10 +268,14 @@ internal static partial class MacroCollector
 
         try
         {
-            if (!values.TryGetValue(name, out var value) || value.Contains('"'))
+            if (!values.TryGetValue(name, out var value))
                 return ExpressionKind.Other;
 
-            var kind = FloatingLiteralRegex().IsMatch(value) ? ExpressionKind.Floating : ExpressionKind.Integer;
+            var tokens = WithoutCharacterLiterals(value);
+            if (tokens.Contains('"'))
+                return ExpressionKind.Other;
+
+            var kind = FloatingLiteralRegex().IsMatch(tokens) ? ExpressionKind.Floating : ExpressionKind.Integer;
             foreach (var identifier in MacroIdentifiers(value, isCpp: false))
             {
                 var dependency = ClassifyExpression(identifier, values, active);
@@ -288,9 +298,24 @@ internal static partial class MacroCollector
     {
         if (value.StartsWith('"') && value.EndsWith('"')) return [];
         var pattern = isCpp ? LegacyNumericLiteralRegex() : NumericLiteralRegex();
-        var withoutNumbers = pattern.Replace(value, " ");
+        var tokens = isCpp ? value : WithoutCharacterLiterals(value);
+        var withoutNumbers = pattern.Replace(tokens, " ");
         return IdentifierTokenRegex().Matches(withoutNumbers).Select(m => m.Value);
     }
+
+    /// <summary>
+    /// Masks ordinary character tokens without changing string tokens or
+    /// accepting wide/Unicode character prefixes. The original macro is
+    /// still passed to Clang unchanged.
+    /// </summary>
+    private static string WithoutCharacterLiterals(string value)
+    {
+        return QuotedTokenRegex().Replace(value, match =>
+            match.Value[0] == '\'' ? "0" : match.Value);
+    }
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])'(?:\\[^\r\n]|[^'\\\r\n])+'|""(?:\\[^\r\n]|[^""\\\r\n])*""")]
+    private static partial Regex QuotedTokenRegex();
 
     [GeneratedRegex(@"^#define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?<value>.+)$")]
     private static partial Regex DefineRegex();

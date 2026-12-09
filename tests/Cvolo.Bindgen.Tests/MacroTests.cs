@@ -13,6 +13,64 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class MacroTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", null, "-1")]
+    [InlineData("x86_64-pc-windows-msvc", null, "-1")]
+    [InlineData("aarch64-unknown-linux-gnu", null, "255")]
+    [InlineData("x86_64-unknown-linux-gnu", "-funsigned-char", "255")]
+    [InlineData("aarch64-unknown-linux-gnu", "-fsigned-char", "-1")]
+    public async Task PreservesOrdinaryCCharacterConstantValues(string target, string? clangArgs, string highByte)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "character_values.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, ClangArgs = clangArgs };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var expected = new (string NativeName, string Name, string Value)[]
+        {
+            ("LETTER", "Letter", "65"),
+            ("NEWLINE", "Newline", "10"),
+            ("OCTAL_CHAR", "OctalChar", "65"),
+            ("HEX_CHAR", "HexChar", "65"),
+            ("HIGH_BYTE", "HighByte", highByte),
+            ("ZERO_CHAR", "ZeroChar", "0"),
+            ("APOSTROPHE", "Apostrophe", "39"),
+            ("BACKSLASH", "Backslash", "92"),
+            ("DOUBLE_QUOTE", "DoubleQuote", "34"),
+            ("HASH_CHAR", "HashChar", "35"),
+            ("BRACE_CHAR", "BraceChar", "123"),
+            ("DOT_CHAR", "DotChar", "46"),
+            ("CHAR_ALIAS", "CharAlias", "65"),
+            ("CHAR_EXPRESSION", "CharExpression", "66"),
+            ("AFTER_CHAR", "AfterChar", "90")
+        };
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, value) in expected)
+        {
+            var constant = result.Model.Constants.SingleOrDefault(item => item.NativeName == nativeName);
+            Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
+            Assert.Equal(new PrimitiveType(PrimitiveKind.Int), constant.Type);
+            Assert.Equal(value, constant.EvaluatedValue);
+            Assert.Contains($"public global int {name} = {value};", constants);
+        }
+
+        Assert.Equal("'A'", result.Model.Constants.Single(item => item.NativeName == "LETTER").Value);
+        Assert.Contains("public global double CharFloat = 65.5;", constants);
+        Assert.Contains("public global string QuotedText = \"it's 'A'\";", constants);
+        foreach (var name in new[] { "MULTI_CHAR", "FOUR_CHAR", "WIDE_CHAR", "BAD_ESCAPE" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu")]
     [InlineData("x86_64-pc-windows-msvc")]
     [InlineData("aarch64-unknown-linux-gnu")]
@@ -52,7 +110,8 @@ public sealed class MacroTests
         var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
         foreach (var (nativeName, name, kind, value) in expected)
         {
-            var constant = Assert.Single(result.Model.Constants, item => item.NativeName == nativeName);
+            var constant = result.Model.Constants.SingleOrDefault(item => item.NativeName == nativeName);
+            Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
             Assert.Equal(new PrimitiveType(kind), constant.Type);
             Assert.Equal(value, constant.EvaluatedValue);
 
