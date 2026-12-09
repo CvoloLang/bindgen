@@ -1096,47 +1096,18 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     {
         unspecifiedParameters = false;
         var text = CTypeSpellingParser.StripTopLevelAttributes(functionSpelling);
-        var index = text.IndexOf('(');
-        if (index <= 0)
+        var start = CTypeSpellingParser.FindFunctionParameterStart(text);
+        if (start <= 0)
             return text.Trim();
 
-        // Clang spells a function returning a pointer to a function or array
-        // as int (*(args))(int) or int (*(args))[4]. Remove only the outer
-        // function's parameter list, retaining the returned declarator.
-        var parameterStart = index + 1;
-        while (parameterStart < text.Length && char.IsWhiteSpace(text[parameterStart]))
-        {
-            parameterStart++;
-        }
+        var end = CTypeSpellingParser.FindClosingParenthesis(text, start);
+        if (end < 0)
+            return text.Trim();
 
-        if (parameterStart < text.Length && text[parameterStart] == '*')
-        {
-            while (parameterStart < text.Length && (text[parameterStart] == '*' || char.IsWhiteSpace(text[parameterStart])))
-            {
-                parameterStart++;
-            }
-
-            if (parameterStart < text.Length && text[parameterStart] == '(')
-            {
-                var depth = 0;
-                for (var i = parameterStart; i < text.Length; i++)
-                {
-                    if (text[i] == '(')
-                    {
-                        depth++;
-                    }
-                    else if (text[i] == ')' && --depth == 0)
-                    {
-                        unspecifiedParameters = string.IsNullOrWhiteSpace(text[(parameterStart + 1)..i]);
-                        return text.Remove(parameterStart, i - parameterStart + 1).Trim();
-                    }
-                }
-            }
-        }
-
-        var parameterEnd = text.IndexOf(')', index + 1);
-        unspecifiedParameters = parameterEnd >= 0 && string.IsNullOrWhiteSpace(text[(index + 1)..parameterEnd]);
-        return text[..index].Trim();
+        // Remove only the declared function's parameters. The remaining
+        // spelling may itself describe multiple returned function pointers.
+        unspecifiedParameters = string.IsNullOrWhiteSpace(text[(start + 1)..end]);
+        return text.Remove(start, end - start + 1).Trim();
     }
 
     private static Documentation? ExtractDocumentation(JsonElement node)

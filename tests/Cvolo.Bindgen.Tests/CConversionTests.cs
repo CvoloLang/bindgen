@@ -997,6 +997,73 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task PreservesNestedCallbackReturnDeclarators()
+    {
+        var result = await GenerateAsync("Functions", "nested_callback_returns.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var noValue = new PrimitiveType(PrimitiveKind.Void);
+        var factory = model.Find<CallbackDeclaration>("factory")!;
+        Assert.Equal(integer, Assert.Single(factory.Parameters).Type);
+        var returned = Assert.IsType<FunctionPointerType>(factory.ReturnType);
+        Assert.Equal(noValue, returned.ReturnType);
+        Assert.Empty(returned.Parameters);
+        Assert.True(returned.HasPrototype);
+
+        var triple = model.Find<CallbackDeclaration>("triple")!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Short), Assert.Single(triple.Parameters).Type);
+        var second = Assert.IsType<FunctionPointerType>(triple.ReturnType);
+        Assert.Equal(integer, Assert.Single(second.Parameters).Type);
+        var third = Assert.IsType<FunctionPointerType>(second.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Long), Assert.Single(third.Parameters).Type);
+        Assert.Equal(integer, third.ReturnType);
+
+        var record = model.Find<StructDeclaration>("callbacks")!;
+        var select = Assert.IsType<FunctionPointerType>(record.Fields[0].Type);
+        Assert.Equal(integer, Assert.Single(select.Parameters).Type);
+        var selectedReturn = Assert.IsType<FunctionPointerType>(select.ReturnType);
+        Assert.Equal(noValue, selectedReturn.ReturnType);
+        Assert.Empty(selectedReturn.Parameters);
+        var slots = Assert.IsType<ArrayType>(record.Fields[1].Type);
+        Assert.Equal(2L, slots.Length);
+        AssertFactory(slots.ElementType);
+
+        var global = model.Find<GlobalDeclaration>("fixed_factory")!;
+        Assert.True(global.IsReadOnly);
+        AssertFactory(global.Type);
+
+        var getter = model.Find<FunctionDeclaration>("get_factory")!;
+        Assert.True(getter.HasPrototype);
+        Assert.Empty(getter.Parameters);
+        AssertFactory(getter.ReturnType);
+        var consume = model.Find<FunctionDeclaration>("consume")!;
+        Assert.Equal(noValue, consume.ReturnType);
+        AssertFactory(Assert.Single(consume.Parameters).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate void FactoryReturnProc();", types);
+        Assert.Contains("delegate FactoryReturnProc Factory(int arg0);", types);
+        Assert.Contains("delegate GetFactoryReturnProcReturnProc GetFactoryReturnProc(int arg0);", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("GetFactoryReturnProc GetFactory()", native);
+        Assert.Contains("public global FixedFactoryProc FixedFactory;", native);
+        Assert.DoesNotContain("fn*(", native);
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Message.Contains("Native pointer target 'void ("));
+
+        void AssertFactory(BindingType type)
+        {
+            var outer = Assert.IsType<FunctionPointerType>(type);
+            Assert.Equal(integer, Assert.Single(outer.Parameters).Type);
+            var inner = Assert.IsType<FunctionPointerType>(outer.ReturnType);
+            Assert.Equal(noValue, inner.ReturnType);
+            Assert.Empty(inner.Parameters);
+            Assert.True(inner.HasPrototype);
+        }
+    }
+
+    [Fact]
     public async Task ConvertsFunctionsReturningAnonymousPointers()
     {
         var result = await GenerateAsync("Functions", "callback_returns.h");

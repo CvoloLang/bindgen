@@ -14,34 +14,14 @@ internal static partial class CTypeSpellingParser
         // describe a different callable type and are parsed recursively.
         text = StripTopLevelAttributes(text);
 
+        if (TryParseNestedFunctionPointer(text, isCpp, ParseConvention(spelling), null) is { } nested)
+            return nested;
+
         var functionPointer = FunctionPointerRegex().Match(text);
         if (functionPointer.Success)
         {
             var returnType = Parse(functionPointer.Groups["ret"].Value, isCpp);
-            var parametersText = functionPointer.Groups["args"].Value.Trim();
-            var parameters = ParseFunctionPointerParameters(parametersText, isCpp);
-            var callbackParts = functionPointer.Groups["pointers"].Value.Split('*');
-            BindingType callbackType = new FunctionPointerType(returnType, parameters, ParseConvention(spelling))
-            {
-                IsVariadic = SplitTopLevel(parametersText).LastOrDefault() == "...",
-                HasPrototype = isCpp || parametersText.Length != 0
-            };
-
-            // The first star is represented by FunctionPointerType itself.
-            // Subsequent stars point to a stored function-pointer value.
-            for (var i = 2; i < callbackParts.Length; i++)
-            {
-                callbackType = new PointerType(callbackType, ContainsWord(callbackParts[i - 1], "const"));
-            }
-
-            var dimensions = Regex.Matches(functionPointer.Groups["dimensions"].Value, @"\[\s*(?<length>\d*)\s*\]");
-            foreach (var dimension in dimensions.Cast<Match>().Reverse())
-            {
-                var length = long.TryParse(dimension.Groups["length"].Value, out var size) ? (long?)size : null;
-                callbackType = new ArrayType(callbackType, length);
-            }
-
-            return callbackType;
+            return BuildFunctionPointer(functionPointer, returnType, isCpp, ParseConvention(spelling));
         }
 
         text = StripAttributes(text);
@@ -94,6 +74,137 @@ internal static partial class CTypeSpellingParser
         }
 
         return type;
+    }
+
+    /// <summary>
+    /// Splits a grouped abstract declarator such as void (*(*)(int))(void)
+    /// at its matching parenthesis. The outer stars/suffix describe the
+    /// returned callable; the inner declarator describes the caller.
+    /// </summary>
+    private static bool TrySplitNestedDeclarator(string text, out string returnDeclarator, out string innerDeclarator)
+    {
+        returnDeclarator = string.Empty;
+        innerDeclarator = string.Empty;
+        var start = text.IndexOf('(');
+        if (start <= 0)
+            return false;
+
+        var end = FindClosingParenthesis(text, start);
+        if (end < 0)
+            return false;
+
+        var group = text[(start + 1)..end];
+        var prefix = PointerPrefixRegex().Match(group);
+        if (!prefix.Success || prefix.Length == group.Length)
+            return false;
+
+        var inner = group[prefix.Length..].Trim();
+        if (!inner.StartsWith('('))
+            return false;
+
+        // Do not reinterpret an anonymous tag name or an ordinary parameter
+        // list as a pointer declarator.
+        var outer = text[..start] + "(" + prefix.Value + ")" + text[(end + 1)..];
+        if (!FunctionPointerRegex().IsMatch(outer))
+            return false;
+
+        returnDeclarator = outer;
+        innerDeclarator = inner;
+        return true;
+    }
+
+    /// <summary>
+    /// Recurses through nested return declarators while carrying the
+    /// already parsed return type, rather than flattening it into a name.
+    /// A non-C convention on a nested spelling is ambiguous in qualType;
+    /// reject it through the existing callable ABI validation.
+    /// </summary>
+    private static BindingType? TryParseNestedFunctionPointer(string text, bool isCpp, CallingConvention convention, BindingType? returnType)
+    {
+        if (TrySplitNestedDeclarator(text, out var outer, out var inner))
+        {
+            var outerMatch = FunctionPointerRegex().Match(outer);
+            var baseType = returnType ?? Parse(outerMatch.Groups["ret"].Value, isCpp);
+            var outerType = BuildFunctionPointer(outerMatch, baseType, isCpp, CallingConvention.C);
+            var innerConvention = convention == CallingConvention.C ? convention : CallingConvention.Unsupported;
+            return TryParseNestedFunctionPointer("void " + inner, isCpp, innerConvention, outerType);
+        }
+
+        if (returnType is null)
+            return null;
+
+        var match = FunctionPointerRegex().Match(text);
+        return match.Success ? BuildFunctionPointer(match, returnType, isCpp, convention) : null;
+    }
+
+    private static BindingType BuildFunctionPointer(Match functionPointer, BindingType returnType, bool isCpp, CallingConvention convention)
+    {
+        var parametersText = functionPointer.Groups["args"].Value.Trim();
+        var parameters = ParseFunctionPointerParameters(parametersText, isCpp);
+        var callbackParts = functionPointer.Groups["pointers"].Value.Split('*');
+        BindingType callbackType = new FunctionPointerType(returnType, parameters, convention)
+        {
+            IsVariadic = SplitTopLevel(parametersText).LastOrDefault() == "...",
+            HasPrototype = isCpp || parametersText.Length != 0
+        };
+
+        // The first star is represented by FunctionPointerType itself.
+        // Subsequent stars point to a stored function-pointer value.
+        for (var i = 2; i < callbackParts.Length; i++)
+        {
+            callbackType = new PointerType(callbackType, ContainsWord(callbackParts[i - 1], "const"));
+        }
+
+        var dimensions = Regex.Matches(functionPointer.Groups["dimensions"].Value, @"\[\s*(?<length>\d*)\s*\]");
+        foreach (var dimension in dimensions.Cast<Match>().Reverse())
+        {
+            var length = long.TryParse(dimension.Groups["length"].Value, out var size) ? (long?)size : null;
+            callbackType = new ArrayType(callbackType, length);
+        }
+
+        return callbackType;
+    }
+
+    /// <summary>
+    /// Finds the matching closing parenthesis without consuming a nested
+    /// callback parameter list.
+    /// </summary>
+    internal static int FindClosingParenthesis(string text, int start)
+    {
+        var depth = 0;
+        for (var i = start; i < text.Length; i++)
+        {
+            if (text[i] == '(')
+                depth++;
+            else if (text[i] == ')' && --depth == 0)
+                return i;
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Finds the parameter list of the declared function, descending only
+    /// through pointer declarator prefixes, not ordinary parameter types.
+    /// </summary>
+    internal static int FindFunctionParameterStart(string text)
+    {
+        var start = text.IndexOf('(');
+        while (start >= 0)
+        {
+            var end = FindClosingParenthesis(text, start);
+            if (end < 0)
+                return -1;
+
+            var group = text[(start + 1)..end];
+            var prefix = PointerPrefixRegex().Match(group);
+            if (!prefix.Success || prefix.Length >= group.Length || group[prefix.Length] != '(')
+                return start;
+
+            start += prefix.Length + 1;
+        }
+
+        return -1;
     }
 
     /// <summary>
@@ -266,6 +377,11 @@ internal static partial class CTypeSpellingParser
     public static bool HasTopLevelConst(string spelling)
     {
         var text = StripTopLevelAttributes(Normalize(spelling));
+        while (TrySplitNestedDeclarator(text, out _, out var inner))
+        {
+            text = "void " + inner;
+        }
+
         var callback = FunctionPointerRegex().Match(text);
         if (callback.Success)
             text = callback.Groups["pointers"].Value;
@@ -319,6 +435,9 @@ internal static partial class CTypeSpellingParser
 
     private static string Normalize(string text)
         => Regex.Replace(text.Trim(), @"\s+", " ");
+
+    [GeneratedRegex(@"^\s*(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+")]
+    private static partial Regex PointerPrefixRegex();
 
     [GeneratedRegex(@"^(?<ret>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)(?<dimensions>(?:\[\s*\d*\s*\]\s*)*)\)\s*\((?<args>.*)\)\s*(?:__attribute__\(\(.*\)\))?$")]
     private static partial Regex FunctionPointerRegex();
