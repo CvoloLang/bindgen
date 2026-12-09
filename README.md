@@ -65,7 +65,7 @@ The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, mi
 
 ### Cvolo interoperability checks
 
-The Cvolo interoperability workflow uses the pinned Linux x64 Cvolo compiler release 0.0.21-alpha. It verifies the compiler's own native ABI fixture and builds and runs an executable consuming generated bindings to a small C fixture both as direct source files and through a project reference. This is separate from the upstream generation checks and does not establish that every upstream library compiles.
+The Cvolo interoperability workflow uses the pinned Linux x64 Cvolo compiler release 0.0.21-alpha. It verifies the compiler's own native ABI fixture and builds and runs an executable consuming generated bindings to a small C fixture both as direct source files and through a project reference. The stb_image scenario additionally compiles the complete generated binding and the pinned native implementation, then verifies metadata, pixel decoding and native buffer release using a one-pixel image. This is separate from the upstream generation checks and does not establish that every upstream library compiles.
 
 ## Current limitations
 

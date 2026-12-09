@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package]
+        case: [compiler-abi, generated-sources, generated-package, stb_image]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -59,7 +59,7 @@ jobs:
         if: matrix.case != 'compiler-abi'
         run: dotnet build src/Cvolo.Bindgen -c Release
       - name: Generate bindings and prepare native fixture
-        if: matrix.case != 'compiler-abi'
+        if: matrix.case == 'generated-sources' || matrix.case == 'generated-package'
         shell: bash
         run: |
           set -euo pipefail
@@ -86,3 +86,20 @@ jobs:
           cp tests/fixtures/interop/Interop.cvlproj "$work/app/"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app/Interop.cvlproj" --configuration Release
           "$work/app/bin/Release/Interop"
+      - name: Compile and run real stb_image bindings
+        if: matrix.case == 'stb_image'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/stb-interop"
+          mkdir -p "$work/input" "$work/app"
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h -o "$work/input/stb_image.h"
+          printf '#define STB_IMAGE_IMPLEMENTATION\n#include "stb_image.h"\n' > "$work/input/stb_image.c"
+          clang -std=c11 -O2 -c "$work/input/stb_image.c" -o "$work/app/stb_image.o"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/input/stb_image.h" --api c --namespace StbImage --library stb_image --library-linux ./stb_image.o --strip-prefix stbi_ --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp tests/fixtures/interop/StbImage.cvl "$work/app/Main.cvl"
+          printf 'P6\n1 1\n255\n\377\000\177' > "$work/app/pixel.ppm"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
