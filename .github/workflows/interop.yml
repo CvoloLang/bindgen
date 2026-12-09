@@ -166,6 +166,28 @@ jobs:
           cp tests/fixtures/interop/Vulkan.cvl "$work/app/Main.cvl"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
-          export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          test -x "$work/app/bin/Release/app"
+          echo "Generated Vulkan bindings compiled successfully"
+      - name: Run native Vulkan baseline and generated Cvolo executable
+        if: matrix.case == 'vulkan'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/vulkan-interop"
+          mapfile -t drivers < <(dpkg -L mesa-vulkan-drivers | grep -E '/lvp_icd(\\.[^/]+)?\\.json)
+          if [ "${#drivers[@]}" -ne 1 ]; then
+            printf 'Expected one lavapipe manifest, found %s\\n' "${#drivers[@]}"
+            printf '%s\\n' "${drivers[@]}"
+            exit 1
+          fi
+          export VK_DRIVER_FILES="${drivers[0]}"
           test -f "$VK_DRIVER_FILES"
-          "$work/app/bin/Release/app"
+          echo "Vulkan ICD: $VK_DRIVER_FILES"
+          clang -std=c11 tests/fixtures/interop/vulkan_layout.c -lvulkan -o "$work/native-vulkan"
+          "$work/native-vulkan"
+          echo "Native Vulkan baseline passed"
+          cd "$work/app"
+          status=0
+          "$work/app/bin/Release/app" || status=$?
+          echo "Generated Vulkan executable exit code: $status"
+          exit "$status"

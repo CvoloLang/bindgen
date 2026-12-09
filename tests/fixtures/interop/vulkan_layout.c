@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <vulkan/vulkan.h>
 
 _Static_assert(sizeof(void*) == 8, "Linux x64 pointer width");
@@ -9,3 +10,45 @@ _Static_assert(sizeof(VkExtensionProperties) == 260, "VkExtensionProperties layo
 _Static_assert(sizeof(VkLayerProperties) == 520, "VkLayerProperties layout");
 _Static_assert(sizeof(VkInstance) == sizeof(void*), "Dispatchable instance handle");
 _Static_assert(sizeof(VkPhysicalDevice) == sizeof(void*), "Dispatchable device handle");
+
+int main(void)
+{
+    uint32_t extensions = 0;
+    VkResult result = vkEnumerateInstanceExtensionProperties(NULL, &extensions, NULL);
+    if (result != VK_SUCCESS || extensions == 0)
+    {
+        fprintf(stderr, "Native extension enumeration failed: %d, count %u\n", result, extensions);
+        return 1;
+    }
+
+    uint32_t layers = 0;
+    result = vkEnumerateInstanceLayerProperties(&layers, NULL);
+    if (result != VK_SUCCESS)
+    {
+        fprintf(stderr, "Native layer enumeration failed: %d\n", result);
+        return 2;
+    }
+
+    VkInstanceCreateInfo create_info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
+    VkInstance instance = VK_NULL_HANDLE;
+    result = vkCreateInstance(&create_info, NULL, &instance);
+    if (result != VK_SUCCESS || instance == VK_NULL_HANDLE)
+    {
+        fprintf(stderr, "Native instance creation failed: %d\n", result);
+        return 3;
+    }
+
+    PFN_vkVoidFunction procedure = vkGetInstanceProcAddr(instance, "vkDestroyInstance");
+    uint32_t devices = 0;
+    result = vkEnumeratePhysicalDevices(instance, &devices, NULL);
+    vkDestroyInstance(instance, NULL);
+
+    if (procedure == NULL || result != VK_SUCCESS || devices == 0)
+    {
+        fprintf(stderr, "Native device enumeration failed: %d, count %u\n", result, devices);
+        return 4;
+    }
+
+    printf("Extensions: %u; layers: %u; devices: %u\n", extensions, layers, devices);
+    return 0;
+}
