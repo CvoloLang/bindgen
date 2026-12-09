@@ -1,0 +1,207 @@
+/// <summary>
+/// Feature: generated Vulkan image bindings create an optimal-tiled image,
+/// clear it red, copy it to a readback buffer and verify the RGBA pixel.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64 with Mesa lavapipe.
+/// </remarks>
+using Vulkan;
+
+[LibraryImport("c")]
+extern "C"
+{
+    void* memcpy(void* destination, void* source, nuint count);
+    int memcmp(void* left, void* right, nuint count);
+}
+
+uint BufferUsage()
+{
+    return BufferUsageTransferDstBit;
+}
+
+uint RequiredQueueFlags()
+{
+    return QueueGraphicsBit;
+}
+
+unsafe int CheckMappedBytes(void* physicalDevice, void* device, void* queue, void* buffer, void* memory)
+{
+    if (sizeof<VkImageCreateInfo>() != 88 || sizeof<VkImageViewCreateInfo>() != 80 ||
+        sizeof<VkBufferImageCopy>() != 56 || sizeof<VkClearColorValue>() != 16)
+    {
+        return 30;
+    }
+
+    var nint address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 31;
+    }
+
+    uint initial = 0;
+    memcpy((void*)address, (void*)&initial, (nuint)4);
+    UnmapMemory(device, memory);
+
+    void* noNext = null;
+    uint* noIndices = null;
+    VkExtent3D extent(Width: 1U, Height: 1U, Depth: 1U);
+    VkImageCreateInfo info(SType: VkStructureType.VkStructureTypeImageCreateInfo, PNext: noNext, Flags: 0U, ImageType: VkImageType.VkImageType2d, Format: VkFormat.VkFormatR8g8b8a8Unorm, Extent: extent, MipLevels: 1U, ArrayLayers: 1U, Samples: VkSampleCountFlagBits.VkSampleCount1Bit, Tiling: VkImageTiling.VkImageTilingOptimal, Usage: ImageUsageTransferSrcBit | ImageUsageTransferDstBit | ImageUsageColorAttachmentBit, SharingMode: VkSharingMode.VkSharingModeExclusive, QueueFamilyIndexCount: 0U, PQueueFamilyIndices: noIndices, InitialLayout: VkImageLayout.VkImageLayoutUndefined);
+    var nint imageAddress = 0;
+    if (CreateImage(device, &info, null, &imageAddress) != VkResult.VkSuccess || imageAddress == 0)
+    {
+        return 32;
+    }
+
+    void* image = (void*)imageAddress;
+    val result = BindAndClearImage(physicalDevice, device, queue, buffer, image);
+    if (result != 0)
+        return result;
+
+    address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 40;
+    }
+
+    uint expected = 0xff0000ffU;
+    val valid = memcmp((void*)address, (void*)&expected, (nuint)4) == 0;
+    UnmapMemory(device, memory);
+
+    if (!valid)
+        return 41;
+
+    return 0;
+}
+
+unsafe int BindAndClearImage(void* physicalDevice, void* device, void* queue, void* buffer, void* image)
+{
+    var VkMemoryRequirements requirements(Size: 0UL, Alignment: 0UL, MemoryTypeBits: 0U);
+    GetImageMemoryRequirements(device, image, &requirements);
+
+    var VkMemoryType[32] types(PropertyFlags: 0U, HeapIndex: 0U);
+    var VkMemoryHeap[16] heaps(Size: 0UL, Flags: 0U);
+    var VkPhysicalDeviceMemoryProperties properties(MemoryTypeCount: 0U, MemoryTypes: types, MemoryHeapCount: 0U, MemoryHeaps: heaps);
+    GetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
+
+    var uint memoryType = 32;
+    for (var uint i = 0; i < properties.MemoryTypeCount && i < 32; i += 1)
+    {
+        if ((requirements.MemoryTypeBits & (1U << i)) != 0)
+        {
+            memoryType = i;
+            break;
+        }
+    }
+
+    if (memoryType == 32)
+    {
+        DestroyImage(device, image, null);
+        return 33;
+    }
+
+    void* noNext = null;
+    VkMemoryAllocateInfo allocation(SType: VkStructureType.VkStructureTypeMemoryAllocateInfo, PNext: noNext, AllocationSize: requirements.Size, MemoryTypeIndex: memoryType);
+    var nint memoryAddress = 0;
+    if (AllocateMemory(device, &allocation, null, &memoryAddress) != VkResult.VkSuccess || memoryAddress == 0)
+    {
+        DestroyImage(device, image, null);
+        return 34;
+    }
+
+    void* memory = (void*)memoryAddress;
+    var int result = 35;
+    if (BindImageMemory(device, image, memory, 0UL) == VkResult.VkSuccess)
+    {
+        result = ClearWithView(device, queue, buffer, image);
+    }
+
+    DestroyImage(device, image, null);
+    FreeMemory(device, memory, null);
+    return result;
+}
+
+unsafe int ClearWithView(void* device, void* queue, void* buffer, void* image)
+{
+    void* noNext = null;
+    VkComponentMapping components(R: VkComponentSwizzle.VkComponentSwizzleIdentity, G: VkComponentSwizzle.VkComponentSwizzleIdentity, B: VkComponentSwizzle.VkComponentSwizzleIdentity, A: VkComponentSwizzle.VkComponentSwizzleIdentity);
+    VkImageSubresourceRange range(AspectMask: ImageAspectColorBit, BaseMipLevel: 0U, LevelCount: 1U, BaseArrayLayer: 0U, LayerCount: 1U);
+    VkImageViewCreateInfo viewInfo(SType: VkStructureType.VkStructureTypeImageViewCreateInfo, PNext: noNext, Flags: 0U, Image: image, ViewType: VkImageViewType.VkImageViewType2d, Format: VkFormat.VkFormatR8g8b8a8Unorm, Components: components, SubresourceRange: range);
+    var nint viewAddress = 0;
+    if (CreateImageView(device, &viewInfo, null, &viewAddress) != VkResult.VkSuccess || viewAddress == 0)
+    {
+        return 36;
+    }
+
+    VkCommandPoolCreateInfo poolInfo(SType: VkStructureType.VkStructureTypeCommandPoolCreateInfo, PNext: noNext, Flags: 0U, QueueFamilyIndex: 0U);
+    var nint poolAddress = 0;
+    var int result = 37;
+    if (CreateCommandPool(device, &poolInfo, null, &poolAddress) == VkResult.VkSuccess && poolAddress != 0)
+    {
+        void* pool = (void*)poolAddress;
+        result = RecordImageCommands(device, queue, pool, buffer, image);
+        DestroyCommandPool(device, pool, null);
+    }
+
+    DestroyImageView(device, (void*)viewAddress, null);
+    return result;
+}
+
+unsafe int RecordImageCommands(void* device, void* queue, void* pool, void* buffer, void* image)
+{
+    void* noNext = null;
+    VkCommandBufferAllocateInfo allocation(SType: VkStructureType.VkStructureTypeCommandBufferAllocateInfo, PNext: noNext, CommandPool: pool, Level: VkCommandBufferLevel.VkCommandBufferLevelPrimary, CommandBufferCount: 1U);
+    var nint commandAddress = 0;
+    if (AllocateCommandBuffers(device, &allocation, &commandAddress) != VkResult.VkSuccess || commandAddress == 0)
+    {
+        return 38;
+    }
+
+    void* command = (void*)commandAddress;
+    VkCommandBufferInheritanceInfo* noInheritance = null;
+    VkCommandBufferBeginInfo begin(SType: VkStructureType.VkStructureTypeCommandBufferBeginInfo, PNext: noNext, Flags: CommandBufferUsageOneTimeSubmitBit, PInheritanceInfo: noInheritance);
+    if (BeginCommandBuffer(command, &begin) != VkResult.VkSuccess)
+    {
+        return 42;
+    }
+
+    VkImageSubresourceRange range(AspectMask: ImageAspectColorBit, BaseMipLevel: 0U, LevelCount: 1U, BaseArrayLayer: 0U, LayerCount: 1U);
+    VkImageMemoryBarrier toDestination(SType: VkStructureType.VkStructureTypeImageMemoryBarrier, PNext: noNext, SrcAccessMask: 0U, DstAccessMask: AccessTransferWriteBit, OldLayout: VkImageLayout.VkImageLayoutUndefined, NewLayout: VkImageLayout.VkImageLayoutTransferDstOptimal, SrcQueueFamilyIndex: 0U, DstQueueFamilyIndex: 0U, Image: image, SubresourceRange: range);
+    CmdPipelineBarrier(command, PipelineStageTopOfPipeBit, PipelineStageTransferBit, 0U, 0U, null, 0U, null, 1U, &toDestination);
+
+    float[4] rgba = { 1.0f, 0.0f, 0.0f, 1.0f };
+    VkClearColorValue color = VkClearColorValue { Float32: rgba };
+    CmdClearColorImage(command, image, VkImageLayout.VkImageLayoutTransferDstOptimal, &color, 1U, &range);
+
+    VkImageMemoryBarrier toSource(SType: VkStructureType.VkStructureTypeImageMemoryBarrier, PNext: noNext, SrcAccessMask: AccessTransferWriteBit, DstAccessMask: AccessTransferReadBit, OldLayout: VkImageLayout.VkImageLayoutTransferDstOptimal, NewLayout: VkImageLayout.VkImageLayoutTransferSrcOptimal, SrcQueueFamilyIndex: 0U, DstQueueFamilyIndex: 0U, Image: image, SubresourceRange: range);
+    CmdPipelineBarrier(command, PipelineStageTransferBit, PipelineStageTransferBit, 0U, 0U, null, 0U, null, 1U, &toSource);
+
+    VkImageSubresourceLayers layers(AspectMask: ImageAspectColorBit, MipLevel: 0U, BaseArrayLayer: 0U, LayerCount: 1U);
+    VkOffset3D offset(X: 0, Y: 0, Z: 0);
+    VkExtent3D extent(Width: 1U, Height: 1U, Depth: 1U);
+    VkBufferImageCopy region(BufferOffset: 0UL, BufferRowLength: 0U, BufferImageHeight: 0U, ImageSubresource: layers, ImageOffset: offset, ImageExtent: extent);
+    CmdCopyImageToBuffer(command, image, VkImageLayout.VkImageLayoutTransferSrcOptimal, buffer, 1U, &region);
+
+    VkMemoryBarrier toHost(SType: VkStructureType.VkStructureTypeMemoryBarrier, PNext: noNext, SrcAccessMask: AccessTransferWriteBit, DstAccessMask: AccessHostReadBit);
+    CmdPipelineBarrier(command, PipelineStageTransferBit, PipelineStageHostBit, 0U, 1U, &toHost, 0U, null, 0U, null);
+    if (EndCommandBuffer(command) != VkResult.VkSuccess)
+    {
+        return 43;
+    }
+
+    nint* commandAddresses = &commandAddress;
+    nint* noSemaphores = null;
+    uint* noStageMasks = null;
+    VkSubmitInfo submit(SType: VkStructureType.VkStructureTypeSubmitInfo, PNext: noNext, WaitSemaphoreCount: 0U, PWaitSemaphores: noSemaphores, PWaitDstStageMask: noStageMasks, CommandBufferCount: 1U, PCommandBuffers: commandAddresses, SignalSemaphoreCount: 0U, PSignalSemaphores: noSemaphores);
+    if (QueueSubmit(queue, 1U, &submit, null) != VkResult.VkSuccess)
+    {
+        return 44;
+    }
+
+    if (QueueWaitIdle(queue) != VkResult.VkSuccess)
+    {
+        return 45;
+    }
+
+    FreeCommandBuffers(device, pool, 1U, &commandAddress);
+    return 0;
+}

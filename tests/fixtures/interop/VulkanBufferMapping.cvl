@@ -20,7 +20,7 @@ uint RequiredQueueFlags()
     return 0U;
 }
 
-unsafe int CheckMappedBytes(void* device, void* queue, void* buffer, void* memory)
+unsafe int CheckMappedBytes(void* physicalDevice, void* device, void* queue, void* buffer, void* memory)
 {
     var nint address = 0;
     if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)

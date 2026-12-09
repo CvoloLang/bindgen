@@ -8,7 +8,7 @@ using Cvolo.Bindgen.Core.Pipeline;
 namespace Cvolo.Bindgen.Khronos.Vulkan;
 
 /// <summary>
-/// Lowers a deliberately bounded Vulkan 1.0 instance, device, buffer and command profiles.
+/// Lowers a deliberately bounded Vulkan 1.0 instance, device, buffer, command and image profiles.
 /// Only exported loader commands and their reachable types are included;
 /// requesting the complete API or extensions is not supported yet.
 /// </summary>
@@ -61,6 +61,18 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         "vkQueueWaitIdle"
     ];
 
+    private static readonly string[] ImageCommands =
+    [
+        "vkCreateImage",
+        "vkDestroyImage",
+        "vkGetImageMemoryRequirements",
+        "vkBindImageMemory",
+        "vkCmdClearColorImage",
+        "vkCmdCopyImageToBuffer",
+        "vkCreateImageView",
+        "vkDestroyImageView"
+    ];
+
     private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -69,9 +81,9 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
     /// </summary>
     public static BindingModel Build(XElement registry, BindingRequest request, CancellationToken cancellationToken)
     {
-        if (request.Profile is not ("bootstrap" or "device" or "buffer" or "commands") || request.Version is not (null or "1.0") ||
+        if (request.Profile is not ("bootstrap" or "device" or "buffer" or "commands" or "images") || request.Version is not (null or "1.0") ||
             request.ExtensionList.Count != 0)
-            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap, device, buffer or commands, version 1.0, without extensions.");
+            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap, device, buffer, commands or images, version 1.0, without extensions.");
 
         if (request.Target != "x86_64-unknown-linux-gnu")
             throw new NotSupportedException("Vulkan bootstrap requires --target x86_64-unknown-linux-gnu.");
@@ -102,6 +114,7 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             "device" => Commands.Concat(DeviceCommands),
             "buffer" => Commands.Concat(DeviceCommands).Concat(BufferCommands),
             "commands" => Commands.Concat(DeviceCommands).Concat(BufferCommands).Concat(CommandBufferCommands),
+            "images" => Commands.Concat(DeviceCommands).Concat(BufferCommands).Concat(CommandBufferCommands).Concat(ImageCommands),
             _ => Commands
         };
         foreach (var name in commands)
@@ -114,14 +127,14 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             source.ReadCommand(name);
         }
 
-        if (request.Profile is "buffer" or "commands")
+        if (request.Profile is "buffer" or "commands" or "images")
         {
             source.ReadFlag("VkBufferUsageFlagBits", "VK_BUFFER_USAGE_TRANSFER_SRC_BIT");
             source.ReadFlag("VkMemoryPropertyFlagBits", "VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT");
             source.ReadFlag("VkMemoryPropertyFlagBits", "VK_MEMORY_PROPERTY_HOST_COHERENT_BIT");
         }
 
-        if (request.Profile == "commands")
+        if (request.Profile is "commands" or "images")
         {
             source.ReadFlag("VkBufferUsageFlagBits", "VK_BUFFER_USAGE_TRANSFER_DST_BIT");
             source.ReadFlag("VkQueueFlagBits", "VK_QUEUE_GRAPHICS_BIT");
@@ -130,6 +143,16 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             source.ReadFlag("VkAccessFlagBits", "VK_ACCESS_HOST_READ_BIT");
             source.ReadFlag("VkPipelineStageFlagBits", "VK_PIPELINE_STAGE_TRANSFER_BIT");
             source.ReadFlag("VkPipelineStageFlagBits", "VK_PIPELINE_STAGE_HOST_BIT");
+        }
+
+        if (request.Profile == "images")
+        {
+            source.ReadFlag("VkImageUsageFlagBits", "VK_IMAGE_USAGE_TRANSFER_SRC_BIT");
+            source.ReadFlag("VkImageUsageFlagBits", "VK_IMAGE_USAGE_TRANSFER_DST_BIT");
+            source.ReadFlag("VkImageUsageFlagBits", "VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT");
+            source.ReadFlag("VkImageAspectFlagBits", "VK_IMAGE_ASPECT_COLOR_BIT");
+            source.ReadFlag("VkAccessFlagBits", "VK_ACCESS_TRANSFER_READ_BIT");
+            source.ReadFlag("VkPipelineStageFlagBits", "VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT");
         }
 
         return model;
@@ -262,7 +285,7 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             // VK_USE_64_BIT_PTR_DEFINES=1, including non-dispatchable handles.
             // Admit only the non-dispatchable types used by the selected subsets.
             var supportedNonDispatchable = name is "VkBuffer" or "VkDeviceMemory" or
-                "VkCommandPool" or "VkRenderPass" or "VkFramebuffer" or "VkSemaphore" or "VkFence" or "VkImage";
+                "VkCommandPool" or "VkRenderPass" or "VkFramebuffer" or "VkSemaphore" or "VkFence" or "VkImage" or "VkImageView";
             if (handleKind != "VK_DEFINE_HANDLE" &&
                 !(handleKind == "VK_DEFINE_NON_DISPATCHABLE_HANDLE" && supportedNonDispatchable))
                 throw new NotSupportedException($"Non-dispatchable Vulkan handle '{name}' is not in the supported profiles.");
@@ -285,7 +308,8 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         {
             switch (category)
             {
-                case "enum" when name is "VkResult" or "VkStructureType" or "VkSharingMode" or "VkCommandBufferLevel" or "VkImageLayout":
+                case "enum" when name is "VkResult" or "VkStructureType" or "VkSharingMode" or "VkCommandBufferLevel" or "VkImageLayout" or
+                    "VkImageType" or "VkFormat" or "VkImageTiling" or "VkSampleCountFlagBits" or "VkImageViewType" or "VkComponentSwizzle":
                     ReadEnum(name);
                     break;
                 case "struct" when name == "VkAllocationCallbacks":
@@ -295,10 +319,16 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
                     "VkDeviceQueueCreateInfo" or "VkDeviceCreateInfo" or "VkPhysicalDeviceFeatures" or "VkQueueFamilyProperties" or "VkExtent3D" or
                     "VkBufferCreateInfo" or "VkMemoryAllocateInfo" or "VkMemoryRequirements" or "VkPhysicalDeviceMemoryProperties" or "VkMemoryType" or "VkMemoryHeap" or
                     "VkCommandPoolCreateInfo" or "VkCommandBufferAllocateInfo" or "VkCommandBufferBeginInfo" or "VkCommandBufferInheritanceInfo" or "VkSubmitInfo" or
-                    "VkMemoryBarrier" or "VkBufferMemoryBarrier" or "VkImageMemoryBarrier" or "VkImageSubresourceRange":
+                    "VkMemoryBarrier" or "VkBufferMemoryBarrier" or "VkImageMemoryBarrier" or "VkImageSubresourceRange" or
+                    "VkImageCreateInfo" or "VkBufferImageCopy" or "VkImageSubresourceLayers" or "VkOffset3D" or "VkImageViewCreateInfo" or "VkComponentMapping":
                     var fields = node.Elements("member").Where(SupportsVulkan)
                         .Select(member => new Field(ReadName(member), ReadTypedNode(member))).ToArray();
                     model.Add(new StructDeclaration(name, fields));
+                    break;
+                case "union" when name == "VkClearColorValue":
+                    var colorFields = node.Elements("member").Where(SupportsVulkan)
+                        .Select(member => new Field(ReadName(member), ReadTypedNode(member))).ToArray();
+                    model.Add(new UnionDeclaration(name, colorFields));
                     break;
                 case "funcpointer" when name == "PFN_vkVoidFunction":
                     if (string.Concat(node.Value.Where(c => !char.IsWhiteSpace(c))) != "typedefvoid(VKAPI_PTR*PFN_vkVoidFunction)(void);")
@@ -333,6 +363,15 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         foreach (var node in group.Elements("enum").Where(SupportsVulkan))
         {
             var value = (string?)node.Attribute("value");
+            if (name == "VkSampleCountFlagBits")
+            {
+                if (!int.TryParse((string?)node.Attribute("bitpos"), NumberStyles.None, CultureInfo.InvariantCulture, out var bit) ||
+                    bit is < 0 or >= 31)
+                    throw new NotSupportedException($"Unsupported Vulkan sample count bit position in '{name}'.");
+
+                value = (1U << bit).ToString(CultureInfo.InvariantCulture);
+            }
+
             if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ||
                 (!signed && integer < 0))
                 throw new NotSupportedException($"Unsupported Vulkan enum value '{value}' in '{name}'.");

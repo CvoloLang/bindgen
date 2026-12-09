@@ -71,7 +71,7 @@ unsafe int CheckMemory(void* physicalDevice, void* device, void* queue, void* bu
     var int result = 14;
     if (BindBufferMemory(device, buffer, memory, 0UL) == VkResult.VkSuccess)
     {
-        result = CheckMappedBytes(device, queue, buffer, memory);
+        result = CheckMappedBytes(physicalDevice, device, queue, buffer, memory);
     }
 
     DestroyBuffer(device, buffer, null);

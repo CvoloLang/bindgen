@@ -24,7 +24,7 @@ uint RequiredQueueFlags()
     return QueueGraphicsBit;
 }
 
-unsafe int CheckMappedBytes(void* device, void* queue, void* buffer, void* memory)
+unsafe int CheckMappedBytes(void* physicalDevice, void* device, void* queue, void* buffer, void* memory)
 {
     if (sizeof<VkCommandPoolCreateInfo>() != 24 || sizeof<VkCommandBufferAllocateInfo>() != 32 ||
         sizeof<VkCommandBufferBeginInfo>() != 32 || sizeof<VkSubmitInfo>() != 72 ||

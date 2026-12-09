@@ -34,6 +34,13 @@ _Static_assert(sizeof(VkMemoryBarrier) == 24, "VkMemoryBarrier layout");
 _Static_assert(sizeof(VkBufferMemoryBarrier) == 56, "VkBufferMemoryBarrier layout");
 _Static_assert(sizeof(VkImageMemoryBarrier) == 72, "VkImageMemoryBarrier layout");
 
+_Static_assert(sizeof(VkImageCreateInfo) == 88, "VkImageCreateInfo layout");
+_Static_assert(sizeof(VkImageViewCreateInfo) == 80, "VkImageViewCreateInfo layout");
+_Static_assert(sizeof(VkBufferImageCopy) == 56, "VkBufferImageCopy layout");
+_Static_assert(sizeof(VkClearColorValue) == 16, "VkClearColorValue layout");
+_Static_assert(_Alignof(VkClearColorValue) == 4, "VkClearColorValue alignment");
+_Static_assert(sizeof(VkSampleCountFlagBits) == 4, "VkSampleCountFlagBits storage");
+
 int main(void)
 {
     uint32_t extensions = 0;
