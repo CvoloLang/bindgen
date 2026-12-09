@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-bindings]
+        case: [compiler-abi, generated-sources, generated-package]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -56,17 +56,33 @@ jobs:
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/NativeCallbackForeignGlobalFixture.cvl" --configuration Release
           "$work/bin/Release/NativeCallbackForeignGlobalFixture"
       - name: Build generator
-        if: matrix.case == 'generated-bindings'
+        if: matrix.case != 'compiler-abi'
         run: dotnet build src/Cvolo.Bindgen -c Release
-      - name: Compile and execute generated bindings
-        if: matrix.case == 'generated-bindings'
+      - name: Generate bindings and prepare native fixture
+        if: matrix.case != 'compiler-abi'
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/bindgen-interop"
           mkdir -p "$work/app"
-          cp tests/fixtures/interop/Main.cvl tests/fixtures/interop/Interop.cvlproj "$work/app/"
+          cp tests/fixtures/interop/Main.cvl "$work/app/"
           clang -std=c11 -c tests/fixtures/interop/fixture.c -o "$work/app/fixture.o"
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate tests/fixtures/interop/fixture.h --api c --namespace Fixture --strip-prefix fixture_ --library fixture --library-linux ./fixture.o --out "$work/bindings"
+      - name: Compile and execute generated source files
+        if: matrix.case == 'generated-sources'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/bindgen-interop"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
+      - name: Compile and execute consuming project
+        if: matrix.case == 'generated-package'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/bindgen-interop"
+          cp tests/fixtures/interop/Interop.cvlproj "$work/app/"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app/Interop.cvlproj" --configuration Release
           "$work/app/bin/Release/Interop"
