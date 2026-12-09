@@ -10,7 +10,7 @@ internal sealed class BindgenOptions
     public Option<string> Source { get; } = new("--source") { Description = "Input frontend: auto, clang, khronos." };
     public Option<string> Api { get; } = new("--api") { Description = "API profile, e.g. opengl, c, vulkan." };
     public Option<string> Version { get; } = new("--version") { Description = "Requested API version, e.g. 4.6." };
-    public Option<string> Profile { get; } = new("--profile") { Description = "API profile, e.g. core or compatibility." };
+    public Option<string> Profile { get; } = new("--profile") { Description = "API profile, e.g. OpenGL core or compatibility, or Vulkan bootstrap." };
     public Option<string> Extensions { get; } = new("--extensions") { Description = "Semicolon-separated extensions, e.g. GL_ARB_x;GL_EXT_y." };
     public Option<string> Namespace { get; } = new("--namespace") { Description = "Generated Cvolo namespace." };
     public Option<string> PackageId { get; } = new("--package-id") { Description = "Generated Cvolo package id." };
@@ -96,6 +96,11 @@ internal sealed class BindgenOptions
             string.Equals(api, "gl", StringComparison.OrdinalIgnoreCase) ||
             Path.GetFileName(input).Equals("gl.xml", StringComparison.OrdinalIgnoreCase))
             return "OpenGL";
+
+        if (string.Equals(api, "vulkan", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(api, "vk", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetFileName(input).Equals("vk.xml", StringComparison.OrdinalIgnoreCase))
+            return "Vulkan";
 
         var name = Path.GetFileNameWithoutExtension(input);
         name = name.Replace("-", "_", StringComparison.Ordinal).Replace(".", "_", StringComparison.Ordinal);

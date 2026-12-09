@@ -9,6 +9,7 @@ using Cvolo.Bindgen.Core.Pipeline;
 using Cvolo.Bindgen.Core.Sources;
 using Cvolo.Bindgen.Khronos.OpenGL;
 using Cvolo.Bindgen.Khronos.Registry;
+using Cvolo.Bindgen.Khronos.Vulkan;
 
 namespace Cvolo.Bindgen.Khronos;
 
@@ -46,8 +47,8 @@ public sealed class KhronosBindingSource : IBindingSource
         if ((explicitApi is null or "opengl" or "gl") && looksLikeOpenGl)
             return Task.FromResult(BuildOpenGl(document, registry, request));
 
-        if ((explicitApi is "vulkan" or "vk") || looksLikeVulkan)
-            throw new NotSupportedException("vk.xml detection works, but the Vulkan lowering is intentionally not implemented in this v0.1 archive yet. The Core/profile boundary is ready for it.");
+        if ((explicitApi is null or "vulkan" or "vk") && looksLikeVulkan)
+            return Task.FromResult(VulkanBootstrapSource.Build(root, request, cancellationToken));
 
         throw new InvalidDataException("Khronos registry API could not be detected. Use --api opengl or --api vulkan.");
     }

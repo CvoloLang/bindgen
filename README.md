@@ -1,7 +1,7 @@
 # Cvolo.Bindgen
 
 Experimental native API binding generator for the Cvolo programming language.
-It converts C headers and Khronos OpenGL XML registries into Cvolo library projects.
+It converts C headers and Khronos XML registries into Cvolo library projects (OpenGL and an experimental Vulkan bootstrap profile).
 
 ## Requirements
 
@@ -29,6 +29,14 @@ Generate OpenGL 4.6 core bindings from the Khronos registry:
 ```sh
 dotnet run --project src/Cvolo.Bindgen -- generate path/to/gl.xml --api opengl --version 4.6 --profile core --namespace OpenGL --out Generated/OpenGL
 ```
+
+Generate the explicit Vulkan 1.0 bootstrap subset for Linux x64:
+
+```sh
+dotnet run --project src/Cvolo.Bindgen -- generate path/to/vk.xml --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --out Generated/Vulkan
+```
+
+This subset imports six Vulkan loader exports for instance discovery, creation, destruction and procedure lookup. Dispatchable handles are opaque pointers; handle output parameters and nested pointers use pointer-sized slots. Use the default allocator (null). The profile is not a complete Vulkan 1.0 binding and does not provide instance/device dispatch tables.
 
 Inspect the binding model without writing generated files:
 
@@ -72,7 +80,7 @@ The graphics interoperability scenarios build the pinned GLFW revision, generate
 ## Current limitations
 
 - The Clang frontend uses AST JSON via the Clang executable; general C++ bindings are not supported.
-- Vulkan registry detection exists, but Vulkan generation is not implemented.
+- Vulkan supports only the explicit Linux x64 bootstrap profile (1.0, no extensions). Non-dispatchable handles, custom allocation callbacks, device commands, extension selection and dispatch tables are not implemented.
 - By-value structs are admitted only for the verified Cvolo 0.0.21-alpha Linux x64 ABI subset: naturally aligned, flat integer fields, with Clang-confirmed size, alignment and field offsets. Only 1, 2, 4, 8 or more than 16 bytes are supported by this initial verifier; unions, other targets, explicit calling conventions and other aggregate shapes remain fail-closed.
 - Included scalar typedefs use Clang-resolved native types. Records embedding unverified external aggregates remain opaque. Unknown by-value types are errors.
 - Callbacks passing or returning aggregates by value are rejected, including in partial mode; callback ABI verification and dependency-aware omission are not yet implemented.

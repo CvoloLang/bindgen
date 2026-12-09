@@ -307,7 +307,7 @@ public sealed partial class CvoloPackageEmitter
         {
             var library = request.LibraryName;
             if (string.IsNullOrWhiteSpace(library))
-                library = Path.GetFileNameWithoutExtension(request.InputPath);
+                library = profile.Id == "vulkan" ? "vulkan" : Path.GetFileNameWithoutExtension(request.InputPath);
 
             foreach (var group in functions.GroupBy(x => x.CallingConvention))
             {

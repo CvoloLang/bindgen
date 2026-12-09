@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -149,3 +149,22 @@ jobs:
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" xvfb-run -a -s '-screen 0 640x480x24' "$work/app/bin/Release/app"
+      - name: Install Vulkan loader and software ICD
+        if: matrix.case == 'vulkan'
+        run: sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
+      - name: Compile and run Vulkan bootstrap bindings
+        if: matrix.case == 'vulkan'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/vulkan-interop"
+          mkdir -p "$work/app"
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/2cd90f9d20df57eac214c148f3aed885372ddcfe/registry/vk.xml -o "$work/vk.xml"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/vk.xml" --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --namespace Vulkan --library vulkan --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp tests/fixtures/interop/Vulkan.cvl "$work/app/Main.cvl"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          test -f "$VK_DRIVER_FILES"
+          "$work/app/bin/Release/app"

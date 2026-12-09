@@ -8,6 +8,7 @@ using Cvolo.Bindgen.Core.Profiles;
 using Cvolo.Bindgen.Core.Sources;
 using Cvolo.Bindgen.Khronos;
 using Cvolo.Bindgen.Khronos.OpenGL;
+using Cvolo.Bindgen.Khronos.Vulkan;
 
 var sources = new BindingSourceRegistry([
     new ClangBindingSource(),
@@ -16,7 +17,8 @@ var sources = new BindingSourceRegistry([
 
 var profiles = new BindingProfileRegistry([
     new CHeaderProfileProvider(),
-    new OpenGLProfileProvider()
+    new OpenGLProfileProvider(),
+    new VulkanProfileProvider()
 ]);
 
 var pipeline = new BindingPipeline(sources, profiles, new CvoloPackageEmitter());

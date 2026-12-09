@@ -1,0 +1,282 @@
+using System.Globalization;
+using System.Xml.Linq;
+using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Pipeline;
+
+namespace Cvolo.Bindgen.Khronos.Vulkan;
+
+/// <summary>
+/// Lowers a deliberately bounded Vulkan 1.0 instance bootstrap profile.
+/// Only exported loader commands and their reachable types are included;
+/// requesting the complete API or extensions is not supported yet.
+/// </summary>
+internal sealed class VulkanBootstrapSource(XElement registry, BindingModel model)
+{
+    private static readonly string[] Commands =
+    [
+        "vkCreateInstance",
+        "vkDestroyInstance",
+        "vkEnumeratePhysicalDevices",
+        "vkGetInstanceProcAddr",
+        "vkEnumerateInstanceExtensionProperties",
+        "vkEnumerateInstanceLayerProperties"
+    ];
+
+    private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Requires an explicit subset and target rather than silently returning
+    /// incomplete Vulkan bindings or using the generator host's ABI.
+    /// </summary>
+    public static BindingModel Build(XElement registry, BindingRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Profile != "bootstrap" || request.Version is not (null or "1.0") ||
+            request.ExtensionList.Count != 0)
+            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap --version 1.0, without extensions.");
+
+        if (request.Target != "x86_64-unknown-linux-gnu")
+            throw new NotSupportedException("Vulkan bootstrap requires --target x86_64-unknown-linux-gnu.");
+
+        if (request.ClangArgumentList.Count != 0)
+            throw new NotSupportedException("Vulkan registry generation does not accept Clang arguments.");
+
+        var model = new BindingModel(Path.GetFileName(request.InputPath), "khronos");
+        model.Metadata["api"] = "vulkan";
+        model.Metadata["registry.api"] = "vulkan";
+        model.Metadata["profile"] = "bootstrap";
+        model.Metadata["version.major"] = "1";
+        model.Metadata["version.minor"] = "0";
+        model.Metadata["target"] = request.Target;
+        model.Metadata["sizeof.pointer"] = "8";
+        model.Metadata["sizeof.long"] = "8";
+
+        var requiredCommands = registry.Elements("feature")
+            .Where(feature => SupportsVulkan(feature) && (string?)feature.Attribute("number") == "1.0")
+            .SelectMany(feature => feature.Elements("require").Where(SupportsVulkan))
+            .SelectMany(require => require.Elements("command"))
+            .Select(command => (string?)command.Attribute("name"))
+            .ToHashSet(StringComparer.Ordinal);
+        var source = new VulkanBootstrapSource(registry, model);
+
+        foreach (var name in Commands)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!requiredCommands.Contains(name))
+                throw new InvalidDataException($"Vulkan 1.0 does not require bootstrap command '{name}'.");
+
+            source.ReadCommand(name);
+        }
+
+        return model;
+    }
+
+    /// <summary>
+    /// Reads the Vulkan variant of an exported command, ignoring Vulkan SC
+    /// variants with the same spelling.
+    /// </summary>
+    private void ReadCommand(string name)
+    {
+        var command = registry.Element("commands")?.Elements("command").SingleOrDefault(node =>
+            SupportsVulkan(node) && ContainsApi((string?)node.Attribute("export")) &&
+            node.Element("proto")?.Element("name")?.Value == name)
+            ?? throw new InvalidDataException($"Missing exported Vulkan command '{name}'.");
+
+        var returnType = ReadTypedNode(command.Element("proto")!);
+        var parameters = command.Elements("param").Where(SupportsVulkan)
+            .Select(node => new Parameter(ReadName(node), ReadTypedNode(node))).ToArray();
+        model.Add(new FunctionDeclaration(name, returnType, parameters));
+    }
+
+    /// <summary>
+    /// Reads the registry's mixed XML declarator, including const pointer
+    /// chains and fixed-size arrays. Rejects other declarator syntax.
+    /// </summary>
+    private BindingType ReadTypedNode(XElement node)
+    {
+        var typeNode = node.Element("type") ?? throw new InvalidDataException("Missing Vulkan declarator type.");
+        var nameNode = node.Element("name") ?? throw new InvalidDataException("Missing Vulkan declarator name.");
+        var prefix = string.Concat(node.Nodes().TakeWhile(child => child != nameNode)
+            .Where(child => child != typeNode).Select(NodeText));
+        var compact = string.Concat(prefix.Replace("const", "", StringComparison.Ordinal).Where(c => !char.IsWhiteSpace(c)));
+        if (compact.Any(c => c != '*'))
+            throw new NotSupportedException($"Unsupported Vulkan declarator '{node.Value}'.");
+
+        BindingType type = ReadType(typeNode.Value.Trim());
+
+        foreach (var character in compact)
+        {
+            type = new PointerType(type, prefix.Contains("const", StringComparison.Ordinal));
+        }
+
+        var suffix = string.Concat(node.Nodes().SkipWhile(child => child != nameNode).Skip(1)
+            .Where(child => child is not XElement { Name.LocalName: "comment" }).Select(NodeText)).Trim();
+        if (suffix.Length == 0)
+            return type;
+
+        if (suffix.StartsWith('[') && suffix.EndsWith(']'))
+        {
+            var length = suffix[1..^1].Trim();
+            if (!long.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+            {
+                var value = registry.Elements("enums").Elements("enum").SingleOrDefault(item =>
+                    SupportsVulkan(item) && (string?)item.Attribute("name") == length)?.Attribute("value")?.Value;
+                if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out size))
+                    throw new InvalidDataException($"Unresolved Vulkan array length '{length}'.");
+            }
+
+            if (size > 0)
+                return new ArrayType(type, size);
+        }
+
+        throw new NotSupportedException($"Unsupported Vulkan array declarator '{node.Value}'.");
+    }
+
+    /// <summary>
+    /// Resolves reachable registry types. Dispatchable handles are pointers
+    /// to opaque objects; a pointer to a handle remains a nested pointer in
+    /// the binding model. Allocator records are opaque in this profile.
+    /// </summary>
+    private BindingType ReadType(string name)
+    {
+        switch (name)
+        {
+            case "void":
+                return new PrimitiveType(PrimitiveKind.Void);
+            case "char":
+                return new PrimitiveType(PrimitiveKind.Char);
+            case "uint32_t":
+                return new PrimitiveType(PrimitiveKind.UInt);
+            case "int32_t":
+                return new PrimitiveType(PrimitiveKind.Int);
+        }
+
+        var node = registry.Element("types")?.Elements("type").SingleOrDefault(type =>
+            SupportsVulkan(type) && ((string?)type.Attribute("name") ?? type.Element("name")?.Value) == name)
+            ?? throw new InvalidDataException($"Missing Vulkan type '{name}'.");
+        var category = (string?)node.Attribute("category");
+
+        if (category is "basetype" or "bitmask")
+        {
+            var underlying = node.Element("type")?.Value ?? throw new InvalidDataException($"Missing base type of '{name}'.");
+            if (!_visiting.Add(name))
+                throw new InvalidDataException($"Cyclic Vulkan typedef '{name}'.");
+
+            try
+            {
+                return ReadType(underlying);
+            }
+            finally
+            {
+                _visiting.Remove(name);
+            }
+        }
+
+        if (category == "handle")
+        {
+            if (node.Element("type")?.Value != "VK_DEFINE_HANDLE")
+                throw new NotSupportedException($"Non-dispatchable Vulkan handle '{name}' is not in the bootstrap profile.");
+
+            if (model.Find<StructDeclaration>(name) is null)
+            {
+                model.Add(new StructDeclaration(name, [], IsOpaque: true));
+            }
+
+            return new PointerType(new NamedType(name));
+        }
+
+        if (model.Declarations.Any(declaration => declaration.NativeName == name))
+            return new NamedType(name);
+
+        if (!_visiting.Add(name))
+            throw new InvalidDataException($"Cyclic Vulkan type '{name}'.");
+
+        try
+        {
+            switch (category)
+            {
+                case "enum" when name is "VkResult" or "VkStructureType":
+                    ReadEnum(name);
+                    break;
+                case "struct" when name == "VkAllocationCallbacks":
+                    model.Add(new StructDeclaration(name, [], IsOpaque: true));
+                    break;
+                case "struct" when name is "VkApplicationInfo" or "VkInstanceCreateInfo" or "VkExtensionProperties" or "VkLayerProperties":
+                    var fields = node.Elements("member").Where(SupportsVulkan)
+                        .Select(member => new Field(ReadName(member), ReadTypedNode(member))).ToArray();
+                    model.Add(new StructDeclaration(name, fields));
+                    break;
+                case "funcpointer" when name == "PFN_vkVoidFunction":
+                    if (string.Concat(node.Value.Where(c => !char.IsWhiteSpace(c))) != "typedefvoid(VKAPI_PTR*PFN_vkVoidFunction)(void);")
+                        throw new NotSupportedException("Unsupported PFN_vkVoidFunction declaration.");
+
+                    model.Add(new CallbackDeclaration(name, new PrimitiveType(PrimitiveKind.Void), []));
+                    break;
+                default:
+                    throw new NotSupportedException($"Vulkan type '{name}' ({category}) is outside the bootstrap profile.");
+            }
+
+            return new NamedType(name);
+        }
+        finally
+        {
+            _visiting.Remove(name);
+        }
+    }
+
+    /// <summary>
+    /// Uses the core integer enum definitions. Vulkan's C enums occupy a
+    /// 32-bit slot on the supported Linux x64 ABI; VkResult is signed.
+    /// Extended enum values and aliases are not selected in this profile.
+    /// </summary>
+    private void ReadEnum(string name)
+    {
+        var group = registry.Elements("enums").SingleOrDefault(node => (string?)node.Attribute("name") == name)
+            ?? throw new InvalidDataException($"Missing enum group '{name}'.");
+        var values = new List<EnumValue>();
+        var signed = name == "VkResult";
+
+        foreach (var node in group.Elements("enum").Where(SupportsVulkan))
+        {
+            var value = (string?)node.Attribute("value");
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ||
+                (!signed && integer < 0))
+                throw new NotSupportedException($"Unsupported Vulkan enum value '{value}' in '{name}'.");
+
+            values.Add(new EnumValue((string?)node.Attribute("name") ?? throw new InvalidDataException("Missing enum name."), value));
+        }
+
+        if (values.Count == 0)
+            throw new InvalidDataException($"Empty enum group '{name}'.");
+
+        model.Add(new EnumDeclaration(name, new PrimitiveType(signed ? PrimitiveKind.Int : PrimitiveKind.UInt), values));
+    }
+
+    private static bool SupportsVulkan(XElement node)
+    {
+        var api = (string?)node.Attribute("api");
+        return api is null || ContainsApi(api);
+    }
+
+    private static bool ContainsApi(string? apis)
+    {
+        return apis?.Split(',', StringSplitOptions.TrimEntries).Contains("vulkan", StringComparer.Ordinal) == true;
+    }
+
+    private static string ReadName(XElement node)
+    {
+        return node.Element("name")?.Value ?? throw new InvalidDataException("Missing Vulkan declaration name.");
+    }
+
+    private static string NodeText(XNode node)
+    {
+        return node switch
+        {
+            XText text => text.Value,
+            XElement element => element.Value,
+            _ => string.Empty
+        };
+    }
+}

@@ -1,0 +1,43 @@
+/// <summary>
+/// Feature: generated Vulkan bootstrap bindings discover instance extensions,
+/// create an instance, resolve a procedure and enumerate physical devices.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64 with Mesa lavapipe.
+/// </remarks>
+using Vulkan;
+
+unsafe int Main()
+{
+    var uint extensions = 0;
+    if (EnumerateInstanceExtensionProperties(null, &extensions, null) != Result.VkSuccess || extensions == 0)
+    {
+        return 1;
+    }
+
+    var uint layers = 0;
+    if (EnumerateInstanceLayerProperties(&layers, null) != Result.VkSuccess)
+    {
+        return 2;
+    }
+
+    InstanceCreateInfo createInfo(SType: StructureType.VkStructureTypeInstanceCreateInfo, PNext: null, Flags: 0, PApplicationInfo: null, EnabledLayerCount: 0, PpEnabledLayerNames: null, EnabledExtensionCount: 0, PpEnabledExtensionNames: null);
+    var nint instanceAddress = 0;
+    if (CreateInstance(&createInfo, null, &instanceAddress) != Result.VkSuccess || instanceAddress == 0)
+    {
+        return 3;
+    }
+
+    void* instance = (void*)instanceAddress;
+    val procedure = GetInstanceProcAddr(instance, (char*)"vkDestroyInstance");
+    var uint devices = 0;
+    val result = EnumeratePhysicalDevices(instance, &devices, null);
+    DestroyInstance(instance, null);
+
+    if (procedure == null || result != Result.VkSuccess || devices == 0)
+    {
+        return 4;
+    }
+
+    return 0;
+}
