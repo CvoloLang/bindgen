@@ -24,11 +24,40 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (!root.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
             return model;
 
+        ReadFastIntegerTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
         ProcessTopLevel(children, model);
         var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model));
         return await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
+    }
+
+    /// <summary>
+    /// Records the actual integer types declared by the target's stdint.h.
+    /// The compiler's predefined fast-integer macros may differ from the
+    /// typedefs chosen by a system header (for example, glibc).
+    /// </summary>
+    private static void ReadFastIntegerTypedefs(JsonElement nodes, BindingModel model)
+    {
+        foreach (var node in nodes.EnumerateArray())
+        {
+            if (GetString(node, "kind") != "TypedefDecl")
+                continue;
+
+            var name = GetString(node, "name");
+            if (name is not ("int_fast8_t" or "uint_fast8_t" or "int_fast16_t" or "uint_fast16_t" or
+                "int_fast32_t" or "uint_fast32_t" or "int_fast64_t" or "uint_fast64_t"))
+                continue;
+
+            if (!node.TryGetProperty("type", out var type))
+                continue;
+
+            var spelling = GetString(type, "desugaredQualType") ?? GetString(type, "qualType");
+            if (spelling is not null && CTypeSpellingParser.Parse(spelling) is PrimitiveType primitive)
+            {
+                model.Metadata["typedef." + name] = primitive.Kind.ToString();
+            }
+        }
     }
 
     private void IndexTagNodes(JsonElement nodes)

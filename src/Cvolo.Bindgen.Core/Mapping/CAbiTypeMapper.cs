@@ -30,15 +30,7 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
         ["int_least32_t"] = "int",
         ["uint_least32_t"] = "uint",
         ["int_least64_t"] = "long",
-        ["uint_least64_t"] = "ulong",
-        ["int_fast8_t"] = "sbyte",
-        ["uint_fast8_t"] = "byte",
-        ["int_fast16_t"] = "short",
-        ["uint_fast16_t"] = "ushort",
-        ["int_fast32_t"] = "int",
-        ["uint_fast32_t"] = "uint",
-        ["int_fast64_t"] = "long",
-        ["uint_fast64_t"] = "ulong"
+        ["uint_least64_t"] = "ulong"
     };
 
     public CvoloType Map(BindingType type, BindingModel model, TypeUsage usage, DiagnosticBag diagnostics)
@@ -54,7 +46,7 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
         switch (type)
         {
             case PrimitiveType primitive:
-                return MapPrimitive(primitive.Kind, model);
+                return MapPrimitive(primitive.Kind, model, diagnostics);
 
             case PointerType pointer:
             {
@@ -119,7 +111,7 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
         }
     }
 
-    private static CvoloType MapPrimitive(PrimitiveKind kind, BindingModel model)
+    private static CvoloType MapPrimitive(PrimitiveKind kind, BindingModel model, DiagnosticBag diagnostics)
     {
         var text = kind switch
         {
@@ -131,8 +123,8 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
             PrimitiveKind.UShort => "ushort",
             PrimitiveKind.Int => "int",
             PrimitiveKind.UInt => "uint",
-            PrimitiveKind.Long => GetLongType(model, signed: true),
-            PrimitiveKind.ULong => GetLongType(model, signed: false),
+            PrimitiveKind.Long => GetLongType(model, diagnostics, signed: true),
+            PrimitiveKind.ULong => GetLongType(model, diagnostics, signed: false),
             PrimitiveKind.LongLong => "long",
             PrimitiveKind.ULongLong => "ulong",
             PrimitiveKind.Float => "float",
@@ -152,6 +144,21 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
     {
         if (StandardNames.TryGetValue(named.Name, out var standard))
             return new CvoloType(standard);
+
+        if (IsFastInteger(named.Name))
+        {
+            if (model.Metadata.TryGetValue("typedef." + named.Name, out var spelling) &&
+                Enum.TryParse<PrimitiveKind>(spelling, out var kind) &&
+                kind is PrimitiveKind.SByte or PrimitiveKind.Byte or PrimitiveKind.Short or PrimitiveKind.UShort or
+                    PrimitiveKind.Int or PrimitiveKind.UInt or PrimitiveKind.Long or PrimitiveKind.ULong or
+                    PrimitiveKind.LongLong or PrimitiveKind.ULongLong)
+            {
+                return MapPrimitive(kind, model, diagnostics);
+            }
+
+            diagnostics.Error(DiagnosticIds.UnsupportedType, $"Native type '{named.Name}' has no verified target typedef.");
+            return new CvoloType("void*", true, true);
+        }
 
         if (named.Name == "wchar_t" &&
             model.Metadata.TryGetValue("sizeof.wchar", out var wcharSizeText) &&
@@ -233,6 +240,7 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
 
     private static bool IsKnownName(string name, BindingModel model)
         => StandardNames.ContainsKey(name)
+            || IsFastInteger(name)
             || model.Find<CallbackDeclaration>(name) is not null
             || model.Find<StructDeclaration>(name) is not null
             || model.Find<UnionDeclaration>(name) is not null
@@ -245,11 +253,31 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
     private static bool IsOpaque(string name, BindingModel model)
         => OpaqueTypeResolver.ReferencesOpaqueByValue(new NamedType(name), model);
 
-    private static string GetLongType(BindingModel model, bool signed)
+    /// <summary>
+    /// Identifies standard fast-integer typedefs whose widths are not fixed by C.
+    /// </summary>
+    private static bool IsFastInteger(string name)
     {
-        if (model.Metadata.TryGetValue("sizeof.long", out var value) && int.TryParse(value, out var size))
-            return size <= 4 ? (signed ? "int" : "uint") : (signed ? "long" : "ulong");
+        return name is "int_fast8_t" or "uint_fast8_t" or "int_fast16_t" or "uint_fast16_t" or
+            "int_fast32_t" or "uint_fast32_t" or "int_fast64_t" or "uint_fast64_t";
+    }
 
-        return signed ? "long" : "ulong";
+    /// <summary>
+    /// Maps the C long type only when the target width is known.
+    /// An error prevents generation when the ABI cannot be represented.
+    /// </summary>
+    private static string GetLongType(BindingModel model, DiagnosticBag diagnostics, bool signed)
+    {
+        if (model.Metadata.TryGetValue("sizeof.long", out var value))
+        {
+            if (value == "4")
+                return signed ? "int" : "uint";
+
+            if (value == "8")
+                return signed ? "long" : "ulong";
+        }
+
+        diagnostics.Error(DiagnosticIds.UnsupportedType, "The target C long width is missing or unsupported.");
+        return "void";
     }
 }
