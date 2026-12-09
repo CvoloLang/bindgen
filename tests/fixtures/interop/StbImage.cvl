@@ -10,7 +10,7 @@ using StbImage;
 unsafe int Main()
 {
     val info = Info2((char*)"pixel.ppm");
-    if (info.X != 1 || info.Y != 1 || info.Comp != 3)
+    if (info.Type != TypePnm || info.X != 1 || info.Y != 1 || info.Comp != Rgb)
     {
         return 1;
     }
@@ -18,7 +18,7 @@ unsafe int Main()
     var int width = 0;
     var int height = 0;
     var int channels = 0;
-    val pixels = Load((char*)"pixel.ppm", &width, &height, &channels, 3);
+    val pixels = Load((char*)"pixel.ppm", &width, &height, &channels, Rgb);
     if (pixels == null)
     {
         return 2;

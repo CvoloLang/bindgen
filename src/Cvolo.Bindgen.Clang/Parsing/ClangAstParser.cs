@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
@@ -456,35 +458,62 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         var id = GetString(node, "id");
         if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(id))
             _anonymousNames.TryGetValue(id!, out name);
-        if (string.IsNullOrWhiteSpace(name))
-            return;
-
-        // Keep the native type spelling until Clang verifies its compatible
-        // integer type. Enumerator expression types do not describe enum ABI.
-        var typeSpelling = string.IsNullOrWhiteSpace(tagName) ? name! : $"enum {tagName}";
-        var storage = new NamedType(typeSpelling);
 
         var values = new List<EnumValue>();
-        long autoValue = 0;
+        var autoValue = BigInteger.Zero;
         if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
         {
             foreach (var child in inner.EnumerateArray())
             {
                 if (GetString(child, "kind") != "EnumConstantDecl")
                     continue;
+
                 var valueName = GetString(child, "name");
                 if (string.IsNullOrWhiteSpace(valueName))
                     continue;
 
                 var explicitValue = FindConstantValue(child);
-                if (explicitValue is not null && long.TryParse(explicitValue, out var numeric))
-                    autoValue = numeric;
-                values.Add(new EnumValue(valueName!, explicitValue ?? autoValue.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                if (explicitValue is not null)
+                {
+                    autoValue = BigInteger.Parse(explicitValue, CultureInfo.InvariantCulture);
+                }
+
+                var value = autoValue.ToString(CultureInfo.InvariantCulture);
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    // An untagged enum without a typedef exposes individual
+                    // enumerators, not a native type that can be named in Cvolo.
+                    var spelling = GetTypeSpelling(child);
+                    if (spelling is not null && CTypeSpellingParser.Parse(spelling) is PrimitiveType primitive)
+                    {
+                        model.Add(new ConstantDeclaration(valueName!, value, primitive)
+                        {
+                            Documentation = ExtractDocumentation(child),
+                            Location = GetLocation(child)
+                        });
+                    }
+                    else
+                    {
+                        diagnostics.Warning(DiagnosticIds.UnsupportedType,
+                            $"Cannot resolve the integer type of anonymous enumerator '{valueName}'.", GetLocation(child));
+                    }
+                }
+                else
+                {
+                    values.Add(new EnumValue(valueName!, value));
+                }
+
                 autoValue++;
             }
         }
 
-        model.Add(new EnumDeclaration(name!, storage, values)
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        // Enumerator expression types do not describe a named enum's ABI.
+        // Its compatible integer type is verified separately by Clang.
+        var typeSpelling = string.IsNullOrWhiteSpace(tagName) ? name! : $"enum {tagName}";
+        model.Add(new EnumDeclaration(name!, new NamedType(typeSpelling), values)
         {
             Documentation = ExtractDocumentation(node),
             Location = GetLocation(node)
