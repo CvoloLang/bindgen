@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, generated-sources, generated-package, stb_image, miniaudio, sqlite, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -127,7 +127,7 @@ jobs:
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"
       - name: Compile and run real SQLite bindings
-        if: matrix.case == 'sqlite'
+        if: matrix.case == 'sqlite' || matrix.case == 'sqlite-core'
         shell: bash
         run: |
           set -euo pipefail
@@ -142,7 +142,11 @@ jobs:
           clang -std=c11 -I"$source" tests/fixtures/interop/sqlite_smoke.c -L"$work/app" -lsqlite3 -o "$work/native-sqlite"
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-sqlite"
           echo "Native SQLite baseline passed"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/sqlite3.h" --api c --namespace SQLite --library sqlite3 --library-linux ./libsqlite3.so --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu --out "$work/bindings"
+          selection=()
+          if [[ "${{ matrix.case }}" == "sqlite-core" ]]; then
+            selection=(--symbols 'sqlite3_open;sqlite3_close;sqlite3_prepare_v2;sqlite3_bind_int;sqlite3_step;sqlite3_column_int;sqlite3_finalize;sqlite3_libversion_number;SQLITE_OK;SQLITE_ROW;SQLITE_DONE')
+          fi
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/sqlite3.h" --api c --namespace SQLite --library sqlite3 --library-linux ./libsqlite3.so --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp tests/fixtures/interop/SQLite.cvl "$work/app/Main.cvl"
           cd "$work/app"

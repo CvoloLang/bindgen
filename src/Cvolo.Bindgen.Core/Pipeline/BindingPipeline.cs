@@ -22,6 +22,14 @@ public sealed class BindingPipeline(
         {
             var source = sources.Resolve(request);
             var model = await source.ReadAsync(request, diagnostics, cancellationToken);
+            if (request.Symbols is not null)
+            {
+                if (model.SourceKind != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase))
+                    throw new NotSupportedException("--symbols currently supports C headers (.h) only.");
+
+                model = NativeSymbolSelection.Select(model, request.Symbols, diagnostics);
+            }
+
             var api = request.Api;
             if (string.IsNullOrWhiteSpace(api) && model.Metadata.TryGetValue("api", out var detectedApi))
                 api = detectedApi;
@@ -54,6 +62,9 @@ public sealed class BindingPipeline(
                 model = DropUnsafeByValueFunctions(model, diagnostics);
             else
                 ReportUnverifiedAggregateFunctions(model, diagnostics);
+
+            if (request.Symbols is not null && request.AllowPartial)
+                NativeSymbolSelection.CheckRequestedSymbols(model, request.Symbols, diagnostics);
 
             var output = emitter.Emit(model, request, profile, diagnostics);
             if (writeOutput && !diagnostics.HasErrors)

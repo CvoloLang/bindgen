@@ -20,6 +20,12 @@ public sealed record BindingRequest
     public string ClangPath { get; init; } = "clang";
     public string? ClangArgs { get; init; }
     public string? Target { get; init; }
+
+    /// <summary>
+    /// Exact native declaration names separated by semicolons. Null selects
+    /// the full header. Dependencies are retained by the C frontend pipeline.
+    /// </summary>
+    public string? Symbols { get; init; }
     public bool EmitWrappers { get; init; } = true;
     public bool AllowPartial { get; init; } = false;
 

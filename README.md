@@ -134,3 +134,19 @@ The alpha SDK's syntax-only UnsafeOperationScanner does not recognize foreign ca
 Nested C function-pointer return declarators (for example SQLite's `void (*(*xDlSym)(...))(void)`) are parsed by matching the grouped declarators before resolving their callable return types. This preserves nested signatures for typedefs, inline fields, callback arrays, globals and functions returning callbacks. Ambiguous non-C calling conventions on nested qualType spellings remain unsupported. This extends native model and source generation coverage, not proof of SDK support for nested delegate returns.
 
 Foreign structure globals are admitted in the initial Linux x64 SDK storage profile only after Clang checks the object type, field widths and offsets, total size and alignment against the expected natural Cvolo layout. The subset is flat, unqualified integer fields in complete, non-packed structs; const on the global object is preserved. Qualified fields, unions, unsupported field types and unverified targets remain omitted with diagnostics. The storage check is independent of aggregate function transport: a 12-byte struct may be foreign storage even though the current SDK's corresponding by-value function ABI is not admitted. Metadata `abi.global.verified.<name>` records the source-side check, not a completed Cvolo runtime proof. The generated-source fixture checks actual 12-byte structure storage in both directions.
+
+### Selecting a native API surface
+
+For C headers, `--symbols` selects exact native declaration names (case-sensitive, semicolon-separated). Both `generate` and `inspect` support it. Clang still reads the full original header; Bindgen keeps the selected functions, globals, constants and types plus transitive type dependencies, in original declaration order. It does not erase callback types or change signatures to avoid ABI validation. Unknown names are errors, and explicitly requested declarations removed in partial mode are also errors. Selection is recorded in the diagnostic model and generated metadata comments. Without this option generation is unchanged. C++ and Khronos selection are not supported by this option. Source-level diagnostics from parsing the full header can still appear.
+
+For example, a small SQLite port can start with:
+
+```bash
+dotnet run --project src/Cvolo.Bindgen -c Release -- generate sqlite3.h \\
+    --api c --namespace SQLite --library sqlite3 --library-linux ./libsqlite3.so \\
+    --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu \\
+    --symbols 'sqlite3_open;sqlite3_close;sqlite3_prepare_v2;sqlite3_bind_int;sqlite3_step;sqlite3_column_int;sqlite3_finalize;sqlite3_libversion_number;SQLITE_OK;SQLITE_ROW;SQLITE_DONE' \\
+    --out Generated/SQLite
+```
+
+A separate `sqlite-core` interoperability job runs the same native baseline and Cvolo SQL smoke test with that explicit selection. The full-header `sqlite` job stays enabled, with no selection and no suppressed failures. This is a building block for library-specific Cvolo wrappers, not an ownership or resource-lifetime generator. Higher-level wrappers need explicit contracts for borrowed/owned handles, destruction, error behavior and encoding; these cannot be inferred reliably from C spelling alone.

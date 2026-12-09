@@ -100,6 +100,13 @@ public sealed partial class CvoloPackageEmitter
             writer.Line("// No numeric target metadata was produced by this source frontend.");
         }
 
+        if (model.Metadata.TryGetValue("selection.symbols", out var symbols))
+        {
+            writer.Line();
+            writer.Line("// Explicit native symbol selection (not the complete library API):");
+            writer.Line($"// {symbols}");
+        }
+
         if (model.Metadata.TryGetValue("api", out var api) ||
             model.Metadata.TryGetValue("profile", out _) ||
             model.Metadata.TryGetValue("target", out _))

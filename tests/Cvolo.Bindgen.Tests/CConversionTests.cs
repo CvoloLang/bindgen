@@ -1865,14 +1865,65 @@ public sealed class CConversionTests
         }
     }
 
+    [Fact]
+    public async Task SelectsNativeSymbolsWithTransitiveTypeDependencies()
+    {
+        var full = await GenerateAsync("Functions", "symbol_selection.h");
+        Assert.False(full.Success);
+
+        var result = await GenerateAsync("Functions", "symbol_selection.h",
+            symbols: "read_item; SELECTED_CODE; selected_global;read_item");
+        AssertSuccessful(result);
+        var model = result.Model!;
+        Assert.Equal("read_item;SELECTED_CODE;selected_global", model.Metadata["selection.symbols"]);
+        Assert.Equal("read_item", Assert.Single(model.Functions).NativeName);
+        Assert.Equal("selected_global", Assert.Single(model.Globals).NativeName);
+        Assert.Equal("SELECTED_CODE", Assert.Single(model.Constants).NativeName);
+        Assert.NotNull(model.Find<StructDeclaration>("item"));
+        Assert.NotNull(model.Find<StructDeclaration>("child"));
+        Assert.NotNull(model.Find<AliasDeclaration>("item_alias"));
+        Assert.NotNull(model.Find<CallbackDeclaration>("visitor"));
+        Assert.NotNull(model.Find<EnumDeclaration>("status"));
+        Assert.Null(model.Find<CallbackDeclaration>("legacy"));
+        Assert.Null(model.Find<StructDeclaration>("unrelated"));
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ReadItem(Item", native);
+        Assert.Contains("SelectedGlobal;", native);
+        Assert.DoesNotContain("Unrelated", native);
+        Assert.Contains("SelectedCode = 42;", GetOutput(result, "Constants"));
+    }
+
+    [Theory]
+    [InlineData("not_present", false)]
+    [InlineData("READ_ITEM", false)]
+    [InlineData(" ; ", false)]
+    [InlineData("legacy", true)]
+    public async Task RejectsMissingOrOmittedRequestedSymbols(string symbols, bool allowPartial)
+    {
+        var result = await GenerateAsync("Functions", "symbol_selection.h", allowPartial: allowPartial, symbols: symbols);
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.MissingSymbol &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public async Task SelectedUnsupportedCallbackStillFailsStrictValidation()
+    {
+        var result = await GenerateAsync("Functions", "symbol_selection.h", symbols: "use_legacy");
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains("unspecified parameter list"));
+    }
+
     /// <summary>
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);
