@@ -11,6 +11,11 @@ _Static_assert(sizeof(VkLayerProperties) == 520, "VkLayerProperties layout");
 _Static_assert(sizeof(VkInstance) == sizeof(void*), "Dispatchable instance handle");
 _Static_assert(sizeof(VkPhysicalDevice) == sizeof(void*), "Dispatchable device handle");
 
+_Static_assert(sizeof(VkDeviceQueueCreateInfo) == 40, "VkDeviceQueueCreateInfo layout");
+_Static_assert(sizeof(VkDeviceCreateInfo) == 72, "VkDeviceCreateInfo layout");
+_Static_assert(sizeof(VkQueueFamilyProperties) == 24, "VkQueueFamilyProperties layout");
+_Static_assert(sizeof(VkPhysicalDeviceFeatures) == 220, "VkPhysicalDeviceFeatures layout");
+
 int main(void)
 {
     uint32_t extensions = 0;

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -150,26 +150,31 @@ jobs:
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" xvfb-run -a -s '-screen 0 640x480x24' "$work/app/bin/Release/app"
       - name: Install Vulkan loader and software ICD
-        if: matrix.case == 'vulkan'
+        if: startsWith(matrix.case, 'vulkan')
         run: sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
       - name: Compile Vulkan bootstrap bindings
-        if: matrix.case == 'vulkan'
+        if: startsWith(matrix.case, 'vulkan')
         shell: bash
         run: |
           set -euo pipefail
+          case "${{ matrix.case }}" in
+            vulkan) profile=bootstrap; fixture=Vulkan ;;
+            vulkan-device) profile=device; fixture=VulkanDevice ;;
+            *) exit 1 ;;
+          esac
           work="$RUNNER_TEMP/vulkan-interop"
           mkdir -p "$work/app"
           curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/2cd90f9d20df57eac214c148f3aed885372ddcfe/registry/vk.xml -o "$work/vk.xml"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/vk.xml" --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --namespace Vulkan --library vulkan --out "$work/bindings"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/vk.xml" --api vulkan --profile "$profile" --version 1.0 --target x86_64-unknown-linux-gnu --namespace Vulkan --library vulkan --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
           clang -std=c11 -fsyntax-only tests/fixtures/interop/vulkan_layout.c
-          cp tests/fixtures/interop/Vulkan.cvl "$work/app/Main.cvl"
+          cp "tests/fixtures/interop/$fixture.cvl" "$work/app/Main.cvl"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           test -x "$work/app/bin/Release/app"
           echo "Generated Vulkan bindings compiled successfully"
       - name: Run native Vulkan baseline and generated Cvolo executable
-        if: matrix.case == 'vulkan'
+        if: startsWith(matrix.case, 'vulkan')
         shell: bash
         run: |
           set -euo pipefail

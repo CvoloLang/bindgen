@@ -1,0 +1,86 @@
+/// <summary>
+/// Feature: generated Vulkan device bindings select a queue family, create
+/// a logical device, obtain a queue, resolve a device procedure and wait idle.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64 with Mesa lavapipe.
+/// </remarks>
+using Vulkan;
+
+unsafe int CheckDevice(void* physicalDevice)
+{
+    if (sizeof<VkDeviceQueueCreateInfo>() != 40 || sizeof<VkDeviceCreateInfo>() != 72 ||
+        sizeof<VkQueueFamilyProperties>() != 24 || sizeof<VkPhysicalDeviceFeatures>() != 220)
+    {
+        return 6;
+    }
+
+    // Request just the first family. The software ICD used by this test
+    // provides a usable first family; no raw-pointer indexing is required.
+    var uint familyCount = 1;
+    VkExtent3D extent(Width: 0U, Height: 0U, Depth: 0U);
+    var VkQueueFamilyProperties family(QueueFlags: 0U, QueueCount: 0U, TimestampValidBits: 0U, MinImageTransferGranularity: extent);
+    GetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, &family);
+    if (familyCount != 1 || family.QueueCount == 0)
+    {
+        return 7;
+    }
+
+    void* noNext = null;
+    nint* noNames = null;
+    VkPhysicalDeviceFeatures* noFeatures = null;
+    uint zero = 0;
+    uint one = 1;
+    var float priority = 1.0f;
+    float* priorityAddress = &priority;
+    VkDeviceQueueCreateInfo queueInfo(SType: VkStructureType.VkStructureTypeDeviceQueueCreateInfo, PNext: noNext, Flags: zero, QueueFamilyIndex: zero, QueueCount: one, PQueuePriorities: priorityAddress);
+    VkDeviceQueueCreateInfo* queueInfoAddress = &queueInfo;
+    VkDeviceCreateInfo createInfo(SType: VkStructureType.VkStructureTypeDeviceCreateInfo, PNext: noNext, Flags: zero, QueueCreateInfoCount: one, PQueueCreateInfos: queueInfoAddress, EnabledLayerCount: zero, PpEnabledLayerNames: noNames, EnabledExtensionCount: zero, PpEnabledExtensionNames: noNames, PEnabledFeatures: noFeatures);
+    var nint deviceAddress = 0;
+    if (CreateDevice(physicalDevice, &createInfo, null, &deviceAddress) != VkResult.VkSuccess || deviceAddress == 0)
+    {
+        return 8;
+    }
+
+    void* device = (void*)deviceAddress;
+    var nint queueAddress = 0;
+    GetDeviceQueue(device, 0, 0, &queueAddress);
+    val procedure = GetDeviceProcAddr(device, (char*)"vkDeviceWaitIdle");
+    val result = DeviceWaitIdle(device);
+    DestroyDevice(device, null);
+
+    if (queueAddress == 0 || procedure == null || result != VkResult.VkSuccess)
+    {
+        return 9;
+    }
+
+    return 0;
+}
+
+unsafe int Main()
+{
+    void* noNext = null;
+    VkApplicationInfo* noApplication = null;
+    nint* noNames = null;
+    uint zero = 0;
+    VkInstanceCreateInfo createInfo(SType: VkStructureType.VkStructureTypeInstanceCreateInfo, PNext: noNext, Flags: zero, PApplicationInfo: noApplication, EnabledLayerCount: zero, PpEnabledLayerNames: noNames, EnabledExtensionCount: zero, PpEnabledExtensionNames: noNames);
+    var nint instanceAddress = 0;
+    if (CreateInstance(&createInfo, null, &instanceAddress) != VkResult.VkSuccess || instanceAddress == 0)
+    {
+        return 1;
+    }
+
+    void* instance = (void*)instanceAddress;
+    var uint count = 1;
+    var nint physicalDeviceAddress = 0;
+    val result = EnumeratePhysicalDevices(instance, &count, &physicalDeviceAddress);
+    if ((result != VkResult.VkSuccess && result != VkResult.VkIncomplete) || count != 1 || physicalDeviceAddress == 0)
+    {
+        DestroyInstance(instance, null);
+        return 2;
+    }
+
+    val deviceResult = CheckDevice((void*)physicalDeviceAddress);
+    DestroyInstance(instance, null);
+    return deviceResult;
+}

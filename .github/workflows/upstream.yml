@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [glfw, stb_image, miniaudio, opengl, vulkan]
+        library: [glfw, stb_image, miniaudio, opengl, vulkan, vulkan-device]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -53,9 +53,11 @@ jobs:
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
               args=("$input/gl.xml" --api opengl --version 4.6 --profile core --namespace OpenGL)
               ;;
-            vulkan)
+            vulkan|vulkan-device)
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/2cd90f9d20df57eac214c148f3aed885372ddcfe/registry/vk.xml -o "$input/vk.xml"
-              args=("$input/vk.xml" --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --namespace Vulkan)
+              profile=bootstrap
+              if [ "$LIBRARY" = vulkan-device ]; then profile=device; fi
+              args=("$input/vk.xml" --api vulkan --profile "$profile" --version 1.0 --target x86_64-unknown-linux-gnu --namespace Vulkan)
               ;;
             *) exit 1 ;;
           esac
