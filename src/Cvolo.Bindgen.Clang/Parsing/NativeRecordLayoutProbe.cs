@@ -1,0 +1,193 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Cvolo.Bindgen.Clang.Preprocessor;
+using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Pipeline;
+
+namespace Cvolo.Bindgen.Clang.Parsing;
+
+/// <summary>
+/// Collects C object storage facts for the layout source preview. Clang
+/// evaluates the actual header with the original target and compiler flags;
+/// no layout is inferred from host sizes or Cvolo's expected representation.
+/// </summary>
+internal static class NativeRecordLayoutProbe
+{
+    private sealed record Candidate(string Name, string Spelling, IReadOnlyList<Field> Fields);
+
+    /// <summary>
+    /// Measures complete nameable records in one syntax-only translation unit.
+    /// Missing evidence leaves the source model unchanged; these facts never
+    /// establish Cvolo storage compatibility or admit by-value native calls.
+    /// </summary>
+    public static async Task<BindingModel> ReadAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> eligible, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+    {
+        var candidates = new List<Candidate>();
+        foreach (var declaration in model.Declarations)
+        {
+            if (!eligible.Contains(declaration.NativeName) || !spellings.TryGetValue(declaration.NativeName, out var spelling))
+                continue;
+
+            IReadOnlyList<Field>? fields = declaration switch
+            {
+                StructDeclaration record => record.Fields,
+                UnionDeclaration union => union.Fields,
+                _ => null
+            };
+
+            if (fields is not null)
+                candidates.Add(new Candidate(declaration.NativeName, spelling, fields));
+        }
+
+        if (candidates.Count == 0)
+            return model;
+
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-record-layout-").FullName;
+        try
+        {
+            var probeName = "__cvolo_bindgen_record_layout_" + Guid.NewGuid().ToString("N");
+            var path = Path.Combine(directory, "record-layout.c");
+            await File.WriteAllTextAsync(path, BuildProbe(candidates, probeName), cancellationToken);
+
+            var args = MacroCollector.BuildBaseArguments(request);
+            args.AddRange(["-x", "c", "-std=c11", "-include", Path.GetFullPath(request.InputPath), "-Xclang", "-ast-dump=json",
+                "-Xclang", "-ast-dump-filter", "-Xclang", probeName, "-fsyntax-only", path]);
+            var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
+            if (result.ExitCode != 0)
+            {
+                diagnostics.Warning(DiagnosticIds.UnsupportedLayout, "Could not collect native record storage facts with Clang. Layout preview remains unverified. " + result.StdErr.Trim());
+                return model;
+            }
+
+            using var document = JsonDocument.Parse(result.StdOut);
+            var values = document.RootElement.GetProperty("inner").EnumerateArray()
+                .Where(node => node.GetProperty("kind").GetString() == "EnumConstantDecl")
+                .ToDictionary(node => node.GetProperty("name").GetString()!, ReadConstant, StringComparer.Ordinal);
+
+            var layouts = new Dictionary<string, NativeRecordLayout>(StringComparer.Ordinal);
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var candidate = candidates[i];
+                var prefix = $"{probeName}_{i}";
+                if (TryReadLayout(candidate, prefix, values) is { } layout)
+                {
+                    layouts[candidate.Name] = layout;
+                }
+                else
+                {
+                    diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
+                        $"Incomplete native storage facts for '{candidate.Name}'; no layout evidence was recorded.");
+                }
+            }
+
+            var measured = new BindingModel(model.SourceName, model.SourceKind);
+            foreach (var (key, value) in model.Metadata)
+            {
+                measured.Metadata[key] = value;
+            }
+
+            foreach (var declaration in model.Declarations)
+            {
+                if (!layouts.TryGetValue(declaration.NativeName, out var layout))
+                {
+                    measured.Add(declaration);
+                    continue;
+                }
+
+                measured.Add(declaration switch
+                {
+                    StructDeclaration record => record with { NativeLayout = layout },
+                    UnionDeclaration union => union with { NativeLayout = layout },
+                    _ => declaration
+                });
+            }
+
+            return measured;
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Uses evaluated constants instead of parsing textual record dumps.
+    /// Offsets and field sizes are obtained from the actual C designators.
+    /// </summary>
+    private static string BuildProbe(IReadOnlyList<Candidate> candidates, string probeName)
+    {
+        var source = new StringBuilder();
+        source.AppendLine($"enum {probeName}");
+        source.AppendLine("{");
+
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var candidate = candidates[i];
+            var prefix = $"{probeName}_{i}";
+            source.AppendLine($"    {prefix}_size = sizeof({candidate.Spelling}),");
+            source.AppendLine($"    {prefix}_align = _Alignof({candidate.Spelling}),");
+
+            for (var j = 0; j < candidate.Fields.Count; j++)
+            {
+                var field = candidate.Fields[j];
+                source.AppendLine($"    {prefix}_{j}_offset = __builtin_offsetof({candidate.Spelling}, {field.Name}),");
+                source.AppendLine($"    {prefix}_{j}_size = sizeof((({candidate.Spelling}*)0)->{field.Name}),");
+            }
+        }
+
+        source.AppendLine("};");
+        return source.ToString();
+    }
+
+    /// <summary>
+    /// Requires every measured fact and checks field bounds before retaining
+    /// the evidence. In particular, an offset of zero is a valid measurement.
+    /// </summary>
+    private static NativeRecordLayout? TryReadLayout(Candidate candidate, string prefix, IReadOnlyDictionary<string, long?> values)
+    {
+        if (!values.TryGetValue(prefix + "_size", out var sizeValue) || sizeValue is not long size || size <= 0 ||
+            !values.TryGetValue(prefix + "_align", out var alignmentValue) || alignmentValue is not long alignment ||
+            alignment <= 0 || (alignment & (alignment - 1)) != 0 || size % alignment != 0)
+            return null;
+
+        var fields = new List<NativeFieldLayout>(candidate.Fields.Count);
+        for (var j = 0; j < candidate.Fields.Count; j++)
+        {
+            if (!values.TryGetValue($"{prefix}_{j}_offset", out var offsetValue) || offsetValue is not long offset || offset < 0 ||
+                !values.TryGetValue($"{prefix}_{j}_size", out var fieldSizeValue) || fieldSizeValue is not long fieldSize ||
+                fieldSize <= 0 || offset > size || fieldSize > size - offset)
+                return null;
+
+            fields.Add(new NativeFieldLayout(candidate.Fields[j].Name, offset, fieldSize));
+        }
+
+        return new NativeRecordLayout(size, alignment, fields);
+    }
+
+    /// <summary>
+    /// Reads the evaluated constant through any implicit casts in Clang's
+    /// AST. Missing and out-of-range values remain distinct from zero.
+    /// </summary>
+    private static long? ReadConstant(JsonElement node)
+    {
+        if (node.GetProperty("kind").GetString() == "ConstantExpr" &&
+            node.TryGetProperty("value", out var value))
+        {
+            return long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : null;
+        }
+
+        if (node.TryGetProperty("inner", out var children))
+        {
+            foreach (var child in children.EnumerateArray())
+            {
+                if (ReadConstant(child) is long number)
+                    return number;
+            }
+        }
+
+        return null;
+    }
+}

@@ -768,6 +768,49 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", 17, 1, 1)]
+    [InlineData("x86_64-pc-windows-msvc", 32, 16, 16)]
+    [InlineData("aarch64-unknown-linux-gnu", 17, 1, 1)]
+    public async Task MeasuresNativeRecordStorageForTarget(string target, long outerSize, long outerAlignment, long outerOffset)
+    {
+        var result = await GenerateAsync("Records", "native_layout_facts.h", target, previewLayout: true);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        void AssertLayout(NativeRecordLayout? layout, long size, long alignment, params NativeFieldLayout[] fields)
+        {
+            Assert.NotNull(layout);
+            Assert.Equal(size, layout.Size);
+            Assert.Equal(alignment, layout.Alignment);
+            Assert.Equal(fields, layout.Fields.ToArray());
+        }
+
+        AssertLayout(model.Find<StructDeclaration>("ordinary")!.NativeLayout, 8, 4,
+            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 4, 4));
+        AssertLayout(model.Find<StructDeclaration>("packed_record")!.NativeLayout, 5, 1,
+            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 1, 4));
+        var pragma = model.Find<StructDeclaration>("pragma_record")!;
+        Assert.True(pragma.IsOpaque);
+        AssertLayout(pragma.NativeLayout, 6, 2,
+            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 2, 4));
+        AssertLayout(model.Find<StructDeclaration>("packed_aligned_record")!.NativeLayout, 8, 8,
+            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 1, 4));
+        AssertLayout(model.Find<UnionDeclaration>("aligned_union")!.NativeLayout, 16, 16,
+            new NativeFieldLayout("value", 0, 4), new NativeFieldLayout("real", 0, 4));
+        AssertLayout(model.Find<StructDeclaration>("outer")!.NativeLayout, outerSize, outerAlignment,
+            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", outerOffset, 16));
+        AssertLayout(model.Find<StructDeclaration>("native_pair")!.NativeLayout, 16, 8,
+            new NativeFieldLayout("tag", 0, 1), new NativeFieldLayout("value", 8, 8));
+        AssertLayout(model.Find<StructDeclaration>("record_array")!.NativeLayout, 32, 8,
+            new NativeFieldLayout("values", 0, 32));
+
+        Assert.Null(model.Find<StructDeclaration>("flexible")!.NativeLayout);
+        Assert.Null(model.Find<StructDeclaration>("bit_fields")!.NativeLayout);
+        Assert.Null(model.Find<StructDeclaration>("incomplete")!.NativeLayout);
+        Assert.DoesNotContain(model.Metadata.Keys, key => key.StartsWith("abi.aggregate.verified.", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PreviewsInc119LayoutWithoutAdmittingCustomByValueCalls(bool allowPartial)

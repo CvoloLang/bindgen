@@ -19,6 +19,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly Dictionary<string, JsonElement> _recordNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _recordSpellings = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _layoutProbeRecords = new(StringComparer.Ordinal);
     private readonly HashSet<string> _nonDefaultFunctions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
@@ -65,6 +66,11 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         ProcessTopLevel(children, model, isCpp);
         var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model), diagnostics);
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
+        if (_previewLayout)
+        {
+            resolved = await NativeRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _layoutProbeRecords, diagnostics, cancellationToken);
+        }
+
         if (!isCpp)
         {
             await AggregateAbiVerifier.VerifyAsync(resolved, request, _recordSpellings, _nonDefaultFunctions, diagnostics, cancellationToken);
@@ -448,6 +454,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         var anonymousIndex = 0;
         var usedFieldNames = new HashSet<string>(StringComparer.Ordinal);
         var hasUnsupportedLayout = false;
+        var hasUnresolvedPacking = false;
         var isPacked = false;
         int? explicitAlignment = null;
 
@@ -476,7 +483,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 {
                     // Clang's JSON AST does not expose the effective packing value.
                     // Keep the record opaque rather than guessing its field offsets.
-                    hasUnsupportedLayout = true;
+                    // Its actual native layout can still be measured.
+                    hasUnresolvedPacking = true;
                     continue;
                 }
                 if (childKind == "AlignedAttr")
@@ -558,6 +566,19 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             }
         }
 
+        var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
+        // Only probe records with a complete, directly nameable member list.
+        // Synthetic nested tags, promoted anonymous fields and bitfields need
+        // a different native designator strategy.
+        if (_previewLayout && complete && !hasUnsupportedLayout &&
+            !_syntheticRecordNames.Contains(name!) && fields.Count > 0 &&
+            fields.All(field => !field.IsAnonymous))
+        {
+            _layoutProbeRecords.Add(name!);
+        }
+
+        hasUnsupportedLayout |= hasUnresolvedPacking;
+
         // The default path keeps the safe alpha fallback. Only the explicit
         // source preview permits record-wide attributes without SDK proof.
         // Other unsupported layout constructs remain opaque in either mode.
@@ -570,25 +591,24 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             hasUnsupportedLayout = true;
         }
 
-        var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
         var opaque = !complete || hasUnsupportedLayout;
         if (hasUnsupportedLayout)
             diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
                 $"Native {tag} '{name}' contains layout constructs not representable by bindgen v0.1; it will be treated as opaque for pointer uses.", GetLocation(node));
 
+        if (complete)
+        {
+            var tagName = GetString(node, "name");
+            // Synthetic names are not native C type spellings and must
+            // never be used in a native layout or by-value ABI probe.
+            if (!string.IsNullOrWhiteSpace(tagName))
+                _recordSpellings[name!] = $"{tag} {tagName}";
+            else if (!_syntheticRecordNames.Contains(name!))
+                _recordSpellings[name!] = name!;
+        }
+
         if (tag == "struct")
         {
-            if (complete)
-            {
-                var tagName = GetString(node, "name");
-                // Synthetic names are not native C type spellings and must
-                // never be used in a by-value ABI probe.
-                if (!string.IsNullOrWhiteSpace(tagName))
-                    _recordSpellings[name!] = $"struct {tagName}";
-                else if (!_syntheticRecordNames.Contains(name!))
-                    _recordSpellings[name!] = name!;
-            }
-
             model.Add(new StructDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
             {
                 Documentation = ExtractDocumentation(node),
