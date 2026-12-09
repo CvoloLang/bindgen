@@ -17,7 +17,7 @@ uint BufferUsage()
 
 uint RequiredQueueFlags()
 {
-    return 0;
+    return 0U;
 }
 
 unsafe int CheckMappedBytes(void* device, void* queue, void* buffer, void* memory)
