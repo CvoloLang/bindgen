@@ -1,0 +1,64 @@
+/// <summary>
+/// Feature: image transfer clear and readback without a render pass.
+/// </summary>
+using Vulkan;
+
+unsafe int RecordImageCommands(void* device, void* queue, void* pool, void* buffer, void* image, void* view)
+{
+    void* noNext = null;
+    VkCommandBufferAllocateInfo allocation(SType: VkStructureType.VkStructureTypeCommandBufferAllocateInfo, PNext: noNext, CommandPool: pool, Level: VkCommandBufferLevel.VkCommandBufferLevelPrimary, CommandBufferCount: 1U);
+    var nint commandAddress = 0;
+    if (AllocateCommandBuffers(device, &allocation, &commandAddress) != VkResult.VkSuccess || commandAddress == 0)
+    {
+        return 38;
+    }
+
+    void* command = (void*)commandAddress;
+    VkCommandBufferInheritanceInfo* noInheritance = null;
+    VkCommandBufferBeginInfo begin(SType: VkStructureType.VkStructureTypeCommandBufferBeginInfo, PNext: noNext, Flags: CommandBufferUsageOneTimeSubmitBit, PInheritanceInfo: noInheritance);
+    if (BeginCommandBuffer(command, &begin) != VkResult.VkSuccess)
+    {
+        return 42;
+    }
+
+    VkImageSubresourceRange range(AspectMask: ImageAspectColorBit, BaseMipLevel: 0U, LevelCount: 1U, BaseArrayLayer: 0U, LayerCount: 1U);
+    VkImageMemoryBarrier toDestination(SType: VkStructureType.VkStructureTypeImageMemoryBarrier, PNext: noNext, SrcAccessMask: 0U, DstAccessMask: AccessTransferWriteBit, OldLayout: VkImageLayout.VkImageLayoutUndefined, NewLayout: VkImageLayout.VkImageLayoutTransferDstOptimal, SrcQueueFamilyIndex: 0U, DstQueueFamilyIndex: 0U, Image: image, SubresourceRange: range);
+    CmdPipelineBarrier(command, PipelineStageTopOfPipeBit, PipelineStageTransferBit, 0U, 0U, null, 0U, null, 1U, &toDestination);
+
+    float[4] rgba = { 1.0f, 0.0f, 0.0f, 1.0f };
+    VkClearColorValue color = VkClearColorValue { Float32: rgba };
+    CmdClearColorImage(command, image, VkImageLayout.VkImageLayoutTransferDstOptimal, &color, 1U, &range);
+
+    VkImageMemoryBarrier toSource(SType: VkStructureType.VkStructureTypeImageMemoryBarrier, PNext: noNext, SrcAccessMask: AccessTransferWriteBit, DstAccessMask: AccessTransferReadBit, OldLayout: VkImageLayout.VkImageLayoutTransferDstOptimal, NewLayout: VkImageLayout.VkImageLayoutTransferSrcOptimal, SrcQueueFamilyIndex: 0U, DstQueueFamilyIndex: 0U, Image: image, SubresourceRange: range);
+    CmdPipelineBarrier(command, PipelineStageTransferBit, PipelineStageTransferBit, 0U, 0U, null, 0U, null, 1U, &toSource);
+
+    VkImageSubresourceLayers layers(AspectMask: ImageAspectColorBit, MipLevel: 0U, BaseArrayLayer: 0U, LayerCount: 1U);
+    VkOffset3D offset(X: 0, Y: 0, Z: 0);
+    VkExtent3D extent(Width: 1U, Height: 1U, Depth: 1U);
+    VkBufferImageCopy region(BufferOffset: 0UL, BufferRowLength: 0U, BufferImageHeight: 0U, ImageSubresource: layers, ImageOffset: offset, ImageExtent: extent);
+    CmdCopyImageToBuffer(command, image, VkImageLayout.VkImageLayoutTransferSrcOptimal, buffer, 1U, &region);
+
+    VkMemoryBarrier toHost(SType: VkStructureType.VkStructureTypeMemoryBarrier, PNext: noNext, SrcAccessMask: AccessTransferWriteBit, DstAccessMask: AccessHostReadBit);
+    CmdPipelineBarrier(command, PipelineStageTransferBit, PipelineStageHostBit, 0U, 1U, &toHost, 0U, null, 0U, null);
+    if (EndCommandBuffer(command) != VkResult.VkSuccess)
+    {
+        return 43;
+    }
+
+    nint* commandAddresses = &commandAddress;
+    nint* noSemaphores = null;
+    uint* noStageMasks = null;
+    VkSubmitInfo submit(SType: VkStructureType.VkStructureTypeSubmitInfo, PNext: noNext, WaitSemaphoreCount: 0U, PWaitSemaphores: noSemaphores, PWaitDstStageMask: noStageMasks, CommandBufferCount: 1U, PCommandBuffers: commandAddresses, SignalSemaphoreCount: 0U, PSignalSemaphores: noSemaphores);
+    if (QueueSubmit(queue, 1U, &submit, null) != VkResult.VkSuccess)
+    {
+        return 44;
+    }
+
+    if (QueueWaitIdle(queue) != VkResult.VkSuccess)
+    {
+        return 45;
+    }
+
+    FreeCommandBuffers(device, pool, 1U, &commandAddress);
+    return 0;
+}

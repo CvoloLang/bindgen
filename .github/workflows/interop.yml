@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -152,6 +152,9 @@ jobs:
       - name: Install Vulkan loader and software ICD
         if: startsWith(matrix.case, 'vulkan')
         run: sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
+      - name: Install GLSL compiler
+        if: matrix.case == 'vulkan-renderpass'
+        run: sudo apt-get install -y glslang-tools
       - name: Compile Vulkan bootstrap bindings
         if: startsWith(matrix.case, 'vulkan')
         shell: bash
@@ -163,6 +166,7 @@ jobs:
             vulkan-buffer) profile=buffer; fixture=VulkanBuffer ;;
             vulkan-commands) profile=commands; fixture=VulkanBuffer ;;
             vulkan-images) profile=images; fixture=VulkanBuffer ;;
+            vulkan-renderpass) profile=renderpass; fixture=VulkanBuffer ;;
             *) exit 1 ;;
           esac
           work="$RUNNER_TEMP/vulkan-interop"
@@ -175,7 +179,33 @@ jobs:
           case "$profile" in
             buffer) cp tests/fixtures/interop/VulkanBufferMapping.cvl "$work/app/" ;;
             commands) cp tests/fixtures/interop/VulkanCommands.cvl "$work/app/" ;;
-            images) cp tests/fixtures/interop/VulkanImages.cvl "$work/app/" ;;
+            images) cp tests/fixtures/interop/VulkanImages.cvl tests/fixtures/interop/VulkanImageClear.cvl "$work/app/" ;;
+            renderpass)
+              cp tests/fixtures/interop/VulkanImages.cvl tests/fixtures/interop/VulkanRenderPass.cvl "$work/app/"
+              glslangValidator -V --target-env vulkan1.0 -S vert tests/fixtures/interop/triangle.vert -o "$work/triangle.spv"
+              python3 - "$work/triangle.spv" "$work/app/Shader.cvl" <<'PY'
+          import pathlib
+          import struct
+          import sys
+          code = pathlib.Path(sys.argv[1]).read_bytes()
+          words = struct.unpack(f"<{len(code) // 4}I", code)
+          assert words[0] == 0x07230203
+          values = ", ".join(f"0x{word:08x}U" for word in words)
+          pathlib.Path(sys.argv[2]).write_text(
+              "using Vulkan;\n\n"
+              "unsafe int CheckShaderModule(void* device)\n{\n"
+              f"    uint[{len(words)}] words = {{ {values} }};\n"
+              "    void* noNext = null;\n"
+              "    uint* code = &words[0];\n"
+              f"    VkShaderModuleCreateInfo info(SType: VkStructureType.VkStructureTypeShaderModuleCreateInfo, PNext: noNext, Flags: 0U, CodeSize: (nuint){len(code)}, PCode: code);\n"
+              "    var nint address = 0;\n"
+              "    if (CreateShaderModule(device, &info, null, &address) != VkResult.VkSuccess || address == 0)\n"
+              "    {\n        return 50;\n    }\n"
+              "    DestroyShaderModule(device, (void*)address, null);\n"
+              "    return 0;\n}\n", encoding="utf-8")
+          PY
+              ;;
+
           esac
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release

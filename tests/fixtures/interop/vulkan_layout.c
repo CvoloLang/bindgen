@@ -41,6 +41,13 @@ _Static_assert(sizeof(VkClearColorValue) == 16, "VkClearColorValue layout");
 _Static_assert(_Alignof(VkClearColorValue) == 4, "VkClearColorValue alignment");
 _Static_assert(sizeof(VkSampleCountFlagBits) == 4, "VkSampleCountFlagBits storage");
 
+_Static_assert(sizeof(VkShaderModuleCreateInfo) == 40, "Shader module layout");
+_Static_assert(sizeof(VkRenderPassCreateInfo) == 64, "Render pass layout");
+_Static_assert(sizeof(VkFramebufferCreateInfo) == 64, "Framebuffer layout");
+_Static_assert(sizeof(VkRenderPassBeginInfo) == 64, "Render pass begin layout");
+_Static_assert(sizeof(VkSubpassDescription) == 72, "Subpass layout");
+_Static_assert(sizeof(VkClearValue) == 16, "Clear value union layout");
+
 int main(void)
 {
     uint32_t extensions = 0;

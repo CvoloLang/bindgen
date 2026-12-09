@@ -1,0 +1,122 @@
+/// <summary>
+/// Feature: generated Vulkan bindings create a SPIR-V shader module and a
+/// render pass, clear a framebuffer attachment and copy its pixel to the host.
+/// </summary>
+using Vulkan;
+
+unsafe int RecordImageCommands(void* device, void* queue, void* pool, void* buffer, void* image, void* view)
+{
+    if (sizeof<VkShaderModuleCreateInfo>() != 40 || sizeof<VkRenderPassCreateInfo>() != 64 ||
+        sizeof<VkFramebufferCreateInfo>() != 64 || sizeof<VkRenderPassBeginInfo>() != 64 ||
+        sizeof<VkClearValue>() != 16 || sizeof<VkSubpassDescription>() != 72)
+    {
+        return 49;
+    }
+
+    val shaderResult = CheckShaderModule(device);
+    if (shaderResult != 0)
+        return shaderResult;
+
+    void* noNext = null;
+    VkAttachmentDescription attachment(Flags: 0U, Format: VkFormat.VkFormatR8g8b8a8Unorm, Samples: VkSampleCountFlagBits.VkSampleCount1Bit, LoadOp: VkAttachmentLoadOp.VkAttachmentLoadOpClear, StoreOp: VkAttachmentStoreOp.VkAttachmentStoreOpStore, StencilLoadOp: VkAttachmentLoadOp.VkAttachmentLoadOpDontCare, StencilStoreOp: VkAttachmentStoreOp.VkAttachmentStoreOpDontCare, InitialLayout: VkImageLayout.VkImageLayoutUndefined, FinalLayout: VkImageLayout.VkImageLayoutTransferSrcOptimal);
+    VkAttachmentReference colorReference(Attachment: 0U, Layout: VkImageLayout.VkImageLayoutColorAttachmentOptimal);
+    VkAttachmentReference* colorAddress = &colorReference;
+    VkAttachmentReference* noReference = null;
+    uint* noPreserve = null;
+    VkSubpassDescription subpass(Flags: 0U, PipelineBindPoint: VkPipelineBindPoint.VkPipelineBindPointGraphics, InputAttachmentCount: 0U, PInputAttachments: noReference, ColorAttachmentCount: 1U, PColorAttachments: colorAddress, PResolveAttachments: noReference, PDepthStencilAttachment: noReference, PreserveAttachmentCount: 0U, PPreserveAttachments: noPreserve);
+    // VK_SUBPASS_EXTERNAL is UINT32_MAX. Make the attachment writes and
+    // final layout transition available to the following transfer command.
+    VkSubpassDependency dependency(SrcSubpass: 0U, DstSubpass: 0xffffffffU, SrcStageMask: PipelineStageColorAttachmentOutputBit, DstStageMask: PipelineStageTransferBit, SrcAccessMask: AccessColorAttachmentWriteBit, DstAccessMask: AccessTransferReadBit, DependencyFlags: 0U);
+    VkAttachmentDescription* attachmentAddress = &attachment;
+    VkSubpassDescription* subpassAddress = &subpass;
+    VkSubpassDependency* dependencyAddress = &dependency;
+    VkRenderPassCreateInfo info(SType: VkStructureType.VkStructureTypeRenderPassCreateInfo, PNext: noNext, Flags: 0U, AttachmentCount: 1U, PAttachments: attachmentAddress, SubpassCount: 1U, PSubpasses: subpassAddress, DependencyCount: 1U, PDependencies: dependencyAddress);
+    var nint passAddress = 0;
+    if (CreateRenderPass(device, &info, null, &passAddress) != VkResult.VkSuccess || passAddress == 0)
+    {
+        return 51;
+    }
+
+    void* renderPass = (void*)passAddress;
+    val result = CreateAndRenderFramebuffer(device, queue, pool, buffer, image, view, renderPass);
+    DestroyRenderPass(device, renderPass, null);
+    return result;
+}
+
+unsafe int CreateAndRenderFramebuffer(void* device, void* queue, void* pool, void* buffer, void* image, void* view, void* renderPass)
+{
+    void* noNext = null;
+    nint viewAddress = (nint)view;
+    nint* attachments = &viewAddress;
+    VkFramebufferCreateInfo info(SType: VkStructureType.VkStructureTypeFramebufferCreateInfo, PNext: noNext, Flags: 0U, RenderPass: renderPass, AttachmentCount: 1U, PAttachments: attachments, Width: 1U, Height: 1U, Layers: 1U);
+    var nint framebufferAddress = 0;
+    if (CreateFramebuffer(device, &info, null, &framebufferAddress) != VkResult.VkSuccess || framebufferAddress == 0)
+    {
+        return 52;
+    }
+
+    void* framebuffer = (void*)framebufferAddress;
+    val result = RecordRenderPass(device, queue, pool, buffer, image, renderPass, framebuffer);
+    DestroyFramebuffer(device, framebuffer, null);
+    return result;
+}
+
+unsafe int RecordRenderPass(void* device, void* queue, void* pool, void* buffer, void* image, void* renderPass, void* framebuffer)
+{
+    void* noNext = null;
+    VkCommandBufferAllocateInfo allocation(SType: VkStructureType.VkStructureTypeCommandBufferAllocateInfo, PNext: noNext, CommandPool: pool, Level: VkCommandBufferLevel.VkCommandBufferLevelPrimary, CommandBufferCount: 1U);
+    var nint commandAddress = 0;
+    if (AllocateCommandBuffers(device, &allocation, &commandAddress) != VkResult.VkSuccess || commandAddress == 0)
+    {
+        return 38;
+    }
+
+    void* command = (void*)commandAddress;
+    VkCommandBufferInheritanceInfo* noInheritance = null;
+    VkCommandBufferBeginInfo begin(SType: VkStructureType.VkStructureTypeCommandBufferBeginInfo, PNext: noNext, Flags: CommandBufferUsageOneTimeSubmitBit, PInheritanceInfo: noInheritance);
+    if (BeginCommandBuffer(command, &begin) != VkResult.VkSuccess)
+    {
+        return 42;
+    }
+
+    float[4] rgba = { 1.0f, 0.0f, 0.0f, 1.0f };
+    VkClearColorValue color = VkClearColorValue { Float32: rgba };
+    VkClearValue clear = VkClearValue { Color: color };
+    VkOffset2D origin(X: 0, Y: 0);
+    VkExtent2D areaSize(Width: 1U, Height: 1U);
+    VkRect2D area(Offset: origin, Extent: areaSize);
+    VkClearValue* clearAddress = &clear;
+    VkRenderPassBeginInfo renderInfo(SType: VkStructureType.VkStructureTypeRenderPassBeginInfo, PNext: noNext, RenderPass: renderPass, Framebuffer: framebuffer, RenderArea: area, ClearValueCount: 1U, PClearValues: clearAddress);
+    CmdBeginRenderPass(command, &renderInfo, VkSubpassContents.VkSubpassContentsInline);
+    CmdEndRenderPass(command);
+
+    VkImageSubresourceLayers layers(AspectMask: ImageAspectColorBit, MipLevel: 0U, BaseArrayLayer: 0U, LayerCount: 1U);
+    VkOffset3D offset(X: 0, Y: 0, Z: 0);
+    VkExtent3D extent(Width: 1U, Height: 1U, Depth: 1U);
+    VkBufferImageCopy region(BufferOffset: 0UL, BufferRowLength: 0U, BufferImageHeight: 0U, ImageSubresource: layers, ImageOffset: offset, ImageExtent: extent);
+    CmdCopyImageToBuffer(command, image, VkImageLayout.VkImageLayoutTransferSrcOptimal, buffer, 1U, &region);
+
+    VkMemoryBarrier toHost(SType: VkStructureType.VkStructureTypeMemoryBarrier, PNext: noNext, SrcAccessMask: AccessTransferWriteBit, DstAccessMask: AccessHostReadBit);
+    CmdPipelineBarrier(command, PipelineStageTransferBit, PipelineStageHostBit, 0U, 1U, &toHost, 0U, null, 0U, null);
+    if (EndCommandBuffer(command) != VkResult.VkSuccess)
+    {
+        return 43;
+    }
+
+    nint* commandAddresses = &commandAddress;
+    nint* noSemaphores = null;
+    uint* noStageMasks = null;
+    VkSubmitInfo submit(SType: VkStructureType.VkStructureTypeSubmitInfo, PNext: noNext, WaitSemaphoreCount: 0U, PWaitSemaphores: noSemaphores, PWaitDstStageMask: noStageMasks, CommandBufferCount: 1U, PCommandBuffers: commandAddresses, SignalSemaphoreCount: 0U, PSignalSemaphores: noSemaphores);
+    if (QueueSubmit(queue, 1U, &submit, null) != VkResult.VkSuccess)
+    {
+        return 44;
+    }
+
+    if (QueueWaitIdle(queue) != VkResult.VkSuccess)
+    {
+        return 45;
+    }
+
+    FreeCommandBuffers(device, pool, 1U, &commandAddress);
+    return 0;
+}
