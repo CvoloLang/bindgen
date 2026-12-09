@@ -84,6 +84,44 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task PreservesNestedArrayAndPointerTypes()
+    {
+        var result = await GenerateAsync("Types", "array_declarators.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var fields = model.Find<StructDeclaration>("array_fields")!;
+        Assert.False(fields.IsOpaque);
+        Assert.Equal(new ArrayType(new ArrayType(integer, 3), 2), fields.Fields[0].Type);
+        Assert.Equal(new ArrayType(new ArrayType(new ArrayType(integer, 4), 3), 2), fields.Fields[1].Type);
+        Assert.Equal(new ArrayType(new PointerType(integer), 5), fields.Fields[2].Type);
+        Assert.Equal(new PointerType(new ArrayType(integer, 4)), fields.Fields[3].Type);
+
+        Assert.Equal(new PointerType(new ArrayType(integer, 3)),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_matrix")!.Parameters).Type);
+        Assert.Equal(new PointerType(new ArrayType(integer, 4)),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_row")!.Parameters).Type);
+        Assert.Equal(new PointerType(new ArrayType(integer, 4), IsConst: true),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_const_row")!.Parameters).Type);
+        Assert.Equal(new PointerType(new PointerType(new ArrayType(integer, 4))),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_row_address")!.Parameters).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("int[3][2] Matrix;", types);
+        Assert.Contains("int[4][3][2] Volume;", types);
+        Assert.Contains("int*[5] Addresses;", types);
+        Assert.Contains("int[4]* Row;", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ConsumeMatrix(int[3]* values)", native);
+        Assert.Contains("ConsumeRow(int[4]* row)", native);
+        Assert.Contains("ConsumeConstRow(int[4]* row)", native);
+        Assert.Contains("ConsumeRowAddress(nint* row)", native);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased);
+    }
+
+    [Fact]
     public async Task ConvertsTypedefChains()
     {
         var result = await GenerateAsync("Types", "aliases.h");

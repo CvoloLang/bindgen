@@ -32,6 +32,27 @@ internal static partial class CTypeSpellingParser
             text = match.Groups["base"].Value.Trim();
         }
 
+        // In a parenthesized pointer-to-array declarator, the pointer wraps
+        // the array rather than becoming its element type.
+        var arrayPointer = ArrayPointerRegex().Match(text);
+        if (arrayMatches.Count > 0 && arrayPointer.Success)
+        {
+            var element = arrayPointer.Groups["element"].Value;
+            BindingType arrayType = Parse(element);
+            foreach (var length in arrayMatches)
+            {
+                arrayType = new ArrayType(arrayType, length);
+            }
+
+            var depth = arrayPointer.Groups["pointers"].Value.Count(c => c == '*');
+            for (var i = 0; i < depth; i++)
+            {
+                arrayType = new PointerType(arrayType, i == 0 && !element.Contains('*') && ContainsWord(element, "const"));
+            }
+
+            return arrayType;
+        }
+
         var pointerDepth = text.Count(c => c == '*');
         var isConst = ContainsWord(text, "const");
         text = text.Replace("*", " ", StringComparison.Ordinal);
@@ -46,8 +67,12 @@ internal static partial class CTypeSpellingParser
         for (var i = 0; i < pointerDepth; i++)
             type = new PointerType(type, isConst && i == 0);
 
-        foreach (var length in arrayMatches.AsEnumerable().Reverse())
+        // Array suffixes were removed from right to left. Apply them in
+        // that same order so int[2][3] is two arrays of three integers.
+        foreach (var length in arrayMatches)
+        {
             type = new ArrayType(type, length);
+        }
 
         return type;
     }
@@ -183,6 +208,9 @@ internal static partial class CTypeSpellingParser
 
     [GeneratedRegex(@"^(?<base>.+?)\s*\[\s*(?<length>\d*)\s*\]$")]
     private static partial Regex ArrayRegex();
+
+    [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*)+)\)$")]
+    private static partial Regex ArrayPointerRegex();
 
     [GeneratedRegex(@"__attribute__\s*\(\(.*?\)\)")]
     private static partial Regex AttributeRegex();
