@@ -583,6 +583,13 @@ public sealed partial class CvoloPackageEmitter
     private static string InferConstantType(ConstantDeclaration constant, IReadOnlyDictionary<string, ConstantDeclaration> byName, HashSet<string> active)
     {
         if (!active.Add(constant.NativeName)) return "int";
+        var value = constant.Value.Trim();
+        if (value.StartsWith('"'))
+            return "string";
+
+        if (value.StartsWith('\''))
+            return "char";
+
         var symbolic = IdentifierRegex().Matches(constant.Value)
             .Select(m => m.Value)
             .Where(name => byName.ContainsKey(name) && name != constant.NativeName)
@@ -612,9 +619,6 @@ public sealed partial class CvoloPackageEmitter
             };
         }
 
-        var value = constant.Value.Trim();
-        if (value.StartsWith('"')) return "string";
-        if (value.StartsWith('\'')) return "char";
         // Detect hexadecimal integer literals BEFORE checking F/f floating suffixes.
         // In 0x0002000F the final 'F' is a hexadecimal digit, not a float suffix.
         // We also preserve explicitly wide/unsigned integer suffixes.
@@ -625,6 +629,7 @@ public sealed partial class CvoloPackageEmitter
             {
                 if (value.EndsWith("UL", StringComparison.OrdinalIgnoreCase) ||
                     value.EndsWith("ULL", StringComparison.OrdinalIgnoreCase) ||
+                    value.EndsWith("LLU", StringComparison.OrdinalIgnoreCase) ||
                     parsed > uint.MaxValue)
                     return "ulong";
                 if (value.EndsWith('L') || value.EndsWith('l'))
@@ -632,7 +637,9 @@ public sealed partial class CvoloPackageEmitter
                 return "uint";
             }
         }
-        if (value.EndsWith("UL", StringComparison.OrdinalIgnoreCase) || value.EndsWith("ULL", StringComparison.OrdinalIgnoreCase)) return "ulong";
+        if (value.EndsWith("UL", StringComparison.OrdinalIgnoreCase) || value.EndsWith("ULL", StringComparison.OrdinalIgnoreCase) ||
+            value.EndsWith("LLU", StringComparison.OrdinalIgnoreCase))
+            return "ulong";
         if (value.EndsWith('L') || value.EndsWith('l')) return "long";
         if (value.EndsWith('F') || value.EndsWith('f')) return "float";
         if (Regex.IsMatch(value, @"^[+-]?(?:[0-9]+\.[0-9]*|[0-9]+[eE][+-]?[0-9]+)")) return "double";

@@ -92,10 +92,19 @@ internal static class NativeConstantResolver
         finally { active.Remove(name); }
     }
 
+    /// <summary>
+    /// Translates integer literal suffixes without modifying identifiers or
+    /// quoted text. Other expressions remain the resolver's responsibility.
+    /// </summary>
     private static string Normalize(string literal)
-        => literal.Replace("ULL", "UL", StringComparison.OrdinalIgnoreCase)
-            .Replace("LLU", "UL", StringComparison.OrdinalIgnoreCase)
-            .Replace("LL", "L", StringComparison.OrdinalIgnoreCase);
+    {
+        var match = Regex.Match(literal, @"^(?<number>[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+))(?<suffix>ULL|LLU|LL)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!match.Success)
+            return literal;
+
+        var suffix = match.Groups["suffix"].Value.Contains("U", StringComparison.OrdinalIgnoreCase) ? "UL" : "L";
+        return match.Groups["number"].Value + suffix;
+    }
 
     /// <summary>Minimal integer-only C preprocessor constant-expression evaluator.</summary>
     private sealed class IntegerExpression

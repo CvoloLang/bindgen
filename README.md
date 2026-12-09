@@ -67,6 +67,8 @@ Run all xUnit tests (including real-Clang regression tests; Clang must be on PAT
 dotnet test Cvolo.Bindgen.slnx -c Release
 ```
 
+New Clang regression inputs live in `tests/fixtures/clang/<feature>/` as standalone headers, with a brief feature comment. The test project copies these fixtures to its output directory; xUnit tests locate them relative to `AppContext.BaseDirectory` and assert the generated model and output.
+
 ### Upstream integration checks
 
 The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, miniaudio and the Khronos OpenGL and Vulkan registries into the runner's temporary directory. It checks generation independently for each library. Miniaudio currently uses partial generation; the other inputs use strict mode. These checks do not compile or execute the generated Cvolo bindings.

@@ -61,7 +61,7 @@ internal static partial class MacroCollector
         foreach (var name in values.Keys.Except(valid))
             diagnostics.Warning(DiagnosticIds.UnsupportedMacro, $"Macro '{name}' skipped (not an integer/string constant or references an unsupported macro).");
         return values.Where(pair => valid.Contains(pair.Key))
-            .Select(pair => new ConstantDeclaration(pair.Key, Normalize(pair.Value))
+            .Select(pair => new ConstantDeclaration(pair.Key, pair.Value)
             {
                 Documentation = sourceDocs.GetValueOrDefault(pair.Key)
             }).ToArray();
@@ -203,15 +203,6 @@ internal static partial class MacroCollector
         if (value.StartsWith('"') && value.EndsWith('"')) return [];
         var withoutNumbers = NumericLiteralRegex().Replace(value, " ");
         return IdentifierTokenRegex().Matches(withoutNumbers).Select(m => m.Value);
-    }
-
-    private static string Normalize(string value)
-    {
-        var result = value.Trim();
-        result = result.Replace("ULL", "UL", StringComparison.OrdinalIgnoreCase)
-            .Replace("LLU", "UL", StringComparison.OrdinalIgnoreCase)
-            .Replace("LL", "L", StringComparison.OrdinalIgnoreCase);
-        return result;
     }
 
     [GeneratedRegex(@"^#define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?<value>.+)$")]
