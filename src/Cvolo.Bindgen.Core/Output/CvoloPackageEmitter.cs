@@ -315,7 +315,21 @@ public sealed partial class CvoloPackageEmitter
                     $"Constant '{constant.NativeName}' skipped: {error}", constant.Location);
                 continue;
             }
-            writer.Line($"public global {type} {profile.Naming.Constant(constant)} = {value};");
+            var name = profile.Naming.Constant(constant);
+            if (type == "string")
+            {
+                // The alpha SDK cannot initialize string globals with a
+                // literal (CVL2405). Return the text through a function
+                // rather than inventing native storage or a mutable global.
+                writer.Line($"public string {name}()");
+                writer.Line("{");
+                writer.Line($"    return {value};");
+                writer.Line("}");
+            }
+            else
+            {
+                writer.Line($"public global {type} {name} = {value};");
+            }
             writer.Line();
         }
 
@@ -443,6 +457,9 @@ public sealed partial class CvoloPackageEmitter
             var requiresUnsafe = hasEnumReturn || hasEnumArguments ||
                 profile.Safety.RequiresUnsafe(function, ret, mappedParameters.Select(x => x.Type).ToArray());
 
+            // Native calls require the existing unsafe-body contract even
+            // for scalar signatures. The alpha's syntax-only scanner can
+            // report CVL1001 because it does not recognize native calls.
             if (!requiresUnsafe)
                 writer.Line("[UnsafeBody]");
 

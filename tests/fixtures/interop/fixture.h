@@ -1,6 +1,11 @@
 #ifndef BINDGEN_INTEROP_FIXTURE_H
 #define BINDGEN_INTEROP_FIXTURE_H
 
+#define FIXTURE_TEXT "Bind" "gen"
+#define FIXTURE_TEXT_ALIAS FIXTURE_TEXT
+#define FIXTURE_EMPTY_TEXT ""
+#define FIXTURE_ESCAPED_TEXT "A\nB"
+
 typedef int (*fixture_transform)(int value);
 
 extern const int fixture_version;

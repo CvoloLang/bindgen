@@ -84,5 +84,39 @@ int Main()
         return 11;
     }
 
+    // The alpha SDK does not guarantee content equality for strings
+    // stored in different literals. Check the bytes of the returned text.
+    string text = FixtureText();
+    char* bytes = (char*)text;
+    if ((int)bytes[0] != 66 || (int)bytes[1] != 105 ||
+        (int)bytes[2] != 110 || (int)bytes[3] != 100 ||
+        (int)bytes[4] != 103 || (int)bytes[5] != 101 ||
+        (int)bytes[6] != 110 || (int)bytes[7] != 0)
+    {
+        return 12;
+    }
+
+    string aliasText = FixtureTextAlias();
+    char* aliasBytes = (char*)aliasText;
+    if ((int)aliasBytes[0] != 66 || (int)aliasBytes[6] != 110 || (int)aliasBytes[7] != 0)
+    {
+        return 13;
+    }
+
+    string emptyText = FixtureEmptyText();
+    char* emptyBytes = (char*)emptyText;
+    if ((int)emptyBytes[0] != 0)
+    {
+        return 14;
+    }
+
+    string escapedText = FixtureEscapedText();
+    char* escapedBytes = (char*)escapedText;
+    if ((int)escapedBytes[0] != 65 || (int)escapedBytes[1] != 10 ||
+        (int)escapedBytes[2] != 66 || (int)escapedBytes[3] != 0)
+    {
+        return 15;
+    }
+
     return 0;
 }

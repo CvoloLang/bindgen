@@ -55,7 +55,9 @@ public sealed class MacroTests
             Assert.Contains($"public global {type} {name} = {literal};", constants);
         }
 
-        Assert.Contains("public global string LocalText = \"included text\";", constants);
+        Assert.Contains("public string LocalText()", constants);
+        Assert.Contains("    return \"included text\";", constants);
+        Assert.DoesNotContain("public global string LocalText", constants);
         Assert.Equal("UINT64_C(0xffff)", result.Model.Constants.Single(item => item.NativeName == "LOCAL_UINT64").Value);
         Assert.All(result.Model.Constants, item => Assert.StartsWith("LOCAL_", item.NativeName));
         Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
@@ -178,7 +180,9 @@ public sealed class MacroTests
             Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
             Assert.Null(constant.Type);
             Assert.Equal(literal, constant.EvaluatedValue);
-            Assert.Contains($"public global string {name} = {literal};", constants);
+            Assert.Contains($"public string {name}()", constants);
+            Assert.Contains($"    return {literal};", constants);
+            Assert.DoesNotContain($"public global string {name}", constants);
         }
 
         Assert.Equal("PREFIX \", \" \"world\"", result.Model.Constants.Single(item => item.NativeName == "CONCAT").Value);
@@ -240,7 +244,9 @@ public sealed class MacroTests
 
         Assert.Equal("'A'", result.Model.Constants.Single(item => item.NativeName == "LETTER").Value);
         Assert.Contains("public global double CharFloat = 65.5;", constants);
-        Assert.Contains("public global string QuotedText = \"it's 'A'\";", constants);
+        Assert.Contains("public string QuotedText()", constants);
+        Assert.Contains("    return \"it's 'A'\";", constants);
+        Assert.DoesNotContain("public global string QuotedText", constants);
         foreach (var name in new[] { "MULTI_CHAR", "FOUR_CHAR", "WIDE_CHAR", "BAD_ESCAPE" })
         {
             Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
@@ -301,7 +307,9 @@ public sealed class MacroTests
 
         Assert.Equal("0x1.2p-3f", result.Model.Constants.Single(item => item.NativeName == "HEX_FLOAT").Value);
         Assert.Contains("public global int IntegerHex = 0x1e3;", constants);
-        Assert.Contains("public global string TextAlias = \"1e3\";", constants);
+        Assert.Contains("public string TextAlias()", constants);
+        Assert.Contains("    return \"1e3\";", constants);
+        Assert.DoesNotContain("public global string TextAlias", constants);
         foreach (var name in new[] { "LONG_DOUBLE", "INFINITY_VALUE", "OVERFLOW_VALUE", "FLOAT_COMPARISON" })
         {
             Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
@@ -406,7 +414,9 @@ public sealed class MacroTests
         Assert.Contains("public global int Mixed = 0;", constants);
         Assert.Contains("public global int Continued = 3;", constants);
         Assert.Contains("public global int ValidAfter = 12;", constants);
-        Assert.Contains("public global string TextAlias = \"value\";", constants);
+        Assert.Contains("public string TextAlias()", constants);
+        Assert.Contains("    return \"value\";", constants);
+        Assert.DoesNotContain("public global string TextAlias", constants);
 
         foreach (var name in new[] { "OVERFLOW", "BAD_SHIFT", "BAD_DIVISION", "BAD_ALIAS" })
         {
@@ -444,10 +454,18 @@ public sealed class MacroTests
         Assert.Contains("public global ulong ReverseSuffix = 43UL;", constants);
         Assert.Contains("public global ulong HexSuffix = 0x2aUL;", constants);
         Assert.Contains("public global long SignedSuffix = 44L;", constants);
-        Assert.Contains("public global string FullText = \"FULL_VALUE\";", constants);
-        Assert.Contains("public global string NullText = \"NULL\";", constants);
-        Assert.Contains("public global string TextAlias = \"FULL_VALUE\";", constants);
-        Assert.Contains("public global string SuffixText = \"FULL_VALUE + 42ULL\";", constants);
+        Assert.Contains("public string FullText()", constants);
+        Assert.Contains("    return \"FULL_VALUE\";", constants);
+        Assert.DoesNotContain("public global string FullText", constants);
+        Assert.Contains("public string NullText()", constants);
+        Assert.Contains("    return \"NULL\";", constants);
+        Assert.DoesNotContain("public global string NullText", constants);
+        Assert.Contains("public string TextAlias()", constants);
+        Assert.Contains("    return \"FULL_VALUE\";", constants);
+        Assert.DoesNotContain("public global string TextAlias", constants);
+        Assert.Contains("public string SuffixText()", constants);
+        Assert.Contains("    return \"FULL_VALUE + 42ULL\";", constants);
+        Assert.DoesNotContain("public global string SuffixText", constants);
     }
 
     [Theory]
