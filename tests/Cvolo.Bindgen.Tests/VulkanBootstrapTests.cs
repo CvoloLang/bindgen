@@ -51,7 +51,10 @@ public sealed class VulkanBootstrapTests : IDisposable
         var types = result.Output.Files.Single(file => file.RelativePath == "VulkanTypes.cvl").Content;
         Assert.Contains("[LibraryImport(\"vulkan\")]", native);
         Assert.Contains("[ImportName(\"vkCreateInstance\")]", native);
-        Assert.Contains("int CreateInstance(InstanceCreateInfo* pCreateInfo, void* pAllocator, nint* pInstance)", native);
+        Assert.Contains("int CreateInstance(VkInstanceCreateInfo* pCreateInfo, void* pAllocator, nint* pInstance)", native);
+        Assert.Contains("public enum VkResult : int", types);
+        Assert.Contains("public enum VkStructureType : uint", types);
+        Assert.DoesNotContain("enum Result :", types);
         Assert.Contains("char[256] ExtensionName;", types);
         Assert.Contains("nint* PpEnabledExtensionNames;", types);
         Assert.DoesNotContain("vkCreateDevice", native);

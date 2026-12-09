@@ -1,7 +1,6 @@
 using Cvolo.Bindgen.Core.Docs;
 using Cvolo.Bindgen.Core.Loading;
 using Cvolo.Bindgen.Core.Mapping;
-using Cvolo.Bindgen.Core.Naming;
 using Cvolo.Bindgen.Core.Output;
 using Cvolo.Bindgen.Core.Profiles;
 using Cvolo.Bindgen.Core.Safety;
@@ -23,7 +22,7 @@ public sealed class VulkanProfileProvider : IBindingProfileProvider
 
     public BindingProfile Create(string? stripPrefix = null)
     {
-        var naming = new DefaultNamingPolicy("vk");
+        var naming = new VulkanNamingPolicy();
         return new BindingProfile("vulkan", new CAbiTypeMapper(naming), naming, new DefaultSafetyPolicy(),
             new NoDocumentationProvider(), new NoLoaderBuilder(), new DefaultOutputLayout());
     }

@@ -36,7 +36,7 @@ Generate the explicit Vulkan 1.0 bootstrap subset for Linux x64:
 dotnet run --project src/Cvolo.Bindgen -- generate path/to/vk.xml --api vulkan --profile bootstrap --version 1.0 --target x86_64-unknown-linux-gnu --out Generated/Vulkan
 ```
 
-This subset imports six Vulkan loader exports for instance discovery, creation, destruction and procedure lookup. Dispatchable handles are opaque pointers; handle output parameters and nested pointers use pointer-sized slots. Use the default allocator (null). The profile is not a complete Vulkan 1.0 binding and does not provide instance/device dispatch tables.
+This subset imports six Vulkan loader exports for instance discovery, creation, destruction and procedure lookup. Vulkan type names retain their Vk prefix, while function names omit vk. Dispatchable handles are opaque pointers; handle output parameters and nested pointers use pointer-sized slots. Use the default allocator (null). The profile is not a complete Vulkan 1.0 binding and does not provide instance/device dispatch tables.
 
 Inspect the binding model without writing generated files:
 

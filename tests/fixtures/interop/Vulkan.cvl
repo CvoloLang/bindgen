@@ -9,31 +9,31 @@ using Vulkan;
 
 unsafe int Main()
 {
-    if (sizeof<ApplicationInfo>() != 48 || sizeof<InstanceCreateInfo>() != 64 ||
-        sizeof<ExtensionProperties>() != 260 || sizeof<LayerProperties>() != 520)
+    if (sizeof<VkApplicationInfo>() != 48 || sizeof<VkInstanceCreateInfo>() != 64 ||
+        sizeof<VkExtensionProperties>() != 260 || sizeof<VkLayerProperties>() != 520)
     {
         return 5;
     }
 
     var uint extensions = 0;
-    if (EnumerateInstanceExtensionProperties(null, &extensions, null) != (Vulkan.Result)0 || extensions == 0)
+    if (EnumerateInstanceExtensionProperties(null, &extensions, null) != VkResult.VkSuccess || extensions == 0)
     {
         return 1;
     }
 
     var uint layers = 0;
-    if (EnumerateInstanceLayerProperties(&layers, null) != (Vulkan.Result)0)
+    if (EnumerateInstanceLayerProperties(&layers, null) != VkResult.VkSuccess)
     {
         return 2;
     }
 
     void* noNext = null;
-    ApplicationInfo* noApplication = null;
+    VkApplicationInfo* noApplication = null;
     nint* noNames = null;
     uint zero = 0;
-    InstanceCreateInfo createInfo(SType: StructureType.VkStructureTypeInstanceCreateInfo, PNext: noNext, Flags: zero, PApplicationInfo: noApplication, EnabledLayerCount: zero, PpEnabledLayerNames: noNames, EnabledExtensionCount: zero, PpEnabledExtensionNames: noNames);
+    VkInstanceCreateInfo createInfo(SType: VkStructureType.VkStructureTypeInstanceCreateInfo, PNext: noNext, Flags: zero, PApplicationInfo: noApplication, EnabledLayerCount: zero, PpEnabledLayerNames: noNames, EnabledExtensionCount: zero, PpEnabledExtensionNames: noNames);
     var nint instanceAddress = 0;
-    if (CreateInstance(&createInfo, null, &instanceAddress) != (Vulkan.Result)0 || instanceAddress == 0)
+    if (CreateInstance(&createInfo, null, &instanceAddress) != VkResult.VkSuccess || instanceAddress == 0)
     {
         return 3;
     }
@@ -44,7 +44,7 @@ unsafe int Main()
     val result = EnumeratePhysicalDevices(instance, &devices, null);
     DestroyInstance(instance, null);
 
-    if (procedure == null || result != (Vulkan.Result)0 || devices == 0)
+    if (procedure == null || result != VkResult.VkSuccess || devices == 0)
     {
         return 4;
     }
