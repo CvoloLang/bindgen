@@ -150,3 +150,18 @@ dotnet run --project src/Cvolo.Bindgen -c Release -- generate sqlite3.h \\
 ```
 
 A separate `sqlite-core` interoperability job runs the same native baseline and Cvolo SQL smoke test with that explicit selection. The full-header `sqlite` job stays enabled, with no selection and no suppressed failures. This is a building block for library-specific Cvolo wrappers, not an ownership or resource-lifetime generator. Higher-level wrappers need explicit contracts for borrowed/owned handles, destruction, error behavior and encoding; these cannot be inferred reliably from C spelling alone.
+
+### Versioned native API contracts
+
+The optional `--contract <path>` replaces the command-line `--symbols` list with a checked-in JSON contract. It works for both `generate` and `inspect` on C headers. Version 1 describes only exact native API selection; no ownership, string marshaling or destructor semantics are inferred or accepted. Unknown properties, duplicate properties, unsupported versions, empty lists and invalid C identifiers fail generation. A requested symbol must exist and survive ABI validation, just as with `--symbols`. Combining the two options is an error. The input header, target and native library remain explicit generation arguments. The diagnostic model records the schema version and normalized symbol selection without recording the contract path.
+
+Example contract:
+
+```json
+{
+    "version": 1,
+    "symbols": ["sqlite3_open", "sqlite3_close", "SQLITE_OK"]
+}
+```
+
+The real SQLite core integration job now uses the checked-in [sqlite-core.json](tests/fixtures/interop/sqlite-core.json) contract (eleven symbols), with the same native baseline and runtime smoke test. Full SQLite generation and the full-header interoperability case are unchanged. This separates a port's intended API surface from the native header and is an initial declarative building block for future semantic wrapper generation, not a high-level wrapper generator yet.

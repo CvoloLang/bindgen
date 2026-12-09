@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "symbols": [
+        "sqlite3_open",
+        "sqlite3_close",
+        "sqlite3_prepare_v2",
+        "sqlite3_bind_int",
+        "sqlite3_step",
+        "sqlite3_column_int",
+        "sqlite3_finalize",
+        "sqlite3_libversion_number",
+        "SQLITE_OK",
+        "SQLITE_ROW",
+        "SQLITE_DONE"
+    ]
+}

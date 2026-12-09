@@ -20,14 +20,25 @@ public sealed class BindingPipeline(
         var diagnostics = new DiagnosticBag();
         try
         {
+            var symbols = request.Symbols;
+            if (request.ContractPath is not null)
+            {
+                if (symbols is not null)
+                    throw new InvalidOperationException("--contract and --symbols cannot be combined.");
+
+                symbols = await NativeApiContract.ReadSymbolsAsync(request.ContractPath, cancellationToken);
+            }
+
             var source = sources.Resolve(request);
             var model = await source.ReadAsync(request, diagnostics, cancellationToken);
-            if (request.Symbols is not null)
+            if (symbols is not null)
             {
                 if (model.SourceKind != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase))
-                    throw new NotSupportedException("--symbols currently supports C headers (.h) only.");
+                    throw new NotSupportedException("--symbols and --contract currently support C headers (.h) only.");
 
-                model = NativeSymbolSelection.Select(model, request.Symbols, diagnostics);
+                model = NativeSymbolSelection.Select(model, symbols, diagnostics);
+                if (request.ContractPath is not null)
+                    model.Metadata["selection.contract.version"] = "1";
             }
 
             var api = request.Api;
@@ -63,8 +74,8 @@ public sealed class BindingPipeline(
             else
                 ReportUnverifiedAggregateFunctions(model, diagnostics);
 
-            if (request.Symbols is not null && request.AllowPartial)
-                NativeSymbolSelection.CheckRequestedSymbols(model, request.Symbols, diagnostics);
+            if (symbols is not null && request.AllowPartial)
+                NativeSymbolSelection.CheckRequestedSymbols(model, symbols, diagnostics);
 
             var output = emitter.Emit(model, request, profile, diagnostics);
             if (writeOutput && !diagnostics.HasErrors)

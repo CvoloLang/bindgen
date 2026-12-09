@@ -144,7 +144,7 @@ jobs:
           echo "Native SQLite baseline passed"
           selection=()
           if [[ "${{ matrix.case }}" == "sqlite-core" ]]; then
-            selection=(--symbols 'sqlite3_open;sqlite3_close;sqlite3_prepare_v2;sqlite3_bind_int;sqlite3_step;sqlite3_column_int;sqlite3_finalize;sqlite3_libversion_number;SQLITE_OK;SQLITE_ROW;SQLITE_DONE')
+            selection=(--contract tests/fixtures/interop/sqlite-core.json)
           fi
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/sqlite3.h" --api c --namespace SQLite --library sqlite3 --library-linux ./libsqlite3.so --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"

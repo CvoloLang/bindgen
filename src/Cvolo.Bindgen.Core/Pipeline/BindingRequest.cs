@@ -26,6 +26,12 @@ public sealed record BindingRequest
     /// the full header. Dependencies are retained by the C frontend pipeline.
     /// </summary>
     public string? Symbols { get; init; }
+
+    /// <summary>
+    /// Path to a versioned native API contract. Mutually exclusive with
+    /// Symbols; the first schema describes explicit symbol selection only.
+    /// </summary>
+    public string? ContractPath { get; init; }
     public bool EmitWrappers { get; init; } = true;
     public bool AllowPartial { get; init; } = false;
 

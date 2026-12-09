@@ -1916,14 +1916,106 @@ public sealed class CConversionTests
             diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains("unspecified parameter list"));
     }
 
+    [Fact]
+    public async Task NativeApiContractMatchesExplicitSymbolSelection()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-contract-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 1,
+                    "symbols": ["read_item", "SELECTED_CODE", "selected_global", "read_item"]
+                }
+                """);
+
+            var result = await GenerateAsync("Functions", "symbol_selection.h", contractPath: path);
+            var explicitSelection = await GenerateAsync("Functions", "symbol_selection.h",
+                symbols: "read_item;SELECTED_CODE;selected_global");
+            AssertSuccessful(result);
+            AssertSuccessful(explicitSelection);
+            Assert.Equal("1", result.Model!.Metadata["selection.contract.version"]);
+            Assert.Equal(explicitSelection.Model!.Metadata["selection.symbols"], result.Model.Metadata["selection.symbols"]);
+            Assert.Equal(explicitSelection.Model.Declarations.Select(declaration => declaration.NativeName),
+                result.Model.Declarations.Select(declaration => declaration.NativeName));
+
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(explicitSelection, kind), GetOutput(result, kind));
+            }
+
+            Assert.All(result.Output!.Files, file => Assert.DoesNotContain(directory, file.Content));
+
+            var conflicting = await GenerateAsync("Functions", "symbol_selection.h", symbols: "read_item", contractPath: path);
+            Assert.False(conflicting.Success);
+            Assert.Contains(conflicting.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                diagnostic.Message.Contains("--contract and --symbols cannot be combined"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("[]", "JSON object")]
+    [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
+    [InlineData("""{"version":2,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":"1","symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":1,"version":1,"symbols":["read_item"]}""", "Duplicate native API contract property")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"ownership":{}}""", "Unknown native API contract property")]
+    [InlineData("""{"version":1,"symbols":"read_item"}""", "symbols must be an array")]
+    [InlineData("""{"version":1,"symbols":[]}""", "requires at least one symbol")]
+    [InlineData("""{"version":1,"symbols":["read_item;legacy"]}""", "exact C identifiers")]
+    [InlineData("""{"version":1,"symbols":[null]}""", "exact C identifiers")]
+    public async Task RejectsInvalidNativeApiContracts(string json, string message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-invalid-contract-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, json);
+            var result = await GenerateAsync("Functions", "symbol_selection.h", contractPath: path);
+            Assert.False(result.Success);
+            Assert.Null(result.Output);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                diagnostic.Message.Contains(message));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("not_present", false)]
+    [InlineData("legacy", true)]
+    public async Task ContractDoesNotSilentlyOmitRequestedSymbols(string symbol, bool allowPartial)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-contract-symbol-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new { version = 1, symbols = new[] { symbol } }));
+            var result = await GenerateAsync("Functions", "symbol_selection.h", allowPartial: allowPartial, contractPath: path);
+            Assert.False(result.Success);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.MissingSymbol);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);
