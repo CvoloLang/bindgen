@@ -13,6 +13,75 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class MacroTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", PrimitiveKind.ULong, "ulong", "UL", 8, 8, 16, 8)]
+    [InlineData("x86_64-pc-windows-msvc", PrimitiveKind.ULongLong, "ulong", "UL", 4, 8, 8, 4)]
+    [InlineData("aarch64-unknown-linux-gnu", PrimitiveKind.ULong, "ulong", "UL", 8, 8, 16, 8)]
+    [InlineData("i686-unknown-linux-gnu", PrimitiveKind.UInt, "uint", "U", 4, 4, 8, 4)]
+    public async Task EvaluatesTypedIntegerMacroExpressions(string target, PrimitiveKind sizeKind, string sizeType, string suffix, int longSize, int pointerSize, int recordSize, int recordAlignment)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "typed_expressions.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, value) in new[]
+        {
+            ("LONG_SIZE", "LongSize", longSize),
+            ("POINTER_SIZE", "PointerSize", pointerSize),
+            ("RECORD_SIZE", "RecordSize", recordSize),
+            ("RECORD_ALIGNMENT", "RecordAlignment", recordAlignment),
+            ("WORD_SIZE", "WordSize", 2),
+            ("SIZE_ALIAS", "SizeAlias", recordSize + 2),
+            ("AFTER_INVALID", "AfterInvalid", 5)
+        })
+        {
+            var constant = result.Model.Constants.SingleOrDefault(item => item.NativeName == nativeName);
+            Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
+            Assert.Equal(new PrimitiveType(sizeKind), constant.Type);
+            Assert.Equal(value.ToString(System.Globalization.CultureInfo.InvariantCulture), constant.EvaluatedValue);
+            Assert.Contains($"public global {sizeType} {name} = {value}{suffix};", constants);
+        }
+
+        foreach (var (nativeName, name, kind, type, value, literal) in new[]
+        {
+            ("CAST_UINT", "CastUint", PrimitiveKind.UInt, "uint", "4294967295", "4294967295U"),
+            ("CAST_BYTE", "CastByte", PrimitiveKind.Byte, "byte", "1", "1"),
+            ("CAST_SBYTE", "CastSbyte", PrimitiveKind.SByte, "sbyte", "-1", "-1"),
+            ("CAST_WORD", "CastWord", PrimitiveKind.UShort, "ushort", "1", "1"),
+            ("CAST_SHORT", "CastShort", PrimitiveKind.Short, "short", "-7", "-7"),
+            ("ENUM_ALIAS", "EnumAlias", PrimitiveKind.Int, "int", "3", "3"),
+            ("ENUM_SUM", "EnumSum", PrimitiveKind.Int, "int", "5", "5"),
+            ("ANON_ALIAS", "AnonAlias", PrimitiveKind.Int, "int", "12", "12")
+        })
+        {
+            var constant = result.Model.Constants.SingleOrDefault(item => item.NativeName == nativeName);
+            Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
+            Assert.Equal(new PrimitiveType(kind), constant.Type);
+            Assert.Equal(value, constant.EvaluatedValue);
+            Assert.Contains($"public global {type} {name} = {literal};", constants);
+        }
+
+        var castLong = Assert.Single(result.Model.Constants, item => item.NativeName == "CAST_LONG");
+        Assert.Equal(new PrimitiveType(PrimitiveKind.ULong), castLong.Type);
+        Assert.Equal(longSize == 8 ? "18446744073709551615" : "4294967295", castLong.EvaluatedValue);
+        Assert.Contains(longSize == 8 ? "public global ulong CastLong = 18446744073709551615UL;"
+            : "public global uint CastLong = 4294967295U;", constants);
+
+        foreach (var name in new[] { "INCOMPLETE_SIZE", "INVALID_VOID_SIZE", "RUNTIME_CALL", "RUNTIME_DATA", "UNKNOWN_NAME" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu")]
     [InlineData("x86_64-pc-windows-msvc")]
     [InlineData("aarch64-unknown-linux-gnu")]

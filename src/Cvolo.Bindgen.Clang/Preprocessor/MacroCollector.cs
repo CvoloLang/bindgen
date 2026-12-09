@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Cvolo.Bindgen.Clang.Parsing;
+using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Diagnostics;
@@ -11,6 +12,7 @@ internal static partial class MacroCollector
 {
     public static async Task<IReadOnlyList<ConstantDeclaration>> CollectAsync(
         BindingRequest request,
+        BindingModel model,
         bool isCpp,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken)
@@ -43,6 +45,7 @@ internal static partial class MacroCollector
 
         // Resolve dependency chains: ABI tokens like APIENTRY -> __stdcall and
         // GLAPIENTRY -> APIENTRY must never be emitted as numeric constants.
+        var knownIdentifiers = isCpp ? new HashSet<string>(StringComparer.Ordinal) : GetKnownExpressionIdentifiers(model);
         var valid = values.Where(pair => IsSupportedObjectExpression(pair.Value, isCpp))
             .Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
         var changed = true;
@@ -52,7 +55,8 @@ internal static partial class MacroCollector
             foreach (var name in valid.ToArray())
             {
                 var identifiers = MacroIdentifiers(values[name], isCpp);
-                if (identifiers.Any(id => !valid.Contains(id)))
+                if (identifiers.Any(id => !valid.Contains(id) &&
+                    (values.ContainsKey(id) || !knownIdentifiers.Contains(id))))
                 {
                     valid.Remove(name);
                     changed = true;
@@ -235,15 +239,67 @@ internal static partial class MacroCollector
         if (value.Contains("##", StringComparison.Ordinal) || value.Contains('#') ||
             value.Contains('{') || value.Contains('}') || value.Contains("__", StringComparison.Ordinal))
             return false;
-        if (FunctionCallRegex().IsMatch(value)) return false;
-        // Reject declaration fragments, compiler attributes and casts.
-        // String constants and hex literals are supported; expression identifiers
-        // are permitted only when their referenced macros also pass this filter.
+        // sizeof and _Alignof are C operators, not function calls.
+        // Only remove their names for the call-shape test; Clang still
+        // evaluates the full original expression.
+        var callTokens = isCpp ? value : LayoutOperatorRegex().Replace(value, " ");
+        if (FunctionCallRegex().IsMatch(callTokens)) return false;
+
+        // Reject declaration fragments and compiler attributes. C type
+        // names and enumerators are allowed only when known to the model.
         if (value.StartsWith('"') && value.EndsWith('"')) return true;
         if (!AllowedExpressionRegex().IsMatch(value)) return false;
-        if (value.Contains("sizeof", StringComparison.Ordinal) || value.Contains("defined", StringComparison.Ordinal))
+        if (isCpp ? value.Contains("sizeof", StringComparison.Ordinal) || value.Contains("defined", StringComparison.Ordinal)
+            : MacroIdentifiers(value, isCpp: false).Contains("defined", StringComparer.Ordinal))
             return false;
         return true;
+    }
+
+    /// <summary>
+    /// Allows references to C type names and enumerators already discovered
+    /// by the declaration parser. Functions and arbitrary unknown identifiers
+    /// are not constant dependencies. Native typedef metadata also includes
+    /// scalar types discovered in included headers.
+    /// </summary>
+    private static HashSet<string> GetKnownExpressionIdentifiers(BindingModel model)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "sizeof", "_Alignof", "void", "char", "signed", "unsigned", "short",
+            "int", "long", "float", "double", "const", "volatile",
+            "struct", "union", "enum"
+        };
+
+        foreach (var declaration in model.Declarations)
+        {
+            if (declaration is StructDeclaration or UnionDeclaration or EnumDeclaration or AliasDeclaration or CallbackDeclaration)
+                names.Add(declaration.NativeName);
+
+            if (declaration is EnumDeclaration enumeration)
+            {
+                foreach (var value in enumeration.Values)
+                {
+                    names.Add(value.Name);
+                }
+            }
+
+            // Before macro collection, these constants originate from
+            // anonymous enumerators, rather than preprocessor definitions.
+            if (declaration is ConstantDeclaration)
+                names.Add(declaration.NativeName);
+        }
+
+        foreach (var key in model.Metadata.Keys)
+        {
+            const string prefix = "typedef.";
+            const string opaquePrefix = "typedef.opaque.";
+            if (key.StartsWith(opaquePrefix, StringComparison.Ordinal))
+                names.Add(key[opaquePrefix.Length..]);
+            else if (key.StartsWith(prefix, StringComparison.Ordinal))
+                names.Add(key[prefix.Length..]);
+        }
+
+        return names;
     }
 
     private enum ExpressionKind
@@ -276,6 +332,11 @@ internal static partial class MacroCollector
             var kind = FloatingLiteralRegex().IsMatch(tokens) ? ExpressionKind.Floating : ExpressionKind.Integer;
             foreach (var identifier in MacroIdentifiers(value, isCpp: false))
             {
+                // The dependency filter has already checked identifiers
+                // that denote native types, enumerators and layout operators.
+                if (!values.ContainsKey(identifier))
+                    continue;
+
                 var dependency = ClassifyExpression(identifier, values, active);
                 if (dependency == ExpressionKind.Other)
                     return dependency;
@@ -320,6 +381,9 @@ internal static partial class MacroCollector
 
     [GeneratedRegex(@"^\s*#\s*define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)(?=\s|$)")]
     private static partial Regex SourceDefineRegex();
+
+    [GeneratedRegex(@"\b(?:sizeof|_Alignof)\s*(?=\()")]
+    private static partial Regex LayoutOperatorRegex();
 
     [GeneratedRegex(@"\b[A-Za-z_][A-Za-z0-9_]*\s*\(")]
     private static partial Regex FunctionCallRegex();
