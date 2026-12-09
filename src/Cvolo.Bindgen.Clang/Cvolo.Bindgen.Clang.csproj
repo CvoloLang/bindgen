@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Cvolo.Bindgen.Core\Cvolo.Bindgen.Core.csproj" />
+  </ItemGroup>
+</Project>

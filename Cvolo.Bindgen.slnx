@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Cvolo.Bindgen.Core/Cvolo.Bindgen.Core.csproj" />
+  <Project Path="src/Cvolo.Bindgen.Clang/Cvolo.Bindgen.Clang.csproj" />
+  <Project Path="src/Cvolo.Bindgen.Khronos/Cvolo.Bindgen.Khronos.csproj" />
+  <Project Path="src/Cvolo.Bindgen/Cvolo.Bindgen.csproj" />
+</Solution>

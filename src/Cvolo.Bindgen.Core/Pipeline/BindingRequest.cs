@@ -1,0 +1,35 @@
+namespace Cvolo.Bindgen.Core.Pipeline;
+
+public sealed record BindingRequest
+{
+    public required string InputPath { get; init; }
+    public required string OutputDirectory { get; init; }
+    public string Source { get; init; } = "auto";
+    public string? Api { get; init; }
+    public string? Version { get; init; }
+    public string? Profile { get; init; }
+    public string? Extensions { get; init; }
+    public string Namespace { get; init; } = "NativeBindings";
+    public string? PackageId { get; init; }
+    public string? LibraryName { get; init; }
+    public string? LibraryWinPath { get; init; }
+    public string? LibraryLinuxPath { get; init; }
+    public string? LibraryMacPath { get; init; }
+    public string? StripPrefix { get; init; }
+    public string? RefPagesDirectory { get; init; }
+    public string ClangPath { get; init; } = "clang";
+    public string? ClangArgs { get; init; }
+    public string? Target { get; init; }
+    public bool EmitWrappers { get; init; } = true;
+    public bool AllowPartial { get; init; } = false;
+    public bool EmitModelJson { get; init; } = false;
+    public bool Verbose { get; init; }
+
+    public IReadOnlyList<string> ExtensionList => SplitList(Extensions);
+    public IReadOnlyList<string> ClangArgumentList => SplitList(ClangArgs);
+
+    private static IReadOnlyList<string> SplitList(string? value)
+        => string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}

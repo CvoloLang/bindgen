@@ -1,0 +1,644 @@
+using System.Text.Json;
+using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
+using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Diagnostics;
+
+namespace Cvolo.Bindgen.Clang.Parsing;
+
+internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
+{
+    private readonly string _mainFile = NormalizePath(mainFile);
+    private readonly Dictionary<string, string> _anonymousNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsonElement> _recordNodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
+
+    public BindingModel Parse(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        var model = new BindingModel(Path.GetFileName(mainFile), "clang");
+
+        if (!root.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
+            return model;
+
+        IndexTagNodes(children);
+        BuildAnonymousNameMap(children);
+        ProcessTopLevel(children, model);
+        return OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model));
+    }
+
+    private void IndexTagNodes(JsonElement nodes)
+    {
+        foreach (var node in EnumerateDescendants(nodes))
+        {
+            var kind = GetString(node, "kind");
+            if (kind is not ("RecordDecl" or "EnumDecl"))
+                continue;
+            var id = GetString(node, "id");
+            if (string.IsNullOrWhiteSpace(id))
+                continue;
+            if (kind == "EnumDecl")
+                _enumNodes[id!] = node;
+            else
+                _recordNodes[id!] = node;
+        }
+    }
+
+    // Clang emits `typedef struct Foo Foo;` as a forward RecordDecl followed by
+    // a complete RecordDecl, sometimes much later in the same header. Keeping
+    // the first record made a perfectly valid by-value ABI look opaque.
+    // Prefer the most complete definition while retaining its original order.
+    private static BindingModel CoalesceRecordDeclarations(BindingModel source)
+    {
+        var selected = new Dictionary<(Type Kind, string Name), int>();
+        var declarations = new List<BindingDeclaration>();
+        foreach (var declaration in source.Declarations)
+        {
+            if (declaration is not (StructDeclaration or UnionDeclaration))
+            {
+                declarations.Add(declaration);
+                continue;
+            }
+            var key = (declaration.GetType(), declaration.NativeName);
+            if (!selected.TryGetValue(key, out var index))
+            {
+                selected.Add(key, declarations.Count);
+                declarations.Add(declaration);
+                continue;
+            }
+            if (ScoreRecord(declaration) > ScoreRecord(declarations[index]))
+                declarations[index] = declaration;
+        }
+        var result = new BindingModel(source.SourceName, source.SourceKind);
+        foreach (var declaration in declarations)
+            result.Add(declaration);
+        foreach (var (name, value) in source.Metadata)
+            result.Metadata[name] = value;
+        return result;
+    }
+
+    // A nested anonymous aggregate has no named Cvolo declaration. Emitting a
+    // synthetic field type would be uncompilable (and inventing its size would
+    // be an ABI bug). An aggregate embedding such a record must stay opaque,
+    // including transitively through fields of other aggregates. Pointer uses
+    // remain valid and map to void* as usual.
+    private static BindingModel OpaqueRecordsWithUnsupportedEmbeddedLayouts(BindingModel source)
+    {
+        var records = source.Declarations.ToList();
+        var opaqueNames = records.OfType<StructDeclaration>().Where(r => r.IsOpaque).Select(r => r.NativeName)
+            .Concat(records.OfType<UnionDeclaration>().Where(r => r.IsOpaque).Select(r => r.NativeName))
+            .ToHashSet(StringComparer.Ordinal);
+        bool added;
+        do
+        {
+            added = false;
+            for (var i = 0; i < records.Count; i++)
+            {
+                switch (records[i])
+                {
+                    case StructDeclaration { IsOpaque: false } record when
+                        record.Fields.Any(f => ContainsEmbeddedOpaqueType(f.Type, source, opaqueNames, new HashSet<string>(StringComparer.Ordinal))):
+                        records[i] = record with { IsOpaque = true };
+                        added |= opaqueNames.Add(record.NativeName);
+                        break;
+                    case UnionDeclaration { IsOpaque: false } record when
+                        record.Fields.Any(f => ContainsEmbeddedOpaqueType(f.Type, source, opaqueNames, new HashSet<string>(StringComparer.Ordinal))):
+                        records[i] = record with { IsOpaque = true };
+                        added |= opaqueNames.Add(record.NativeName);
+                        break;
+                }
+            }
+        } while (added);
+
+        var result = new BindingModel(source.SourceName, source.SourceKind);
+        result.AddRange(records);
+        foreach (var (key, value) in source.Metadata)
+            result.Metadata[key] = value;
+        return result;
+    }
+
+    private static bool ContainsEmbeddedOpaqueType(BindingType type, BindingModel model,
+        HashSet<string> opaqueNames, HashSet<string> visited)
+    {
+        switch (type)
+        {
+            case PointerType:
+            case FunctionPointerType:
+                return false; // Only the address is embedded.
+            case ArrayType array:
+                return ContainsEmbeddedOpaqueType(array.ElementType, model, opaqueNames, visited);
+            case NamedType named:
+                if (IsClangAnonymousSpelling(named.Name) || opaqueNames.Contains(named.Name))
+                    return true;
+                if (!visited.Add(named.Name))
+                    return false;
+                if (model.Find<AliasDeclaration>(named.Name) is { } alias)
+                    return ContainsEmbeddedOpaqueType(alias.TargetType, model, opaqueNames, visited);
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsClangAnonymousSpelling(string name)
+        => name.StartsWith("(unnamed ", StringComparison.Ordinal) ||
+           name.StartsWith("(anonymous ", StringComparison.Ordinal);
+
+    private static int ScoreRecord(BindingDeclaration record) => record switch
+    {
+        StructDeclaration s => (s.Fields.Count > 0 ? 1000 : 0) + (!s.IsOpaque ? 100 : 0) + s.Fields.Count,
+        UnionDeclaration u => (u.Fields.Count > 0 ? 1000 : 0) + (!u.IsOpaque ? 100 : 0) + u.Fields.Count,
+        _ => 0
+    };
+
+    private void BuildAnonymousNameMap(JsonElement children)
+    {
+        string? currentFile = null;
+        foreach (var node in children.EnumerateArray())
+        {
+            currentFile = ResolveFile(node, currentFile);
+            if (!IsMainFile(currentFile) || GetString(node, "kind") != "TypedefDecl")
+                continue;
+
+            var typedefName = GetString(node, "name");
+            if (string.IsNullOrWhiteSpace(typedefName))
+                continue;
+
+            if (!node.TryGetProperty("inner", out var inner) || inner.ValueKind != JsonValueKind.Array)
+                continue;
+
+            foreach (var descendant in EnumerateDescendants(inner))
+            {
+                if (!TryGetTagReference(descendant, out var tag))
+                    continue;
+                var id = GetString(tag, "id");
+                if (string.IsNullOrWhiteSpace(id))
+                    continue;
+                // A typedef for an anonymous enum/record supplies the public C
+                // type name. Named tags must retain their original name so an
+                // alias typedef (e.g. typedef enum foo bar) stays an alias.
+                if (string.IsNullOrWhiteSpace(GetString(tag, "name")))
+                    _anonymousNames[id!] = typedefName!;
+            }
+        }
+    }
+
+    private void ProcessTopLevel(JsonElement children, BindingModel model)
+    {
+        string? currentFile = null;
+        foreach (var node in children.EnumerateArray())
+        {
+            currentFile = ResolveFile(node, currentFile);
+            if (!IsMainFile(currentFile))
+                continue;
+            if (GetBool(node, "isImplicit"))
+                continue;
+
+            var kind = GetString(node, "kind");
+            switch (kind)
+            {
+                case "FunctionDecl":
+                    ParseFunction(node, model);
+                    break;
+                case "RecordDecl":
+                    ParseRecord(node, model);
+                    break;
+                case "EnumDecl":
+                    ParseEnum(node, model);
+                    break;
+                case "TypedefDecl":
+                    ParseTypedef(node, model);
+                    break;
+            }
+        }
+    }
+
+    private void ParseFunction(JsonElement node, BindingModel model)
+    {
+        var name = GetString(node, "name");
+        var functionSpelling = GetTypeSpelling(node);
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(functionSpelling))
+            return;
+
+        var returnSpelling = GetFunctionReturnSpelling(functionSpelling!);
+        var parameters = new List<Parameter>();
+        if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var child in inner.EnumerateArray())
+            {
+                if (GetString(child, "kind") != "ParmVarDecl")
+                    continue;
+                var parameterName = GetString(child, "name");
+                if (string.IsNullOrWhiteSpace(parameterName))
+                    parameterName = "arg" + index;
+                var parameterType = GetTypeSpelling(child) ?? "void*";
+                parameters.Add(new Parameter(parameterName!, CTypeSpellingParser.Parse(parameterType)));
+                index++;
+            }
+        }
+
+        var isVariadic = functionSpelling!.Contains("...", StringComparison.Ordinal) || GetBool(node, "variadic");
+        var declaration = new FunctionDeclaration(
+            name!,
+            CTypeSpellingParser.Parse(returnSpelling),
+            parameters,
+            CTypeSpellingParser.ParseConvention(functionSpelling!),
+            isVariadic)
+        {
+            Documentation = ExtractDocumentation(node),
+            Location = GetLocation(node)
+        };
+        model.Add(declaration);
+    }
+
+    private void ParseRecord(JsonElement node, BindingModel model)
+    {
+        var tag = GetString(node, "tagUsed");
+        if (tag is not ("struct" or "union"))
+            return;
+
+        var name = GetString(node, "name");
+        var id = GetString(node, "id");
+        if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(id))
+            _anonymousNames.TryGetValue(id!, out name);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        var fields = new List<Field>();
+        var hasUnsupportedLayout = false;
+        var isPacked = false;
+        int? explicitAlignment = null;
+
+        if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in inner.EnumerateArray())
+            {
+                var childKind = GetString(child, "kind");
+                if (childKind == "PackedAttr")
+                {
+                    isPacked = true;
+                    continue;
+                }
+                if (childKind == "AlignedAttr")
+                {
+                    explicitAlignment ??= TryReadAlignment(child);
+                    continue;
+                }
+                if (childKind != "FieldDecl")
+                    continue;
+
+                var fieldName = GetString(child, "name");
+                var typeSpelling = GetTypeSpelling(child);
+                if (string.IsNullOrWhiteSpace(fieldName) || string.IsNullOrWhiteSpace(typeSpelling))
+                {
+                    hasUnsupportedLayout = true;
+                    continue;
+                }
+
+                int? bitWidth = null;
+                if (GetBool(child, "isBitfield"))
+                {
+                    bitWidth = TryReadConstantValue(child);
+                    hasUnsupportedLayout = true;
+                }
+
+                var fieldType = CTypeSpellingParser.Parse(typeSpelling!);
+                if (ContainsAnonymousValue(fieldType))
+                    hasUnsupportedLayout = true;
+                if (fieldType is FunctionPointerType functionPointer)
+                {
+                    // A field such as `int (*read)(void*, char*, int)` is a C
+                    // function pointer, not an inlined Cvolo function type.
+                    // Materialize a named native delegate so the field has a
+                    // pointer-sized ABI representation and a resolvable name.
+                    var callbackName = $"{name}_{fieldName}_proc";
+                    model.Add(new CallbackDeclaration(callbackName, functionPointer.ReturnType,
+                        functionPointer.Parameters, functionPointer.CallingConvention)
+                    {
+                        Location = GetLocation(child)
+                    });
+                    fieldType = new NamedType(callbackName);
+                }
+                fields.Add(new Field(fieldName!, fieldType, bitWidth));
+            }
+        }
+
+        var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
+        var opaque = !complete || hasUnsupportedLayout;
+        if (hasUnsupportedLayout)
+            diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
+                $"Native {tag} '{name}' contains layout constructs not representable by bindgen v0.1; it will be treated as opaque for pointer uses.", GetLocation(node));
+
+        if (tag == "struct")
+        {
+            model.Add(new StructDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
+            {
+                Documentation = ExtractDocumentation(node),
+                Location = GetLocation(node)
+            });
+        }
+        else
+        {
+            model.Add(new UnionDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
+            {
+                Documentation = ExtractDocumentation(node),
+                Location = GetLocation(node)
+            });
+        }
+    }
+
+    private static bool ContainsAnonymousValue(BindingType type) => type switch
+    {
+        NamedType named => IsClangAnonymousSpelling(named.Name),
+        ArrayType array => ContainsAnonymousValue(array.ElementType),
+        _ => false // Pointer-to-anonymous is one address and keeps the layout intact.
+    };
+
+    private void ParseEnum(JsonElement node, BindingModel model)
+    {
+        var name = GetString(node, "name");
+        var id = GetString(node, "id");
+        if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(id))
+            _anonymousNames.TryGetValue(id!, out name);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        BindingType storage = new PrimitiveType(PrimitiveKind.Int);
+        var hasFixedStorage = false;
+        if (node.TryGetProperty("fixedUnderlyingType", out var fixedType) && fixedType.ValueKind == JsonValueKind.Object)
+        {
+            var spelling = GetString(fixedType, "qualType");
+            if (!string.IsNullOrWhiteSpace(spelling))
+            {
+                storage = CTypeSpellingParser.Parse(spelling!);
+                hasFixedStorage = true;
+            }
+        }
+
+        var values = new List<EnumValue>();
+        long autoValue = 0;
+        if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in inner.EnumerateArray())
+            {
+                if (GetString(child, "kind") != "EnumConstantDecl")
+                    continue;
+                var valueName = GetString(child, "name");
+                if (string.IsNullOrWhiteSpace(valueName))
+                    continue;
+
+                if (!hasFixedStorage)
+                {
+                    var enumValueType = GetTypeSpelling(child);
+                    if (!string.IsNullOrWhiteSpace(enumValueType))
+                        storage = CTypeSpellingParser.Parse(enumValueType!);
+                }
+
+                var explicitValue = FindConstantValue(child);
+                if (explicitValue is not null && long.TryParse(explicitValue, out var numeric))
+                    autoValue = numeric;
+                values.Add(new EnumValue(valueName!, explicitValue ?? autoValue.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                autoValue++;
+            }
+        }
+
+        model.Add(new EnumDeclaration(name!, storage, values)
+        {
+            Documentation = ExtractDocumentation(node),
+            Location = GetLocation(node)
+        });
+    }
+
+    private void ParseTypedef(JsonElement node, BindingModel model)
+    {
+        var name = GetString(node, "name");
+        var spelling = GetTypeSpelling(node);
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(spelling))
+            return;
+
+        // Clang's EnumDecl/RecordDecl can be anonymous and may have no own
+        // explicit `loc.file`. In large headers the top-level file cursor may
+        // then filter it out even though its typedef is in the input header.
+        // Materialize the actual owned tag here, including typedef enum.
+        // Also accept the older Clang `decl` reference under EnumType/RecordType.
+        if (node.TryGetProperty("inner", out var typedefChildren) && typedefChildren.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in EnumerateDescendants(typedefChildren))
+            {
+                if (!TryGetTagReference(child, out var tag))
+                    continue;
+                var tagId = GetString(tag, "id");
+                if (string.IsNullOrWhiteSpace(tagId))
+                    continue;
+
+                if (_enumNodes.TryGetValue(tagId!, out var enumNode))
+                {
+                    var originalName = GetString(enumNode, "name");
+                    var nativeName = string.IsNullOrWhiteSpace(originalName) ? name! : originalName!;
+                    if (string.IsNullOrWhiteSpace(originalName))
+                        _anonymousNames[tagId!] = name!;
+                    if (!model.Enums.Any(e => e.NativeName == nativeName))
+                        ParseEnum(enumNode, model);
+                    break;
+                }
+
+                if (_recordNodes.TryGetValue(tagId!, out var recordNode))
+                {
+                    var originalName = GetString(recordNode, "name");
+                    var nativeName = string.IsNullOrWhiteSpace(originalName) ? name! : originalName!;
+                    if (string.IsNullOrWhiteSpace(originalName))
+                        _anonymousNames[tagId!] = name!;
+                    if (!model.Structs.Any(s => s.NativeName == nativeName) &&
+                        !model.Unions.Any(u => u.NativeName == nativeName))
+                        ParseRecord(recordNode, model);
+                    break;
+                }
+            }
+        }
+
+        var parsed = CTypeSpellingParser.Parse(spelling!);
+        if (parsed is FunctionPointerType functionPointer)
+        {
+            model.Add(new CallbackDeclaration(name!, functionPointer.ReturnType, functionPointer.Parameters, functionPointer.CallingConvention)
+            {
+                Documentation = ExtractDocumentation(node),
+                Location = GetLocation(node)
+            });
+            return;
+        }
+
+        model.Add(new AliasDeclaration(name!, parsed)
+        {
+            Documentation = ExtractDocumentation(node),
+            Location = GetLocation(node)
+        });
+    }
+
+    private static bool TryGetTagReference(JsonElement node, out JsonElement tag)
+    {
+        if (node.TryGetProperty("ownedTagDecl", out tag) && tag.ValueKind == JsonValueKind.Object &&
+            GetString(tag, "kind") is "EnumDecl" or "RecordDecl")
+            return true;
+        if (node.TryGetProperty("decl", out tag) && tag.ValueKind == JsonValueKind.Object &&
+            GetString(tag, "kind") is "EnumDecl" or "RecordDecl")
+            return true;
+        tag = default;
+        return false;
+    }
+
+    private static string GetFunctionReturnSpelling(string functionSpelling)
+    {
+        var text = functionSpelling;
+        var attribute = text.IndexOf(" __attribute__", StringComparison.Ordinal);
+        if (attribute >= 0)
+            text = text[..attribute];
+        var index = text.IndexOf('(');
+        return index > 0 ? text[..index].Trim() : text.Trim();
+    }
+
+    private static Documentation? ExtractDocumentation(JsonElement node)
+    {
+        if (!node.TryGetProperty("inner", out var inner) || inner.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var full = inner.EnumerateArray().FirstOrDefault(x => GetString(x, "kind") == "FullComment");
+        if (full.ValueKind == JsonValueKind.Undefined)
+            return null;
+
+        var paragraphs = new List<string>();
+        if (full.TryGetProperty("inner", out var blocks) && blocks.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var block in blocks.EnumerateArray())
+            {
+                var parts = new List<string>();
+                CollectCommentText(block, parts);
+                var paragraph = NormalizeWhitespace(string.Join(" ", parts));
+                if (!string.IsNullOrWhiteSpace(paragraph))
+                    paragraphs.Add(paragraph);
+            }
+        }
+
+        if (paragraphs.Count == 0)
+            return null;
+        // Section separators in stb-style headers are not API documentation.
+        paragraphs = paragraphs.Where(x => x.Any(char.IsLetterOrDigit)).ToList();
+        if (paragraphs.Count == 0)
+            return null;
+        return new Documentation(paragraphs[0], paragraphs.Count > 1 ? string.Join("\n\n", paragraphs.Skip(1)) : null);
+    }
+
+    private static void CollectCommentText(JsonElement node, List<string> parts)
+    {
+        if (GetString(node, "kind") == "TextComment")
+        {
+            var text = GetString(node, "text");
+            if (!string.IsNullOrWhiteSpace(text))
+                parts.Add(text!);
+        }
+
+        if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
+            foreach (var child in inner.EnumerateArray())
+                CollectCommentText(child, parts);
+    }
+
+    private static string NormalizeWhitespace(string value)
+        => string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private SourceLocation? GetLocation(JsonElement node)
+    {
+        if (!node.TryGetProperty("loc", out var loc) || loc.ValueKind != JsonValueKind.Object)
+            return null;
+        var line = GetInt(loc, "line") ?? 0;
+        var col = GetInt(loc, "col") ?? 0;
+        return new SourceLocation(_mainFile, line, col);
+    }
+
+    private static int? TryReadAlignment(JsonElement node)
+    {
+        var value = FindConstantValue(node);
+        return int.TryParse(value, out var alignment) ? alignment : null;
+    }
+
+    private static int? TryReadConstantValue(JsonElement node)
+    {
+        var value = FindConstantValue(node);
+        return int.TryParse(value, out var parsed) ? parsed : null;
+    }
+
+    private static string? FindConstantValue(JsonElement node)
+    {
+        if (node.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.String)
+            return value.GetString();
+        if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in inner.EnumerateArray())
+            {
+                var nested = FindConstantValue(child);
+                if (nested is not null)
+                    return nested;
+            }
+        }
+        return null;
+    }
+
+    private static IEnumerable<JsonElement> EnumerateDescendants(JsonElement array)
+    {
+        foreach (var node in array.EnumerateArray())
+        {
+            yield return node;
+            if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
+                foreach (var nested in EnumerateDescendants(inner))
+                    yield return nested;
+        }
+    }
+
+    private string? ResolveFile(JsonElement node, string? currentFile)
+    {
+        var explicitFile = GetNestedString(node, "loc", "file")
+            ?? GetNestedString(node, "range", "begin", "file")
+            ?? GetNestedString(node, "range", "end", "file");
+        return string.IsNullOrWhiteSpace(explicitFile) ? currentFile : NormalizePath(explicitFile!);
+    }
+
+    private bool IsMainFile(string? file)
+        => !string.IsNullOrWhiteSpace(file) && string.Equals(NormalizePath(file!), _mainFile, PathComparison());
+
+    private static StringComparison PathComparison()
+        => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static string NormalizePath(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch { return path; }
+    }
+
+    private static string? GetTypeSpelling(JsonElement node)
+    {
+        if (!node.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.Object)
+            return null;
+        return GetString(type, "qualType");
+    }
+
+    private static string? GetString(JsonElement node, string name)
+        => node.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool GetBool(JsonElement node, string name)
+        => node.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+
+    private static int? GetInt(JsonElement node, string name)
+        => node.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : null;
+
+    private static string? GetNestedString(JsonElement node, params string[] path)
+    {
+        var current = node;
+        foreach (var part in path)
+        {
+            if (!current.TryGetProperty(part, out current))
+                return null;
+        }
+        return current.ValueKind == JsonValueKind.String ? current.GetString() : null;
+    }
+}

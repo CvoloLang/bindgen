@@ -1,0 +1,106 @@
+using System.CommandLine;
+using Cvolo.Bindgen.Core.Pipeline;
+
+namespace Cvolo.Bindgen.Options;
+
+internal sealed class BindgenOptions
+{
+    public Argument<string> Input { get; } = new("input") { Description = "Input .h/.hpp or Khronos registry .xml file." };
+    public Option<string> Output { get; } = new("--out") { Description = "Output directory." };
+    public Option<string> Source { get; } = new("--source") { Description = "Input frontend: auto, clang, khronos." };
+    public Option<string> Api { get; } = new("--api") { Description = "API profile, e.g. opengl, c, vulkan." };
+    public Option<string> Version { get; } = new("--version") { Description = "Requested API version, e.g. 4.6." };
+    public Option<string> Profile { get; } = new("--profile") { Description = "API profile, e.g. core or compatibility." };
+    public Option<string> Extensions { get; } = new("--extensions") { Description = "Semicolon-separated extensions, e.g. GL_ARB_x;GL_EXT_y." };
+    public Option<string> Namespace { get; } = new("--namespace") { Description = "Generated Cvolo namespace." };
+    public Option<string> PackageId { get; } = new("--package-id") { Description = "Generated Cvolo package id." };
+    public Option<string> Library { get; } = new("--library") { Description = "Native library logical name used in [LibraryImport] for C headers." };
+    public Option<string> LibraryWin { get; } = new("--library-win") { Description = "Windows .lib path for [LibraryImport] win:, relative to the consuming executable project." };
+    public Option<string> LibraryLinux { get; } = new("--library-linux") { Description = "Linux .so path for [LibraryImport] linux:, relative to the consuming executable project." };
+    public Option<string> LibraryMac { get; } = new("--library-mac") { Description = "macOS .dylib path for [LibraryImport] mac:, relative to the consuming executable project." };
+    public Option<string> StripPrefix { get; } = new("--strip-prefix") { Description = "Override the native prefix removed from public C-header names; defaults to the generated namespace." };
+    public Option<string> RefPages { get; } = new("--refpages") { Description = "Optional Khronos OpenGL-Refpages checkout for documentation." };
+    public Option<string> Clang { get; } = new("--clang") { Description = "clang executable. Default: clang." };
+    public Option<string> ClangArgs { get; } = new("--clang-args") { Description = "Extra clang args separated by ';', e.g. -DWIN32;-IC:\\sdk\\include." };
+    public Option<string> Target { get; } = new("--target") { Description = "Optional Clang target triple." };
+    public Option<bool> AllowPartial { get; } = new("--allow-partial") { Description = "Generate supported functions, skipping unverified by-value native aggregates and opaque ABI signatures (default: fail)." };
+    public Option<bool> NoWrappers { get; } = new("--no-wrappers") { Description = "Do not emit public thin wrappers." };
+    public Option<bool> EmitModelJson { get; } = new("--emit-model-json") { Description = "Include a diagnostic binding-model.json with relative source paths." };
+    public Option<bool> NoModel { get; } = new("--no-model") { Description = "Deprecated: JSON output is off by default." };
+    public Option<bool> Verbose { get; } = new("--verbose") { Description = "Print generation details." };
+
+    public void AddTo(Command command)
+    {
+        command.Add(Input);
+        command.Add(Output);
+        command.Add(Source);
+        command.Add(Api);
+        command.Add(Version);
+        command.Add(Profile);
+        command.Add(Extensions);
+        command.Add(Namespace);
+        command.Add(PackageId);
+        command.Add(Library);
+        command.Add(LibraryWin);
+        command.Add(LibraryLinux);
+        command.Add(LibraryMac);
+        command.Add(StripPrefix);
+        command.Add(RefPages);
+        command.Add(Clang);
+        command.Add(ClangArgs);
+        command.Add(Target);
+        command.Add(NoWrappers);
+        command.Add(AllowPartial);
+        command.Add(EmitModelJson);
+        command.Add(NoModel);
+        command.Add(Verbose);
+    }
+
+    public BindingRequest Read(ParseResult parseResult, bool outputRequired)
+    {
+        var input = Path.GetFullPath(parseResult.GetValue(Input)!);
+        var ns = parseResult.GetValue(Namespace) ?? GuessNamespace(input, parseResult.GetValue(Api));
+        var output = parseResult.GetValue(Output)
+                     ?? (outputRequired ? Path.Combine(Environment.CurrentDirectory, "Generated", ns) : Path.Combine(Path.GetTempPath(), "cvolo-bindgen-inspect"));
+
+        return new BindingRequest
+        {
+            InputPath = input,
+            OutputDirectory = Path.GetFullPath(output),
+            Source = parseResult.GetValue(Source) ?? "auto",
+            Api = parseResult.GetValue(Api),
+            Version = parseResult.GetValue(Version),
+            Profile = parseResult.GetValue(Profile),
+            Extensions = parseResult.GetValue(Extensions),
+            Namespace = ns,
+            PackageId = parseResult.GetValue(PackageId),
+            LibraryName = parseResult.GetValue(Library),
+            LibraryWinPath = parseResult.GetValue(LibraryWin),
+            LibraryLinuxPath = parseResult.GetValue(LibraryLinux),
+            LibraryMacPath = parseResult.GetValue(LibraryMac),
+            StripPrefix = parseResult.GetValue(StripPrefix),
+            RefPagesDirectory = parseResult.GetValue(RefPages),
+            ClangPath = parseResult.GetValue(Clang) ?? "clang",
+            ClangArgs = parseResult.GetValue(ClangArgs),
+            Target = parseResult.GetValue(Target),
+            EmitWrappers = !parseResult.GetValue(NoWrappers),
+            AllowPartial = parseResult.GetValue(AllowPartial),
+            EmitModelJson = parseResult.GetValue(EmitModelJson) && !parseResult.GetValue(NoModel),
+            Verbose = parseResult.GetValue(Verbose)
+        };
+    }
+
+    private static string GuessNamespace(string input, string? api)
+    {
+        if (string.Equals(api, "opengl", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(api, "gl", StringComparison.OrdinalIgnoreCase) ||
+            Path.GetFileName(input).Equals("gl.xml", StringComparison.OrdinalIgnoreCase))
+            return "OpenGL";
+
+        var name = Path.GetFileNameWithoutExtension(input);
+        name = name.Replace("-", "_", StringComparison.Ordinal).Replace(".", "_", StringComparison.Ordinal);
+        if (name.EndsWith("3", StringComparison.Ordinal) && name.StartsWith("glfw", StringComparison.OrdinalIgnoreCase))
+            return "GLFW";
+        return string.IsNullOrWhiteSpace(name) ? "NativeBindings" : Cvolo.Bindgen.Core.Naming.CvoloIdentifier.PascalCase(name);
+    }
+}

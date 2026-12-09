@@ -1,0 +1,599 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
+using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Diagnostics;
+using Cvolo.Bindgen.Core.Mapping;
+using Cvolo.Bindgen.Core.Naming;
+using Cvolo.Bindgen.Core.Pipeline;
+using Cvolo.Bindgen.Core.Profiles;
+
+namespace Cvolo.Bindgen.Core.Output;
+
+public sealed partial class CvoloPackageEmitter
+{
+    public OutputPackage Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
+    {
+        profile = WithCollisionSafeNames(model, profile);
+
+        var output = new OutputPackage();
+        var layout = profile.OutputLayout;
+
+        output.Add(layout.ProjectFile(request), EmitProject(request));
+        output.Add(layout.MetadataFile(request), EmitMetadata(model, request));
+        var types = EmitTypes(model, request, profile, diagnostics);
+        output.Add(layout.TypesFile(request), types.Public);
+        if (!string.IsNullOrWhiteSpace(types.Internal))
+            output.Add(layout.NativeTypesFile(request), types.Internal);
+        output.Add(layout.ConstantsFile(request), EmitConstants(model, request, profile, diagnostics));
+        output.Add(layout.NativeFile(request), EmitNative(model, request, profile, diagnostics));
+
+        if (request.EmitWrappers)
+            output.Add(layout.ApiFile(request), EmitApi(model, request, profile, diagnostics));
+
+        var loader = profile.Loader.Build(model, request, profile.Naming, profile.TypeMapper, diagnostics);
+        if (!string.IsNullOrWhiteSpace(loader))
+            output.Add(layout.LoaderFile(request), loader!);
+
+        if (request.EmitModelJson)
+        {
+            var json = BindingModelJsonSerializer.Serialize(model, request.InputPath);
+            output.Add("binding-model.json", json);
+        }
+
+        return output;
+    }
+
+    private static string EmitProject(BindingRequest request)
+    {
+        var packageId = request.PackageId ?? "Cvolo." + request.Namespace;
+        return $"""
+<Project Sdk="Cvolo.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>{XmlEscape(packageId)}</AssemblyName>
+    <PackageId>{XmlEscape(packageId)}</PackageId>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>
+""";
+    }
+
+    private static string EmitMetadata(BindingModel model, BindingRequest request)
+    {
+        var writer = Header(request, "Binding target metadata.");
+        writer.Line($"namespace {request.Namespace};");
+        writer.Line();
+
+        if (model.Metadata.TryGetValue("version.major", out var major))
+            writer.Line($"public global int TargetVersionMajor = {major};");
+        if (model.Metadata.TryGetValue("version.minor", out var minor))
+            writer.Line($"public global int TargetVersionMinor = {minor};");
+        if (model.Metadata.TryGetValue("sizeof.pointer", out var pointerSize))
+            writer.Line($"public global int NativePointerSize = {pointerSize};");
+        if (model.Metadata.TryGetValue("sizeof.long", out var longSize))
+            writer.Line($"public global int NativeLongSize = {longSize};");
+
+        if (!model.Metadata.ContainsKey("version.major") &&
+            !model.Metadata.ContainsKey("sizeof.pointer") &&
+            !model.Metadata.ContainsKey("sizeof.long"))
+        {
+            writer.Line("// No numeric target metadata was produced by this source frontend.");
+        }
+
+        if (model.Metadata.TryGetValue("api", out var api) ||
+            model.Metadata.TryGetValue("profile", out _) ||
+            model.Metadata.TryGetValue("target", out _))
+        {
+            writer.Line();
+            writer.Line($"// api: {api ?? "n/a"}");
+            if (model.Metadata.TryGetValue("profile", out var profile))
+                writer.Line($"// profile: {profile}");
+            if (model.Metadata.TryGetValue("target", out var target))
+                writer.Line($"// target: {target}");
+        }
+
+        return writer.ToString();
+    }
+
+    private static (string Public, string Internal) EmitTypes(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
+    {
+        var publicWriter = Header(request, "Public native ABI types.");
+        publicWriter.Line($"namespace {request.Namespace};");
+        publicWriter.Line();
+        var internalWriter = Header(request, "Internal native ABI types.");
+        internalWriter.Line($"using {request.Namespace};");
+        internalWriter.Line();
+        internalWriter.Line($"namespace {request.Namespace}.Native;");
+        internalWriter.Line();
+        var typeVisibility = new PublicTypeReachability(model);
+        var writer = publicWriter;
+        var internalCount = 0;
+        void SelectWriter(BindingDeclaration declaration)
+        {
+            var isPublic = typeVisibility.Visibility(declaration) == "public";
+            writer = isPublic ? publicWriter : internalWriter;
+            if (!isPublic) internalCount++;
+        }
+
+        foreach (var callback in DistinctByName(model.Callbacks))
+        {
+            SelectWriter(callback);
+            writer.Documentation(callback.Documentation, $"Native callback type {callback.NativeName}.");
+            var returnType = NativeAbiTypeLowering.Map(callback.ReturnType, model, profile.TypeMapper, TypeUsage.Return, diagnostics);
+            var parameters = callback.Parameters.Select(p =>
+                $"{NativeAbiTypeLowering.Map(p.Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics).Text} {profile.Naming.Parameter(p)}");
+            writer.Line($"{typeVisibility.Visibility(callback)} unsafe \"{Convention(callback.CallingConvention)}\" delegate {returnType.Text} {profile.Naming.Callback(callback)}({string.Join(", ", parameters)});");
+            writer.Line();
+        }
+
+        foreach (var record in DistinctByName(model.Structs))
+        {
+            SelectWriter(record);
+            if (record.IsOpaque)
+            {
+                writer.Line($"// Opaque native type {record.NativeName}; pointer uses lower to void* in this binding version.");
+                continue;
+            }
+
+            writer.Documentation(record.Documentation, $"Native struct {record.NativeName}.");
+            if (record.IsPacked)
+                writer.Line("[Packed]");
+            if (record.ExplicitAlignment is int alignment)
+                writer.Line($"[Align({alignment})]");
+            var mappedFields = record.Fields
+                .Select(field => (Field: field, Type: profile.TypeMapper.Map(field.Type, model, TypeUsage.Field, diagnostics)))
+                .ToArray();
+            // Cvolo permits pointer fields in a struct without an unsafe modifier.
+            // `public unsafe struct` is not part of the language grammar.
+            writer.Line($"{typeVisibility.Visibility(record)} struct {profile.Naming.Type(record)}");
+            writer.Line("{");
+            foreach (var field in mappedFields)
+                writer.Line($"    {typeVisibility.Visibility(record)} {field.Type.Text} {profile.Naming.Field(field.Field)};");
+            writer.Line("}");
+            writer.Line();
+        }
+
+        foreach (var union in DistinctByName(model.Unions))
+        {
+            SelectWriter(union);
+            if (union.IsOpaque)
+            {
+                writer.Line($"// Opaque native union {union.NativeName}; pointer uses lower to void* in this binding version.");
+                continue;
+            }
+
+            writer.Documentation(union.Documentation, $"Native union {union.NativeName}.");
+            if (union.IsPacked)
+                writer.Line("[Packed]");
+            if (union.ExplicitAlignment is int alignment)
+                writer.Line($"[Align({alignment})]");
+            writer.Line($"{typeVisibility.Visibility(union)} unsafe union {profile.Naming.Type(union)}");
+            writer.Line("{");
+            foreach (var field in union.Fields)
+            {
+                var mapped = profile.TypeMapper.Map(field.Type, model, TypeUsage.Field, diagnostics);
+                writer.Line($"    {mapped.Text} {profile.Naming.Field(field)};");
+            }
+            writer.Line("}");
+            writer.Line();
+        }
+
+        foreach (var @enum in DistinctByName(model.Enums))
+        {
+            SelectWriter(@enum);
+            writer.Documentation(@enum.Documentation, $"Native enum {@enum.NativeName}.");
+            var storage = profile.TypeMapper.Map(@enum.StorageType, model, TypeUsage.Field, diagnostics).Text;
+            writer.Line($"{typeVisibility.Visibility(@enum)} enum {profile.Naming.Type(@enum)} : {storage}");
+            writer.Line("{");
+            for (var i = 0; i < @enum.Values.Count; i++)
+            {
+                var item = @enum.Values[i];
+                var comma = i + 1 == @enum.Values.Count ? string.Empty : ",";
+                var value = string.IsNullOrWhiteSpace(item.Value) ? string.Empty : " = " + NormalizeLiteral(item.Value!);
+                writer.Line($"    {CvoloIdentifier.PascalCase(item.Name)}{value}{comma}");
+            }
+            writer.Line("}");
+            writer.Line();
+        }
+
+        var concreteNames = model.Structs.Select(x => x.NativeName)
+            .Concat(model.Unions.Select(x => x.NativeName))
+            .Concat(model.Enums.Select(x => x.NativeName))
+            .Concat(model.Callbacks.Select(x => x.NativeName))
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var alias in DistinctByName(model.Aliases))
+        {
+            if (concreteNames.Contains(alias.NativeName))
+                continue;
+            if (alias.TargetType is NamedType named && string.Equals(named.Name, alias.NativeName, StringComparison.Ordinal))
+                continue;
+            // A typedef to an opaque struct/union cannot be declared by value.
+            // Do not emit `alias SoundGroup = Sound` if Sound was omitted.
+            // Pointers referring to this typedef are still lowered to void*
+            // by CAbiTypeMapper, including transitive typedef chains.
+            if (OpaqueTypeResolver.ReferencesOpaqueByValue(alias.TargetType, model))
+                continue;
+
+            SelectWriter(alias);
+            var mapped = profile.TypeMapper.Map(alias.TargetType, model, TypeUsage.Alias, diagnostics);
+            writer.Documentation(alias.Documentation, $"Native type alias {alias.NativeName}.");
+            // Cvolo type aliases currently have no visibility modifier in the grammar.
+            writer.Line($"alias {profile.Naming.Type(alias)} = {mapped.Text};");
+            writer.Line();
+        }
+
+        return (publicWriter.ToString(), internalCount > 0 ? internalWriter.ToString() : string.Empty);
+    }
+
+    private static string EmitConstants(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
+    {
+        var writer = Header(request, "Native constants.");
+        writer.Line($"namespace {request.Namespace};");
+        writer.Line();
+
+        var constants = DistinctByName(model.Constants).ToArray();
+        var byName = constants.ToDictionary(x => x.NativeName, StringComparer.Ordinal);
+
+        foreach (var constant in constants)
+        {
+            if (constant.Documentation is { Summary: { Length: > 0 } })
+                writer.Documentation(constant.Documentation, $"Native constant {constant.NativeName}.");
+            var type = InferConstantType(constant, byName, new HashSet<string>(StringComparer.Ordinal));
+            // Global initializers cannot reference another global in Cvolo.
+            // Fold C macro aliases through to literal values, including bitwise combinations.
+            if (!NativeConstantResolver.TryResolve(constant, byName, out var value, out var error))
+            {
+                diagnostics.Warning(DiagnosticIds.UnsupportedMacro,
+                    $"Constant '{constant.NativeName}' skipped: {error}", constant.Location);
+                continue;
+            }
+            writer.Line($"public global {type} {profile.Naming.Constant(constant)} = {value};");
+            writer.Line();
+        }
+
+        return writer.ToString();
+    }
+
+    private static string EmitNative(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
+    {
+        var writer = Header(request, "Raw native ABI surface. Do not use directly unless you need exact native signatures.");
+        writer.Line($"using {request.Namespace};");
+        writer.Line();
+        writer.Line($"namespace {request.Namespace}.Native;");
+        writer.Line();
+
+        var functions = DistinctByName(model.Functions).ToArray();
+        var support = profile.Loader.BuildNativeSupport(model, request, profile.Naming, profile.TypeMapper, diagnostics);
+        if (!string.IsNullOrWhiteSpace(support))
+        {
+            foreach (var line in support!.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+                writer.Line(line);
+            writer.Line();
+        }
+
+        if (profile.Loader.HasLoader)
+        {
+            foreach (var group in functions.GroupBy(x => x.CallingConvention))
+            {
+                writer.Line($"unsafe \"{Convention(group.Key)}\"");
+                writer.Line("{");
+                foreach (var function in group)
+                {
+                    var signature = NativeDelegateSignature(function, model, profile, diagnostics);
+                    writer.Line($"    {(request.EmitWrappers ? "internal" : "public")} delegate {signature};");
+                }
+                writer.Line("}");
+                writer.Line();
+            }
+
+            foreach (var function in functions)
+            {
+                writer.Line($"{(request.EmitWrappers ? "internal" : "public")} global var {profile.Naming.ProcedureType(function)} {profile.Naming.NativeFunction(function)};");
+            }
+        }
+        else
+        {
+            var library = request.LibraryName;
+            if (string.IsNullOrWhiteSpace(library))
+                library = Path.GetFileNameWithoutExtension(request.InputPath);
+
+            foreach (var group in functions.GroupBy(x => x.CallingConvention))
+            {
+                writer.Line(LibraryImportAttribute(library!, request));
+                writer.Line($"extern \"{Convention(group.Key)}\"");
+                writer.Line("{");
+                foreach (var function in group)
+                {
+                    var rawName = profile.Naming.NativeFunction(function);
+                    if (!string.Equals(rawName, function.NativeName, StringComparison.Ordinal))
+                        writer.Line($"    [ImportName(\"{EscapeString(function.NativeName)}\")]");
+
+                    var ret = NativeAbiTypeLowering.Map(function.ReturnType, model, profile.TypeMapper, TypeUsage.Return, diagnostics).Text;
+                    var parameters = function.Parameters.Select(p =>
+                        $"{NativeAbiTypeLowering.Map(p.Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics).Text} {profile.Naming.Parameter(p)}").ToList();
+                    if (function.IsVariadic)
+                        parameters.Add("...");
+
+                    writer.Line($"    {(request.EmitWrappers ? "internal" : "public")} {ret} {rawName}({string.Join(", ", parameters)});");
+                }
+                writer.Line("}");
+                writer.Line();
+            }
+        }
+
+        return writer.ToString();
+    }
+
+    private static string EmitApi(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
+    {
+        var writer = Header(request, "Thin public wrappers over the raw native ABI.");
+        writer.Line($"using Native = {request.Namespace}.Native;");
+        writer.Line();
+        writer.Line($"namespace {request.Namespace};");
+        writer.Line();
+
+        foreach (var function in DistinctByName(model.Functions))
+        {
+            if (function.IsVariadic)
+            {
+                diagnostics.Warning(DiagnosticIds.VariadicWrapperSkipped,
+                    $"Public wrapper for variadic function '{function.NativeName}' was skipped; the raw Native declaration is still generated.", function.Location);
+                continue;
+            }
+
+            writer.Documentation(function.Documentation, $"Calls {function.NativeName}.");
+            if (ContainsNestedPointers(function.ReturnType) || function.Parameters.Any(p => ContainsNestedPointers(p.Type)))
+                writer.Line("/// <remarks>Nested native pointers are represented as nint* (pointer-sized address slots). Cast individual addresses explicitly.</remarks>");
+
+            var ret = profile.TypeMapper.Map(function.ReturnType, model, TypeUsage.Return, diagnostics);
+            var mappedParameters = function.Parameters
+                .Select(p => (Parameter: p, Type: profile.TypeMapper.Map(p.Type, model, TypeUsage.Parameter, diagnostics)))
+                .ToArray();
+            // Integer <-> enum casts are explicit in Cvolo. The direct integer-to-enum
+            // cast must be emitted in an unsafe context (safe casts return Option<Enum>).
+            var hasEnumReturn = NativeAbiTypeLowering.IsByValueEnum(function.ReturnType, model);
+            var hasEnumArguments = function.Parameters.Any(p => NativeAbiTypeLowering.IsByValueEnum(p.Type, model));
+            var requiresUnsafe = hasEnumReturn || hasEnumArguments ||
+                profile.Safety.RequiresUnsafe(function, ret, mappedParameters.Select(x => x.Type).ToArray());
+
+            if (!requiresUnsafe)
+                writer.Line("[UnsafeBody]");
+
+            var declarationParameters = mappedParameters.Select(x => $"{x.Type.Text} {profile.Naming.Parameter(x.Parameter)}");
+            writer.Line($"public {(requiresUnsafe ? "unsafe " : string.Empty)}{ret.Text} {profile.Naming.Function(function)}({string.Join(", ", declarationParameters)})");
+            writer.Line("{");
+            var callParameters = string.Join(", ", function.Parameters.Select(p =>
+            {
+                var name = profile.Naming.Parameter(p);
+                if (!NativeAbiTypeLowering.IsByValueEnum(p.Type, model))
+                    return name;
+                var nativeType = NativeAbiTypeLowering.Map(p.Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics).Text;
+                return $"({nativeType}){name}";
+            }));
+            var call = $"Native.{profile.Naming.NativeFunction(function)}({callParameters})";
+            if (ret.Text == "void")
+                writer.Line($"    {call};");
+            else if (hasEnumReturn)
+                writer.Line($"    return ({ret.Text}){call};");
+            else
+                writer.Line($"    return {call};");
+            writer.Line("}");
+            writer.Line();
+        }
+
+        return writer.ToString();
+    }
+
+    private static bool ContainsNestedPointers(BindingType type) => type switch
+    {
+        PointerType { ElementType: PointerType or FunctionPointerType } => true,
+        PointerType pointer => ContainsNestedPointers(pointer.ElementType),
+        ArrayType array => ContainsNestedPointers(array.ElementType),
+        FunctionPointerType callback => ContainsNestedPointers(callback.ReturnType)
+            || callback.Parameters.Any(p => ContainsNestedPointers(p.Type)),
+        _ => false
+    };
+
+    private static string NativeDelegateSignature(FunctionDeclaration function, BindingModel model, BindingProfile profile, DiagnosticBag diagnostics)
+    {
+        var ret = NativeAbiTypeLowering.Map(function.ReturnType, model, profile.TypeMapper, TypeUsage.Return, diagnostics).Text;
+        var parameters = function.Parameters.Select(p =>
+            $"{NativeAbiTypeLowering.Map(p.Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics).Text} {profile.Naming.Parameter(p)}");
+        return $"{ret} {profile.Naming.ProcedureType(function)}({string.Join(", ", parameters)})";
+    }
+
+    private static CvoloCodeWriter Header(BindingRequest request, string description)
+    {
+        var writer = new CvoloCodeWriter();
+        writer.Line("// <auto-generated />");
+        writer.Line($"// {description}");
+        writer.Line($"// Source: {Path.GetFileName(request.InputPath)}");
+        writer.Line();
+        return writer;
+    }
+
+    private static IEnumerable<T> DistinctByName<T>(IEnumerable<T> declarations) where T : BindingDeclaration
+        => declarations.GroupBy(x => x.NativeName, StringComparer.Ordinal).Select(x => x.First());
+
+    private static BindingProfile WithCollisionSafeNames(BindingModel model, BindingProfile profile)
+    {
+        var naming = new CollisionSafeNamingPolicy(profile.Naming, BuildUniqueTypeNameMap(model, profile.Naming));
+        var mapper = profile.TypeMapper is CAbiTypeMapper
+            ? new CAbiTypeMapper(naming)
+            : profile.TypeMapper;
+        return profile with { Naming = naming, TypeMapper = mapper };
+    }
+
+    private static Dictionary<BindingDeclaration, string> BuildUniqueTypeNameMap(BindingModel model, INamingPolicy naming)
+    {
+        var visibility = new PublicTypeReachability(model);
+        var byNamespace = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+        {
+            ["public"] = new(StringComparer.Ordinal),
+            ["internal"] = new(StringComparer.Ordinal)
+        };
+        var names = new Dictionary<BindingDeclaration, string>();
+
+        foreach (var declaration in TypeDeclarationsInEmissionOrder(model))
+        {
+            var bucketName = visibility.Visibility(declaration) == "public" ? "public" : "internal";
+            var used = byNamespace[bucketName];
+            var baseName = declaration is CallbackDeclaration callback
+                ? naming.Callback(callback)
+                : naming.Type(declaration);
+            var name = UniqueTypeName(baseName, TypeCollisionSuffix(declaration), used);
+            names[declaration] = name;
+        }
+
+        return names;
+    }
+
+    private static IEnumerable<BindingDeclaration> TypeDeclarationsInEmissionOrder(BindingModel model)
+    {
+        foreach (var callback in DistinctByName(model.Callbacks))
+            yield return callback;
+        foreach (var record in DistinctByName(model.Structs).Where(record => !record.IsOpaque))
+            yield return record;
+        foreach (var union in DistinctByName(model.Unions).Where(union => !union.IsOpaque))
+            yield return union;
+        foreach (var @enum in DistinctByName(model.Enums))
+            yield return @enum;
+    }
+
+    private static string UniqueTypeName(string baseName, string suffix, HashSet<string> used)
+    {
+        if (used.Add(baseName))
+            return baseName;
+
+        var candidate = baseName + suffix;
+        if (used.Add(candidate))
+            return candidate;
+
+        for (var i = 2; ; i++)
+        {
+            candidate = baseName + suffix + i.ToString(CultureInfo.InvariantCulture);
+            if (used.Add(candidate))
+                return candidate;
+        }
+    }
+
+    private static string TypeCollisionSuffix(BindingDeclaration declaration) => declaration switch
+    {
+        CallbackDeclaration => "Callback",
+        StructDeclaration => "Struct",
+        UnionDeclaration => "Union",
+        EnumDeclaration => "Enum",
+        _ => "Type"
+    };
+
+    private sealed class CollisionSafeNamingPolicy(INamingPolicy inner, IReadOnlyDictionary<BindingDeclaration, string> typeNames) : INamingPolicy
+    {
+        public string Function(FunctionDeclaration declaration) => inner.Function(declaration);
+        public string NativeFunction(FunctionDeclaration declaration) => inner.NativeFunction(declaration);
+        public string ProcedureType(FunctionDeclaration declaration) => inner.ProcedureType(declaration);
+        public string Constant(ConstantDeclaration declaration) => inner.Constant(declaration);
+        public string Type(BindingDeclaration declaration) => typeNames.TryGetValue(declaration, out var name) ? name : inner.Type(declaration);
+        public string Parameter(Parameter parameter) => inner.Parameter(parameter);
+        public string Field(Field field) => inner.Field(field);
+        public string Callback(CallbackDeclaration declaration) => typeNames.TryGetValue(declaration, out var name) ? name : inner.Callback(declaration);
+    }
+
+    private static string Convention(CallingConvention convention) => convention == CallingConvention.System ? "system" : "C";
+
+    private static string InferConstantType(ConstantDeclaration constant, IReadOnlyDictionary<string, ConstantDeclaration> byName, HashSet<string> active)
+    {
+        if (!active.Add(constant.NativeName)) return "int";
+        var symbolic = IdentifierRegex().Matches(constant.Value)
+            .Select(m => m.Value)
+            .Where(name => byName.ContainsKey(name) && name != constant.NativeName)
+            .ToArray();
+        // Symbol aliases (and bitwise combinations of aliases) carry the base constant type.
+        if (symbolic.Length > 0 && symbolic.Length == IdentifierRegex().Matches(constant.Value).Count)
+            return InferConstantType(byName[symbolic[0]], byName, active);
+        if (constant.Type is PrimitiveType primitive)
+        {
+            return primitive.Kind switch
+            {
+                PrimitiveKind.Bool => "bool",
+                PrimitiveKind.SByte => "sbyte",
+                PrimitiveKind.Byte => "byte",
+                PrimitiveKind.Short => "short",
+                PrimitiveKind.UShort => "ushort",
+                PrimitiveKind.Int => "int",
+                PrimitiveKind.UInt => "uint",
+                PrimitiveKind.Long => "long",
+                PrimitiveKind.ULong => "ulong",
+                PrimitiveKind.LongLong => "long",
+                PrimitiveKind.ULongLong => "ulong",
+                PrimitiveKind.Float => "float",
+                PrimitiveKind.Double => "double",
+                PrimitiveKind.Char => "char",
+                _ => "uint"
+            };
+        }
+
+        var value = constant.Value.Trim();
+        if (value.StartsWith('"')) return "string";
+        if (value.StartsWith('\'')) return "char";
+        // Detect hexadecimal integer literals BEFORE checking F/f floating suffixes.
+        // In 0x0002000F the final 'F' is a hexadecimal digit, not a float suffix.
+        // We also preserve explicitly wide/unsigned integer suffixes.
+        if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+        {
+            var clean = value[2..].TrimEnd('u', 'U', 'l', 'L');
+            if (ulong.TryParse(clean, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed))
+            {
+                if (value.EndsWith("UL", StringComparison.OrdinalIgnoreCase) ||
+                    value.EndsWith("ULL", StringComparison.OrdinalIgnoreCase) ||
+                    parsed > uint.MaxValue)
+                    return "ulong";
+                if (value.EndsWith('L') || value.EndsWith('l'))
+                    return "long";
+                return "uint";
+            }
+        }
+        if (value.EndsWith("UL", StringComparison.OrdinalIgnoreCase) || value.EndsWith("ULL", StringComparison.OrdinalIgnoreCase)) return "ulong";
+        if (value.EndsWith('L') || value.EndsWith('l')) return "long";
+        if (value.EndsWith('F') || value.EndsWith('f')) return "float";
+        if (Regex.IsMatch(value, @"^[+-]?(?:[0-9]+\.[0-9]*|[0-9]+[eE][+-]?[0-9]+)")) return "double";
+        if (value.StartsWith('-')) return "int";
+        return "int";
+    }
+
+    private static string NormalizeLiteral(string value)
+    {
+        var result = value.Trim();
+        result = result.Replace("ULL", "UL", StringComparison.OrdinalIgnoreCase)
+            .Replace("LLU", "UL", StringComparison.OrdinalIgnoreCase)
+            .Replace("LL", "L", StringComparison.OrdinalIgnoreCase);
+        return result;
+    }
+
+    /// <summary>
+    /// Cvolo's linker resolves win:/linux:/mac: paths relative to the consuming
+    /// executable project directory, not relative to the generated package.
+    /// A bare library name alone would become -l&lt;name&gt; (glfw3.lib on Windows).
+    /// </summary>
+    private static string LibraryImportAttribute(string library, BindingRequest request)
+    {
+        var arguments = new List<string> { $"\"{EscapeString(library)}\"" };
+        if (!string.IsNullOrWhiteSpace(request.LibraryWinPath))
+            arguments.Add($"win: \"{EscapeString(request.LibraryWinPath)}\"");
+        if (!string.IsNullOrWhiteSpace(request.LibraryLinuxPath))
+            arguments.Add($"linux: \"{EscapeString(request.LibraryLinuxPath)}\"");
+        if (!string.IsNullOrWhiteSpace(request.LibraryMacPath))
+            arguments.Add($"mac: \"{EscapeString(request.LibraryMacPath)}\"");
+        return $"[LibraryImport({string.Join(", ", arguments)})]";
+    }
+
+    private static string EscapeString(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    private static string XmlEscape(string value) => System.Security.SecurityElement.Escape(value) ?? value;
+
+    [GeneratedRegex(@"\b[A-Za-z_][A-Za-z0-9_]*\b")]
+    private static partial Regex IdentifierRegex();
+}

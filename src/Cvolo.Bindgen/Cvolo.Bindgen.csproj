@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>cvolo-bindgen</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Cvolo.Bindgen.Core\Cvolo.Bindgen.Core.csproj" />
+    <ProjectReference Include="..\Cvolo.Bindgen.Clang\Cvolo.Bindgen.Clang.csproj" />
+    <ProjectReference Include="..\Cvolo.Bindgen.Khronos\Cvolo.Bindgen.Khronos.csproj" />
+  </ItemGroup>
+</Project>

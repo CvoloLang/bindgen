@@ -1,0 +1,192 @@
+using System.Text.RegularExpressions;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
+using Cvolo.Bindgen.Core.Models.Types;
+
+namespace Cvolo.Bindgen.Clang.Parsing;
+
+internal static partial class CTypeSpellingParser
+{
+    public static BindingType Parse(string spelling)
+    {
+        var text = Normalize(spelling);
+        text = StripAttributes(text);
+
+        var functionPointer = FunctionPointerRegex().Match(text);
+        if (functionPointer.Success)
+        {
+            var returnType = Parse(functionPointer.Groups["ret"].Value);
+            var parametersText = functionPointer.Groups["args"].Value.Trim();
+            var parameters = ParseFunctionPointerParameters(parametersText);
+            return new FunctionPointerType(returnType, parameters, ParseConvention(spelling));
+        }
+
+        var arrayMatches = new List<long?>();
+        while (true)
+        {
+            var match = ArrayRegex().Match(text);
+            if (!match.Success)
+                break;
+
+            arrayMatches.Add(long.TryParse(match.Groups["length"].Value, out var length) ? length : null);
+            text = match.Groups["base"].Value.Trim();
+        }
+
+        var pointerDepth = text.Count(c => c == '*');
+        var isConst = ContainsWord(text, "const");
+        text = text.Replace("*", " ", StringComparison.Ordinal);
+        text = RemoveQualifier(text, "const");
+        text = RemoveQualifier(text, "volatile");
+        text = RemoveQualifier(text, "restrict");
+        text = RemoveQualifier(text, "_Nonnull");
+        text = RemoveQualifier(text, "_Nullable");
+        text = Normalize(text);
+
+        BindingType type = ParseBase(text);
+        for (var i = 0; i < pointerDepth; i++)
+            type = new PointerType(type, isConst && i == 0);
+
+        foreach (var length in arrayMatches.AsEnumerable().Reverse())
+            type = new ArrayType(type, length);
+
+        return type;
+    }
+
+    public static CallingConvention ParseConvention(string spelling)
+    {
+        if (spelling.Contains("stdcall", StringComparison.OrdinalIgnoreCase) ||
+            spelling.Contains("__stdcall", StringComparison.OrdinalIgnoreCase) ||
+            spelling.Contains("WINAPI", StringComparison.OrdinalIgnoreCase) ||
+            spelling.Contains("APIENTRY", StringComparison.OrdinalIgnoreCase))
+            return CallingConvention.System;
+        return CallingConvention.C;
+    }
+
+    private static IReadOnlyList<Parameter> ParseFunctionPointerParameters(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text == "void")
+            return [];
+
+        var parts = SplitTopLevel(text);
+        var result = new List<Parameter>(parts.Count);
+        for (var i = 0; i < parts.Count; i++)
+            result.Add(new Parameter($"arg{i}", Parse(parts[i])));
+        return result;
+    }
+
+    private static List<string> SplitTopLevel(string text)
+    {
+        var result = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            switch (text[i])
+            {
+                case '(':
+                case '[':
+                    depth++;
+                    break;
+                case ')':
+                case ']':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    result.Add(text[start..i].Trim());
+                    start = i + 1;
+                    break;
+            }
+        }
+        result.Add(text[start..].Trim());
+        return result;
+    }
+
+    private static BindingType ParseBase(string value)
+    {
+        var text = value.Trim();
+        if (text.StartsWith("struct ", StringComparison.Ordinal))
+            return new NamedType(text[7..].Trim());
+        if (text.StartsWith("union ", StringComparison.Ordinal))
+            return new NamedType(text[6..].Trim());
+        if (text.StartsWith("enum ", StringComparison.Ordinal))
+            return new NamedType(text[5..].Trim());
+
+        var key = NormalizeBuiltin(text);
+        return key switch
+        {
+            "void" => new PrimitiveType(PrimitiveKind.Void),
+            "_Bool" or "bool" => new PrimitiveType(PrimitiveKind.Bool),
+            "char" or "signed char" => new PrimitiveType(key == "char" ? PrimitiveKind.Char : PrimitiveKind.SByte),
+            "unsigned char" => new PrimitiveType(PrimitiveKind.Byte),
+            "short" or "short int" or "signed short" or "signed short int" => new PrimitiveType(PrimitiveKind.Short),
+            "unsigned short" or "unsigned short int" => new PrimitiveType(PrimitiveKind.UShort),
+            "int" or "signed" or "signed int" => new PrimitiveType(PrimitiveKind.Int),
+            "unsigned" or "unsigned int" => new PrimitiveType(PrimitiveKind.UInt),
+            "long" or "long int" or "signed long" or "signed long int" => new PrimitiveType(PrimitiveKind.Long),
+            "unsigned long" or "unsigned long int" => new PrimitiveType(PrimitiveKind.ULong),
+            "long long" or "long long int" or "signed long long" or "signed long long int" => new PrimitiveType(PrimitiveKind.LongLong),
+            "unsigned long long" or "unsigned long long int" => new PrimitiveType(PrimitiveKind.ULongLong),
+            "float" => new PrimitiveType(PrimitiveKind.Float),
+            "double" => new PrimitiveType(PrimitiveKind.Double),
+            _ => new NamedType(text)
+        };
+    }
+
+    private static string NormalizeBuiltin(string text)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (words.Count <= 1)
+            return text;
+
+        // Clang may spell equivalent integer types in different word orders.
+        var unsigned = words.Remove("unsigned");
+        var signed = words.Remove("signed");
+        var intWord = words.Remove("int");
+        var longCount = words.RemoveAll(x => x == "long");
+        var shortWord = words.Remove("short");
+
+        if (words.Count != 0)
+            return text;
+
+        if (shortWord)
+            return unsigned ? "unsigned short" : signed ? "signed short" : "short";
+        if (longCount == 2)
+            return unsigned ? "unsigned long long" : signed ? "signed long long" : "long long";
+        if (longCount == 1)
+            return unsigned ? "unsigned long" : signed ? "signed long" : "long";
+        if (intWord || unsigned || signed)
+            return unsigned ? "unsigned int" : signed ? "signed int" : "int";
+        return text;
+    }
+
+    private static string StripAttributes(string value)
+    {
+        var result = AttributeRegex().Replace(value, "");
+        result = DeclspecRegex().Replace(result, "");
+        result = result.Replace("__cdecl", "", StringComparison.Ordinal)
+            .Replace("__stdcall", "", StringComparison.Ordinal)
+            .Replace("__fastcall", "", StringComparison.Ordinal);
+        return Normalize(result);
+    }
+
+    private static string RemoveQualifier(string text, string qualifier)
+        => Regex.Replace(text, $@"\b{Regex.Escape(qualifier)}\b", " ");
+
+    private static bool ContainsWord(string text, string word)
+        => Regex.IsMatch(text, $@"\b{Regex.Escape(word)}\b");
+
+    private static string Normalize(string text)
+        => Regex.Replace(text.Trim(), @"\s+", " ");
+
+    [GeneratedRegex(@"^(?<ret>.+?)\s*\(\s*\*\s*(?:const\s*)?\)\s*\((?<args>.*)\)\s*(?:__attribute__\(\(.*\)\))?$")]
+    private static partial Regex FunctionPointerRegex();
+
+    [GeneratedRegex(@"^(?<base>.+?)\s*\[\s*(?<length>\d*)\s*\]$")]
+    private static partial Regex ArrayRegex();
+
+    [GeneratedRegex(@"__attribute__\s*\(\(.*?\)\)")]
+    private static partial Regex AttributeRegex();
+
+    [GeneratedRegex(@"__declspec\s*\(.*?\)")]
+    private static partial Regex DeclspecRegex();
+}

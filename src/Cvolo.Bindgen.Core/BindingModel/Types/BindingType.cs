@@ -1,0 +1,41 @@
+using System.Text.Json.Serialization;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
+
+namespace Cvolo.Bindgen.Core.Models.Types;
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "$kind")]
+[JsonDerivedType(typeof(PrimitiveType), "primitive")]
+[JsonDerivedType(typeof(NamedType), "named")]
+[JsonDerivedType(typeof(PointerType), "pointer")]
+[JsonDerivedType(typeof(ArrayType), "array")]
+[JsonDerivedType(typeof(FunctionPointerType), "functionPointer")]
+public abstract record BindingType;
+
+public enum PrimitiveKind
+{
+    Void,
+    Bool,
+    SByte,
+    Byte,
+    Short,
+    UShort,
+    Int,
+    UInt,
+    Long,
+    ULong,
+    LongLong,
+    ULongLong,
+    Float,
+    Double,
+    Char
+}
+
+public sealed record PrimitiveType(PrimitiveKind Kind) : BindingType;
+public sealed record NamedType(string Name) : BindingType;
+public sealed record PointerType(BindingType ElementType, bool IsConst = false) : BindingType;
+public sealed record ArrayType(BindingType ElementType, long? Length) : BindingType;
+public sealed record FunctionPointerType(
+    BindingType ReturnType,
+    IReadOnlyList<Parameter> Parameters,
+    CallingConvention CallingConvention) : BindingType;
