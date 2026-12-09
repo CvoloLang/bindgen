@@ -242,6 +242,18 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
         typedef struct { fixture_nested value; } fixture_nested_parent;
         int visit_nested(fixture_nested* ptr);
         typedef struct unsupported { unsigned flags : 3; int value; } unsupported;
+        #pragma pack(push, 1)
+        struct pack_one { char a; int b; };
+        #pragma pack(pop)
+        #pragma pack(push, 2)
+        union pack_two { char a; int b; };
+        #pragma pack(pop)
+        struct pack_parent { struct pack_one value; };
+        struct normal_record { char a; int b; };
+        int use_pack_one(struct pack_one* value);
+        int use_pack_two(union pack_two* value);
+        int use_pack_parent(struct pack_parent* value);
+        struct pack_one new_pack_one(void);
         typedef struct FILE FILE;
         // Opaque pointer-only typedefs (miniaudio ma_sound / ma_sound_group).
         typedef struct opaque_sound opaque_sound;
@@ -270,6 +282,15 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
           clangModel.Find<FunctionDeclaration>("inline_helper") is null &&
           clangModel.Find<FunctionDeclaration>("public_function") is not null,
         "Clang: internal-linkage functions are excluded while external declarations are retained");
+    Check(clangModel.Find<StructDeclaration>("pack_one") is { IsOpaque: true } &&
+          clangModel.Find<UnionDeclaration>("pack_two") is { IsOpaque: true } &&
+          clangModel.Find<StructDeclaration>("pack_parent") is { IsOpaque: true },
+        "Clang: unverified pragma packing makes records and embedding records opaque");
+    Check(clangModel.Find<StructDeclaration>("normal_record") is { IsOpaque: false },
+        "Clang: pragma pack pop restores ordinary record layout");
+    Check(clangDiagnostics.Items.Any(d => d.Id == DiagnosticIds.UnsupportedLayout && d.Message.Contains("'pack_one'")) &&
+          clangDiagnostics.Items.Any(d => d.Id == DiagnosticIds.UnsupportedLayout && d.Message.Contains("'pack_two'")),
+        "Clang: unverified packing produces layout diagnostics");
     Check(clangModel.Structs.Count(s => s.NativeName == "engine") == 1,
         "Clang: forward declaration and complete record are canonicalized");
     Check(clangModel.Find<StructDeclaration>("engine") is { IsOpaque: false, Fields.Count: 2 },
@@ -319,6 +340,10 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
     Check(!fixtureNative.Contains("internal_helper") && !fixtureNative.Contains("inline_helper") &&
           fixtureNative.Contains("[ImportName(\"public_function\")]"),
         "Emitter: native imports exclude internal-linkage functions");
+    Check(fixtureNative.Contains("UsePackOne(void* value)") &&
+          fixtureNative.Contains("UsePackTwo(void* value)") &&
+          fixtureNative.Contains("UsePackParent(void* value)"),
+        "Emitter: opaque packed records preserve pointer-only imports");
     Check(fixtureNative.Contains("internal int CheckFormat(int fmt, int mode)") &&
           clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("Native.CheckFormat((int)fmt, (int)mode)"),
         "Clang: typedef enum parameters and result use ABI-safe integer native signatures");
@@ -332,7 +357,13 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
     var partial = realPipeline.RunAsync(fixtureRequest with { AllowPartial = true }, writeOutput: true).GetAwaiter().GetResult();
     Check(partial.Success && partial.Diagnostics.Any(d => d.Id == DiagnosticIds.PartialAbiSkipped),
         "--allow-partial skips unsupported by-value signatures with diagnostic");
+    Check(strict.Diagnostics.Any(d => d.Id == DiagnosticIds.UnsupportedLayout && d.Message.Contains("'new_pack_one'")),
+        "Strict mode rejects unverified packed record returns");
+    Check(partial.Diagnostics.Any(d => d.Id == DiagnosticIds.PartialAbiSkipped && d.Message.Contains("'new_pack_one'")),
+        "--allow-partial reports omitted packed record returns");
     var partialApi = partial.Output!.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content;
+    Check(!partialApi.Contains("NewPackOne(") && partialApi.Contains("UsePackOne(void* value)"),
+        "--allow-partial retains packed record pointers but omits by-value returns");
     Check(!partialApi.Contains("NewUnsupported(") && !partialApi.Contains("NewEngine(") &&
           !partialApi.Contains("NewPair(") && partialApi.Contains("UseCallbacks(") &&
           partialApi.Contains("VisitNested(void* ptr)"),

@@ -286,6 +286,13 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     isPacked = true;
                     continue;
                 }
+                if (childKind == "MaxFieldAlignmentAttr")
+                {
+                    // Clang's JSON AST does not expose the effective packing value.
+                    // Keep the record opaque rather than guessing its field offsets.
+                    hasUnsupportedLayout = true;
+                    continue;
+                }
                 if (childKind == "AlignedAttr")
                 {
                     explicitAlignment ??= TryReadAlignment(child);
