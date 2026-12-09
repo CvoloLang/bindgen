@@ -33,6 +33,9 @@ public sealed class BindingPipeline(
             var effectivePrefix = request.StripPrefix ?? namespacePrefix;
             var profile = profiles.Resolve(api, model.SourceKind, effectivePrefix);
             await profile.Documentation.EnrichAsync(model, request, diagnostics, cancellationToken);
+            if (request.AllowPartial)
+                model = CallbackAbiValidator.DropUnsupportedCallbacks(model, diagnostics);
+
             BindingModelValidator.Validate(model, diagnostics);
 
             // Never invent ABI layouts or calling classifications for aggregate

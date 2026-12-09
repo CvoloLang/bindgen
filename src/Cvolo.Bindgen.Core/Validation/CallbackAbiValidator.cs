@@ -15,30 +15,129 @@ internal static class CallbackAbiValidator
 {
     /// <summary>
     /// Checks named and inline callback types that the emitter may generate.
-    /// Errors are fatal in partial mode too, until callback omission and
-    /// dependency pruning are supported.
+    /// In strict mode, unsupported callbacks are fatal.
     /// </summary>
     public static void Validate(BindingModel model, DiagnosticBag diagnostics)
     {
         foreach (var declaration in model.Declarations)
         {
-            var unsupported = declaration switch
-            {
-                CallbackDeclaration callback => HasUnsupportedSignature(callback.ReturnType, callback.Parameters, model),
-                FunctionDeclaration function => ContainsUnsupportedCallback(function.ReturnType, model) ||
-                    function.Parameters.Any(parameter => ContainsUnsupportedCallback(parameter.Type, model)),
-                StructDeclaration { IsOpaque: false } record => record.Fields.Any(field => ContainsUnsupportedCallback(field.Type, model)),
-                UnionDeclaration { IsOpaque: false } union => union.Fields.Any(field => ContainsUnsupportedCallback(field.Type, model)),
-                AliasDeclaration alias => ContainsUnsupportedCallback(alias.TargetType, model),
-                _ => false
-            };
-
-            if (unsupported)
+            if (HasUnsupportedCallback(declaration, model))
             {
                 diagnostics.Error(DiagnosticIds.UnsupportedLayout,
                     $"Native declaration '{declaration.NativeName}' contains a callback passing or returning an unverified aggregate by value. Callback ABI verification is not implemented.", declaration.Location);
             }
         }
+    }
+
+    /// <summary>
+    /// Omits unsupported callbacks and declarations that depend on their types.
+    /// Includes pointer references so no retained declaration refers to a
+    /// removed type. No callback ABI or replacement layout is invented.
+    /// </summary>
+    public static BindingModel DropUnsupportedCallbacks(BindingModel model, DiagnosticBag diagnostics)
+    {
+        var retained = new List<BindingDeclaration>();
+        var omittedTypes = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var declaration in model.Declarations)
+        {
+            if (HasUnsupportedCallback(declaration, model))
+            {
+                ReportOmission(declaration, "contains a callback with an unverified by-value ABI", diagnostics);
+                if (IsTypeDeclaration(declaration))
+                    omittedTypes.Add(declaration.NativeName);
+            }
+            else
+            {
+                retained.Add(declaration);
+            }
+        }
+
+        // Repeat until all transitive dependencies have been removed,
+        // regardless of declaration order or recursive type references.
+        bool changed;
+        do
+        {
+            changed = false;
+            for (var i = retained.Count - 1; i >= 0; i--)
+            {
+                var declaration = retained[i];
+                if (!GetReferencedTypes(declaration).Any(type => ReferencesOmittedType(type, omittedTypes)))
+                    continue;
+
+                retained.RemoveAt(i);
+                ReportOmission(declaration, "depends on a type omitted because of an unsupported callback ABI", diagnostics);
+                if (IsTypeDeclaration(declaration))
+                    changed |= omittedTypes.Add(declaration.NativeName);
+            }
+        }
+        while (changed);
+
+        var clean = new BindingModel(model.SourceName, model.SourceKind);
+        foreach (var (key, value) in model.Metadata)
+            clean.Metadata[key] = value;
+
+        clean.AddRange(retained);
+        return clean;
+    }
+
+    /// <summary>
+    /// Reports each omitted declaration using the partial ABI diagnostic.
+    /// </summary>
+    private static void ReportOmission(BindingDeclaration declaration, string reason, DiagnosticBag diagnostics)
+    {
+        diagnostics.Warning(DiagnosticIds.PartialAbiSkipped,
+            $"Native declaration '{declaration.NativeName}' omitted: {reason}. Bindings are partial.", declaration.Location);
+    }
+
+    private static bool IsTypeDeclaration(BindingDeclaration declaration)
+    {
+        return declaration is AliasDeclaration or CallbackDeclaration or StructDeclaration or UnionDeclaration or EnumDeclaration;
+    }
+
+    /// <summary>
+    /// Enumerates emitted type positions. Opaque records do not expose fields.
+    /// </summary>
+    private static IEnumerable<BindingType> GetReferencedTypes(BindingDeclaration declaration)
+    {
+        return declaration switch
+        {
+            FunctionDeclaration function => function.Parameters.Select(parameter => parameter.Type).Prepend(function.ReturnType),
+            CallbackDeclaration callback => callback.Parameters.Select(parameter => parameter.Type).Prepend(callback.ReturnType),
+            StructDeclaration { IsOpaque: false } record => record.Fields.Select(field => field.Type),
+            UnionDeclaration { IsOpaque: false } union => union.Fields.Select(field => field.Type),
+            AliasDeclaration alias => [alias.TargetType],
+            EnumDeclaration enumeration => [enumeration.StorageType],
+            ConstantDeclaration { Type: { } type } => [type],
+            _ => []
+        };
+    }
+
+    private static bool ReferencesOmittedType(BindingType type, HashSet<string> omittedTypes)
+    {
+        return type switch
+        {
+            NamedType named => omittedTypes.Contains(named.Name),
+            PointerType pointer => ReferencesOmittedType(pointer.ElementType, omittedTypes),
+            ArrayType array => ReferencesOmittedType(array.ElementType, omittedTypes),
+            FunctionPointerType callback => ReferencesOmittedType(callback.ReturnType, omittedTypes) ||
+                callback.Parameters.Any(parameter => ReferencesOmittedType(parameter.Type, omittedTypes)),
+            _ => false
+        };
+    }
+
+    private static bool HasUnsupportedCallback(BindingDeclaration declaration, BindingModel model)
+    {
+        return declaration switch
+        {
+            CallbackDeclaration callback => HasUnsupportedSignature(callback.ReturnType, callback.Parameters, model),
+            FunctionDeclaration function => ContainsUnsupportedCallback(function.ReturnType, model) ||
+                function.Parameters.Any(parameter => ContainsUnsupportedCallback(parameter.Type, model)),
+            StructDeclaration { IsOpaque: false } record => record.Fields.Any(field => ContainsUnsupportedCallback(field.Type, model)),
+            UnionDeclaration { IsOpaque: false } union => union.Fields.Any(field => ContainsUnsupportedCallback(field.Type, model)),
+            AliasDeclaration alias => ContainsUnsupportedCallback(alias.TargetType, model),
+            _ => false
+        };
     }
 
     /// <summary>
