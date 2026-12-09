@@ -250,6 +250,9 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
         int use_opaque_group(opaque_sound_group_alias* group);
         int use_callbacks(fixture_io_callbacks* callbacks);
         int use_file(FILE* file);
+        static int internal_helper(int value) { return value; }
+        static inline int inline_helper(int value) { return value; }
+        int public_function(int value);
         engine new_engine(void);
         pair new_pair(void);
         unsupported new_unsupported(void);
@@ -263,6 +266,10 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
     };
     var clangDiagnostics = new DiagnosticBag();
     var clangModel = new ClangBindingSource().ReadAsync(fixtureRequest, clangDiagnostics).GetAwaiter().GetResult();
+    Check(clangModel.Find<FunctionDeclaration>("internal_helper") is null &&
+          clangModel.Find<FunctionDeclaration>("inline_helper") is null &&
+          clangModel.Find<FunctionDeclaration>("public_function") is not null,
+        "Clang: internal-linkage functions are excluded while external declarations are retained");
     Check(clangModel.Structs.Count(s => s.NativeName == "engine") == 1,
         "Clang: forward declaration and complete record are canonicalized");
     Check(clangModel.Find<StructDeclaration>("engine") is { IsOpaque: false, Fields.Count: 2 },
@@ -309,6 +316,9 @@ if (args.Contains("--clang-regression", StringComparer.Ordinal))
           clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("MaFormat fmt"),
         "Emitter: miniaudio-style enum signatures have concrete public declarations");
     var fixtureNative = clangEmit.Files.Single(f => f.RelativePath == "FixtureNative.cvl").Content;
+    Check(!fixtureNative.Contains("internal_helper") && !fixtureNative.Contains("inline_helper") &&
+          fixtureNative.Contains("[ImportName(\"public_function\")]"),
+        "Emitter: native imports exclude internal-linkage functions");
     Check(fixtureNative.Contains("internal int CheckFormat(int fmt, int mode)") &&
           clangEmit.Files.Single(f => f.RelativePath == "FixtureApi.cvl").Content.Contains("Native.CheckFormat((int)fmt, (int)mode)"),
         "Clang: typedef enum parameters and result use ABI-safe integer native signatures");

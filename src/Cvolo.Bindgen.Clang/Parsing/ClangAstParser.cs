@@ -217,6 +217,10 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
     private void ParseFunction(JsonElement node, BindingModel model)
     {
+        // Internal-linkage functions cannot be imported from a native library.
+        if (GetString(node, "storageClass") == "static")
+            return;
+
         var name = GetString(node, "name");
         var functionSpelling = GetTypeSpelling(node);
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(functionSpelling))
