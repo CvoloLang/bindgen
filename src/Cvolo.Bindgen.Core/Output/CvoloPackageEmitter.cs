@@ -138,13 +138,15 @@ public sealed partial class CvoloPackageEmitter
         {
             if (!previewLayout)
             {
-                if (packed || alignment is not null || pragmaPacking)
+                if (packed || alignment is not null || pragmaPacking || directive is { IsExplicit: true })
                     diagnostics.Error(DiagnosticIds.UnsupportedLayout, "Custom native record layout requires explicit preview mode.");
 
                 return;
             }
 
             var arguments = new List<string>();
+            if (directive is { IsExplicit: true })
+                arguments.Add("LayoutKind.Explicit");
             if (directive?.Pack is long pack)
                 arguments.Add($"Pack = {pack.ToString(CultureInfo.InvariantCulture)}");
             if (directive?.Align is long align)
@@ -192,7 +194,17 @@ public sealed partial class CvoloPackageEmitter
             writer.Line($"{typeVisibility.Visibility(record)} struct {profile.Naming.Type(record)}");
             writer.Line("{");
             foreach (var field in mappedFields)
+            {
+                if (previewLayout && record.PreviewLayout is { IsExplicit: true })
+                {
+                    // Native names identify the measured field even after
+                    // emitted naming and callback signature lowering.
+                    var offset = record.NativeLayout!.Fields.Single(member => member.Name == field.Field.Name).Offset;
+                    writer.Line($"    [FieldOffset({offset.ToString(CultureInfo.InvariantCulture)})]");
+                }
+
                 writer.Line($"    {typeVisibility.Visibility(record)} {field.Type.Text} {profile.Naming.Field(field.Field)};");
+            }
             writer.Line("}");
             writer.Line();
         }

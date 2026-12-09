@@ -5,8 +5,8 @@ using Cvolo.Bindgen.Core.Models.Declarations;
 namespace Cvolo.Bindgen.Clang.Parsing;
 
 /// <summary>
-/// Selects a sequential source-preview directive from measured C field
-/// placement and natural field alignment. This matches the proposed INC 11.9
+/// Selects a sequential or explicit source-preview directive from measured C
+/// field placement and natural field alignment. This matches the proposed INC 11.9
 /// placement rules against native facts; it is not a Cvolo layout oracle.
 /// </summary>
 internal static class NativeRecordLayoutPreview
@@ -25,7 +25,8 @@ internal static class NativeRecordLayoutPreview
             {
                 case StructDeclaration { IsOpaque: false } record:
                 {
-                    var custom = record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null;
+                    var custom = record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null ||
+                        record.Fields.Any(field => field.HasLayoutAttributes);
                     var directive = Choose(record.NativeLayout, record.IsPacked, custom, isUnion: false);
                     var opaque = directive is null && (custom || eligible.Contains(record.NativeName));
                     if (opaque)
@@ -79,6 +80,21 @@ internal static class NativeRecordLayoutPreview
                 return directive;
         }
 
+        // Raw union variants already overlap at zero and cannot use Explicit.
+        // For structs, prefer sequential placement but retain arbitrary
+        // measured nonoverlapping offsets when no sequential cap matches.
+        if (!isUnion)
+        {
+            if (TryMatch(layout, null, custom: true, isUnion: false, isExplicit: true) is { } explicitDirective)
+                return explicitDirective;
+
+            for (var cap = maximum / 2; cap >= 1; cap /= 2)
+            {
+                if (TryMatch(layout, cap, custom: true, isUnion: false, isExplicit: true) is { } directive)
+                    return directive;
+            }
+        }
+
         return null;
     }
 
@@ -87,18 +103,30 @@ internal static class NativeRecordLayoutPreview
     /// The measured complete allocation size is retained for custom records,
     /// including otherwise redundant tail padding, without inserting fields.
     /// </summary>
-    private static NativeLayoutDirective? TryMatch(NativeRecordLayout layout, long? pack, bool custom, bool isUnion)
+    private static NativeLayoutDirective? TryMatch(NativeRecordLayout layout, long? pack, bool custom, bool isUnion, bool isExplicit = false)
     {
         long end = 0;
         long alignment = 1;
-        foreach (var field in layout.Fields)
+        var fields = isExplicit ? layout.Fields.OrderBy(field => field.Offset) : layout.Fields.AsEnumerable();
+        foreach (var field in fields)
         {
             var placement = Math.Min(field.NaturalAlignment!.Value, pack ?? long.MaxValue);
             var offset = 0L;
-            if (!isUnion && !TryAlignUp(end, placement, layout.Size, out offset))
+            if (isExplicit)
+            {
+                offset = field.Offset;
+                // Ordinary structs cannot overlap. A field's explicit offset
+                // must satisfy the effective placement alignment.
+                if (offset < end || offset % placement != 0)
+                    return null;
+            }
+            else if (!isUnion && !TryAlignUp(end, placement, layout.Size, out offset))
+            {
                 return null;
+            }
 
-            if (offset != field.Offset || field.Size > layout.Size - offset)
+            if (offset != field.Offset || offset < 0 || offset > layout.Size ||
+                field.Size <= 0 || field.Size > layout.Size - offset)
                 return null;
 
             end = Math.Max(end, offset + field.Size);
@@ -111,7 +139,10 @@ internal static class NativeRecordLayoutPreview
 
         long? align = alignment < layout.Alignment ? layout.Alignment : null;
         long? size = custom || pack is not null || align is not null || minimumSize != layout.Size ? layout.Size : null;
-        return new NativeLayoutDirective(pack, align, size);
+        return new NativeLayoutDirective(pack, align, size)
+        {
+            IsExplicit = isExplicit
+        };
     }
 
     private static bool TryAlignUp(long value, long alignment, long limit, out long result)
@@ -131,6 +162,6 @@ internal static class NativeRecordLayoutPreview
     private static void ReportUnavailable(BindingDeclaration declaration, DiagnosticBag diagnostics)
     {
         diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
-            $"Native record '{declaration.NativeName}' has no matching measured sequential layout preview; it will remain opaque.", declaration.Location);
+            $"Native record '{declaration.NativeName}' has no matching measured layout preview; it will remain opaque.", declaration.Location);
     }
 }

@@ -11,6 +11,13 @@ public sealed record Field(string Name, BindingType Type, int? BitWidth = null)
     /// access to the original nested storage without flattening its fields.
     /// </summary>
     public bool IsAnonymous { get; init; }
+
+    /// <summary>
+    /// Indicates native field-specific packing or alignment attributes.
+    /// The source preview may represent their measured effect on storage
+    /// without introducing a field-level Layout directive.
+    /// </summary>
+    public bool HasLayoutAttributes { get; init; }
 }
 public sealed record EnumValue(string Name, string? Value);
 
@@ -26,10 +33,17 @@ public sealed record NativeFieldLayout(string Name, long Offset, long Size, long
 public sealed record NativeRecordLayout(long Size, long Alignment, IReadOnlyList<NativeFieldLayout> Fields);
 
 /// <summary>
-/// A sequential INC 11.9 directive selected against native measurements.
+/// An INC 11.9 directive selected against native measurements.
 /// It remains a source preview until a supporting Cvolo SDK verifies it.
 /// </summary>
-public sealed record NativeLayoutDirective(long? Pack = null, long? Align = null, long? Size = null);
+public sealed record NativeLayoutDirective(long? Pack = null, long? Align = null, long? Size = null)
+{
+    /// <summary>
+    /// Selects explicit field offsets from the record's measured NativeLayout.
+    /// Only ordinary structs may use this representation.
+    /// </summary>
+    public bool IsExplicit { get; init; }
+}
 
 public sealed record FunctionDeclaration(
     string Name,

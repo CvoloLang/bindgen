@@ -544,8 +544,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 if (_materializeAnonymousFields && ContainsAnonymousRecord(fieldType))
                     fieldType = ResolveAnonymousFieldType(fieldType, child, inner, name!, fieldName!, model);
 
-                if (ContainsUnsupportedFieldLayout(fieldType) || HasFieldLayoutAttributes(child))
+                var hasFieldLayout = HasFieldLayoutAttributes(child);
+                if (ContainsUnsupportedFieldLayout(fieldType) ||
+                    (hasFieldLayout && (!_previewLayout || tag != "struct")))
+                {
                     hasUnsupportedLayout = true;
+                }
                 if (fieldType is FunctionPointerType functionPointer)
                 {
                     // A field such as `int (*read)(void*, char*, int)` is a C
@@ -563,7 +567,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 }
                 fields.Add(new Field(fieldName!, fieldType, bitWidth)
                 {
-                    IsAnonymous = isAnonymous
+                    IsAnonymous = isAnonymous,
+                    HasLayoutAttributes = hasFieldLayout
                 });
             }
         }
@@ -578,6 +583,11 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         {
             _layoutProbeRecords.Add(name!);
         }
+
+        // Field-specific attributes are only candidates for measured struct
+        // placement. Do not expose unmeasurable synthetic or anonymous fields.
+        if (fields.Any(field => field.HasLayoutAttributes) && !_layoutProbeRecords.Contains(name!))
+            hasUnsupportedLayout = true;
 
         // A numeric pragma cap is not exposed by the AST. In preview mode
         // permit a candidate only if its measured layout can be reproduced.

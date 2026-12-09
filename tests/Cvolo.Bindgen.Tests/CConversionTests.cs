@@ -884,6 +884,81 @@ public sealed class CConversionTests
         }
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task PreviewsMeasuredExplicitFieldPlacement(string target)
+    {
+        var result = await GenerateAsync("Records", "explicit_layout.h", target, allowPartial: true, previewLayout: true);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var packed = model.Find<StructDeclaration>("field_packed")!;
+        var aligned = model.Find<StructDeclaration>("field_aligned")!;
+        var mixed = model.Find<StructDeclaration>("mixed_fields")!;
+        Assert.False(packed.IsOpaque);
+        Assert.False(aligned.IsOpaque);
+        Assert.False(mixed.IsOpaque);
+        Assert.True(packed.Fields[1].HasLayoutAttributes);
+        Assert.True(aligned.Fields[1].HasLayoutAttributes);
+        Assert.True(mixed.Fields[1].HasLayoutAttributes);
+        Assert.False(mixed.Fields[2].HasLayoutAttributes);
+
+        Assert.Equal(new NativeLayoutDirective(1, Size: 5), packed.PreviewLayout);
+        Assert.Equal(new NativeLayoutDirective(Align: 16, Size: 32) { IsExplicit = true }, aligned.PreviewLayout);
+        Assert.Equal(new NativeLayoutDirective(1, 4, 12) { IsExplicit = true }, mixed.PreviewLayout);
+        Assert.Equal(new[] { new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("value", 16, 4, 4) },
+            aligned.NativeLayout!.Fields.ToArray());
+        Assert.Equal(new[] { new NativeFieldLayout("tag", 0, 1, 1), new NativeFieldLayout("packed_value", 1, 4, 4), new NativeFieldLayout("value", 8, 4, 4) },
+            mixed.NativeLayout!.Fields.ToArray());
+        Assert.False(model.Find<StructDeclaration>("embedding")!.IsOpaque);
+
+        var types = GetOutput(result, "Types").Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("[Layout(Pack = 1, Size = 5)]\npublic struct FieldPacked", types);
+        Assert.Contains("[Layout(LayoutKind.Explicit, Align = 16, Size = 32)]\npublic struct FieldAligned\n{\n    [FieldOffset(0)]\n    public char Tag;\n    [FieldOffset(16)]\n    public int Value;\n}", types);
+        Assert.Contains("[Layout(LayoutKind.Explicit, Pack = 1, Align = 4, Size = 12)]\npublic struct MixedFields\n{\n    [FieldOffset(0)]\n    public byte Tag;\n    [FieldOffset(1)]\n    public int PackedValue;\n    [FieldOffset(8)]\n    public int Value;\n}", types);
+        Assert.Contains("MixedFields[2] Items;", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseFieldPacked(FieldPacked* value)", native);
+        Assert.Contains("UseFieldAligned(FieldAligned* value)", native);
+        Assert.Contains("UseMixed(MixedFields* value)", native);
+        Assert.DoesNotContain("GetMixed(", native);
+        Assert.Null(model.Find<FunctionDeclaration>("get_mixed"));
+        Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified.get_mixed"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+            diagnostic.Message.Contains("'get_mixed'"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExplicitLayoutDoesNotChangeDefaultFallback(bool allowPartial)
+    {
+        var result = await GenerateAsync("Records", "explicit_layout.h", allowPartial: allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+
+        foreach (var name in new[] { "field_packed", "field_aligned", "mixed_fields", "embedding" })
+        {
+            var record = result.Model.Find<StructDeclaration>(name)!;
+            Assert.True(record.IsOpaque);
+            Assert.Null(record.PreviewLayout);
+        }
+
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id ==
+            (allowPartial ? DiagnosticIds.PartialAbiSkipped : DiagnosticIds.UnsupportedLayout) &&
+            diagnostic.Message.Contains("'get_mixed'"));
+
+        if (allowPartial)
+        {
+            AssertSuccessful(result);
+            Assert.Contains("UseMixed(void* value)", GetOutput(result, "Native"));
+            Assert.DoesNotContain("[FieldOffset(", GetOutput(result, "Types"));
+        }
+    }
+
     [Fact]
     public async Task LayoutPreviewDoesNotExposeUnsupportedFieldLayouts()
     {
@@ -891,7 +966,12 @@ public sealed class CConversionTests
         AssertSuccessful(result);
 
         var model = result.Model!;
-        foreach (var name in new[] { "field_packed", "field_aligned", "flexible", "bit_fields" })
+        foreach (var name in new[] { "field_packed", "field_aligned" })
+        {
+            Assert.True(model.Find<UnionDeclaration>(name)!.IsOpaque);
+        }
+
+        foreach (var name in new[] { "flexible", "bit_fields" })
         {
             Assert.True(model.Find<StructDeclaration>(name)!.IsOpaque);
         }
