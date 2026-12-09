@@ -162,6 +162,7 @@ public sealed class VulkanBootstrapTests : IDisposable
 
         var model = result.Model!;
         Assert.Equal(39, model.Functions.Count());
+        Assert.Null(model.Find<FunctionDeclaration>("vkCreateShaderModule"));
         var color = model.Find<UnionDeclaration>("VkClearColorValue")!;
         Assert.False(color.IsOpaque);
         Assert.Equal(3, color.Fields.Count);
@@ -194,6 +195,50 @@ public sealed class VulkanBootstrapTests : IDisposable
         await File.WriteAllTextAsync(request.InputPath, xml.Replace(original, replacement, StringComparison.Ordinal));
 
         var result = await CreatePipeline().RunAsync(request with { Profile = "images" }, writeOutput: false);
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task RenderPassProfilePreservesShaderSizeAndNestedClearUnion()
+    {
+        var request = await CreateRequestAsync();
+        var result = await CreatePipeline().RunAsync(request with { Profile = "renderpass" }, writeOutput: false);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+
+        var model = result.Model!;
+        Assert.Equal(47, model.Functions.Count());
+        var shader = model.Find<StructDeclaration>("VkShaderModuleCreateInfo")!;
+        Assert.Equal(new NamedType("size_t"), shader.Fields.Single(field => field.Name == "codeSize").Type);
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.UInt), true), shader.Fields.Single(field => field.Name == "pCode").Type);
+
+        var clear = model.Find<UnionDeclaration>("VkClearValue")!;
+        Assert.Equal(new NamedType("VkClearColorValue"), clear.Fields[0].Type);
+        Assert.Equal(new NamedType("VkClearDepthStencilValue"), clear.Fields[1].Type);
+        Assert.True(model.Find<StructDeclaration>("VkShaderModule")!.IsOpaque);
+
+        var types = result.Output!.Files.Single(file => file.RelativePath == "VulkanTypes.cvl").Content;
+        var native = result.Output.Files.Single(file => file.RelativePath == "VulkanNative.cvl").Content;
+        Assert.Contains("nuint CodeSize;", types);
+        Assert.Contains("uint* PCode;", types);
+        Assert.Contains("unsafe union VkClearValue", types);
+        Assert.Contains("VkClearColorValue Color;", types);
+        Assert.Contains("nint* PAttachments;", types);
+        Assert.Contains("int CreateShaderModule(void* device, VkShaderModuleCreateInfo* pCreateInfo, void* pAllocator, nint* pShaderModule)", native);
+        Assert.Contains("void CmdBeginRenderPass(void* commandBuffer, VkRenderPassBeginInfo* pRenderPassBegin, uint contents)", native);
+    }
+
+    [Theory]
+    [InlineData("VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT", "VK_UNKNOWN_BIT")]
+    [InlineData("<command name=\"vkCreateShaderModule\"/>", "")]
+    public async Task RenderPassProfileRejectsMissingDeclarations(string original, string replacement)
+    {
+        var request = await CreateRequestAsync();
+        var xml = await File.ReadAllTextAsync(request.InputPath);
+        Assert.Contains(original, xml);
+        await File.WriteAllTextAsync(request.InputPath, xml.Replace(original, replacement, StringComparison.Ordinal));
+
+        var result = await CreatePipeline().RunAsync(request with { Profile = "renderpass" }, writeOutput: false);
+
         Assert.False(result.Success);
     }
 
@@ -464,6 +509,105 @@ public sealed class VulkanBootstrapTests : IDisposable
                 <type category="enum" name="VkImageViewType"/>
                 <type category="enum" name="VkComponentSwizzle"/>
                 <type category="enum" name="VkSampleCountFlagBits"/>
+                <type category="handle"><type>VK_DEFINE_NON_DISPATCHABLE_HANDLE</type>(<name>VkShaderModule</name>)</type>
+                <type category="struct" name="VkShaderModuleCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>size_t</type> <name>codeSize</name></member>
+                  <member>const <type>uint32_t</type>* <name>pCode</name></member>
+                </type>
+                <type category="struct" name="VkAttachmentDescription">
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>VkFormat</type> <name>format</name></member>
+                  <member><type>VkSampleCountFlagBits</type> <name>samples</name></member>
+                  <member><type>VkAttachmentLoadOp</type> <name>loadOp</name></member>
+                  <member><type>VkAttachmentStoreOp</type> <name>storeOp</name></member>
+                  <member><type>VkAttachmentLoadOp</type> <name>stencilLoadOp</name></member>
+                  <member><type>VkAttachmentStoreOp</type> <name>stencilStoreOp</name></member>
+                  <member><type>VkImageLayout</type> <name>initialLayout</name></member>
+                  <member><type>VkImageLayout</type> <name>finalLayout</name></member>
+                </type>
+                <type category="struct" name="VkAttachmentReference">
+                  <member><type>uint32_t</type> <name>attachment</name></member>
+                  <member><type>VkImageLayout</type> <name>layout</name></member>
+                </type>
+                <type category="struct" name="VkSubpassDescription">
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>VkPipelineBindPoint</type> <name>pipelineBindPoint</name></member>
+                  <member><type>uint32_t</type> <name>inputAttachmentCount</name></member>
+                  <member>const <type>VkAttachmentReference</type>* <name>pInputAttachments</name></member>
+                  <member><type>uint32_t</type> <name>colorAttachmentCount</name></member>
+                  <member>const <type>VkAttachmentReference</type>* <name>pColorAttachments</name></member>
+                  <member>const <type>VkAttachmentReference</type>* <name>pResolveAttachments</name></member>
+                  <member>const <type>VkAttachmentReference</type>* <name>pDepthStencilAttachment</name></member>
+                  <member><type>uint32_t</type> <name>preserveAttachmentCount</name></member>
+                  <member>const <type>uint32_t</type>* <name>pPreserveAttachments</name></member>
+                </type>
+                <type category="struct" name="VkSubpassDependency">
+                  <member><type>uint32_t</type> <name>srcSubpass</name></member>
+                  <member><type>uint32_t</type> <name>dstSubpass</name></member>
+                  <member><type>VkFlags</type> <name>srcStageMask</name></member>
+                  <member><type>VkFlags</type> <name>dstStageMask</name></member>
+                  <member><type>VkFlags</type> <name>srcAccessMask</name></member>
+                  <member><type>VkFlags</type> <name>dstAccessMask</name></member>
+                  <member><type>VkFlags</type> <name>dependencyFlags</name></member>
+                </type>
+                <type category="struct" name="VkRenderPassCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>uint32_t</type> <name>attachmentCount</name></member>
+                  <member>const <type>VkAttachmentDescription</type>* <name>pAttachments</name></member>
+                  <member><type>uint32_t</type> <name>subpassCount</name></member>
+                  <member>const <type>VkSubpassDescription</type>* <name>pSubpasses</name></member>
+                  <member><type>uint32_t</type> <name>dependencyCount</name></member>
+                  <member>const <type>VkSubpassDependency</type>* <name>pDependencies</name></member>
+                </type>
+                <type category="struct" name="VkFramebufferCreateInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkFlags</type> <name>flags</name></member>
+                  <member><type>VkRenderPass</type> <name>renderPass</name></member>
+                  <member><type>uint32_t</type> <name>attachmentCount</name></member>
+                  <member>const <type>VkImageView</type>* <name>pAttachments</name></member>
+                  <member><type>uint32_t</type> <name>width</name></member>
+                  <member><type>uint32_t</type> <name>height</name></member>
+                  <member><type>uint32_t</type> <name>layers</name></member>
+                </type>
+                <type category="struct" name="VkOffset2D">
+                  <member><type>int32_t</type> <name>x</name></member>
+                  <member><type>int32_t</type> <name>y</name></member>
+                </type>
+                <type category="struct" name="VkExtent2D">
+                  <member><type>uint32_t</type> <name>width</name></member>
+                  <member><type>uint32_t</type> <name>height</name></member>
+                </type>
+                <type category="struct" name="VkRect2D">
+                  <member><type>VkOffset2D</type> <name>offset</name></member>
+                  <member><type>VkExtent2D</type> <name>extent</name></member>
+                </type>
+                <type category="struct" name="VkClearDepthStencilValue">
+                  <member><type>float</type> <name>depth</name></member>
+                  <member><type>uint32_t</type> <name>stencil</name></member>
+                </type>
+                <type category="struct" name="VkRenderPassBeginInfo">
+                  <member><type>VkStructureType</type> <name>sType</name></member>
+                  <member>const <type>void</type>* <name>pNext</name></member>
+                  <member><type>VkRenderPass</type> <name>renderPass</name></member>
+                  <member><type>VkFramebuffer</type> <name>framebuffer</name></member>
+                  <member><type>VkRect2D</type> <name>renderArea</name></member>
+                  <member><type>uint32_t</type> <name>clearValueCount</name></member>
+                  <member>const <type>VkClearValue</type>* <name>pClearValues</name></member>
+                </type>
+                <type category="union" name="VkClearValue">
+                  <member><type>VkClearColorValue</type> <name>color</name></member>
+                  <member><type>VkClearDepthStencilValue</type> <name>depthStencil</name></member>
+                </type>
+                <type category="enum" name="VkAttachmentLoadOp"/>
+                <type category="enum" name="VkAttachmentStoreOp"/>
+                <type category="enum" name="VkPipelineBindPoint"/>
+                <type category="enum" name="VkSubpassContents"/>
                 <type category="enum" name="VkResult"/>
                 <type category="enum" name="VkStructureType"/>
                 <type category="funcpointer">typedef void (VKAPI_PTR *<name>PFN_vkVoidFunction</name>)(void);</type>
@@ -510,12 +654,14 @@ public sealed class VulkanBootstrapTests : IDisposable
                 <enum name="VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT" bitpos="0"/>
               </enums>
               <enums name="VkAccessFlagBits" type="bitmask">
+                <enum name="VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT" bitpos="8"/>
                 <enum name="VK_ACCESS_TRANSFER_READ_BIT" bitpos="11"/>
                 <enum name="VK_ACCESS_TRANSFER_WRITE_BIT" bitpos="12"/>
                 <enum name="VK_ACCESS_HOST_READ_BIT" bitpos="13"/>
               </enums>
               <enums name="VkPipelineStageFlagBits" type="bitmask">
                 <enum name="VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT" bitpos="0"/>
+                <enum name="VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT" bitpos="10"/>
                 <enum name="VK_PIPELINE_STAGE_TRANSFER_BIT" bitpos="12"/>
                 <enum name="VK_PIPELINE_STAGE_HOST_BIT" bitpos="14"/>
               </enums>
@@ -553,6 +699,18 @@ public sealed class VulkanBootstrapTests : IDisposable
               </enums>
               <enums name="VkImageAspectFlagBits" type="bitmask">
                 <enum name="VK_IMAGE_ASPECT_COLOR_BIT" bitpos="0"/>
+              </enums>
+              <enums name="VkAttachmentLoadOp" type="enum">
+                <enum name="VK_ATTACHMENT_LOAD_OP_CLEAR" value="1"/>
+              </enums>
+              <enums name="VkAttachmentStoreOp" type="enum">
+                <enum name="VK_ATTACHMENT_STORE_OP_STORE" value="0"/>
+              </enums>
+              <enums name="VkPipelineBindPoint" type="enum">
+                <enum name="VK_PIPELINE_BIND_POINT_GRAPHICS" value="0"/>
+              </enums>
+              <enums name="VkSubpassContents" type="enum">
+                <enum name="VK_SUBPASS_CONTENTS_INLINE" value="0"/>
               </enums>
               <enums name="VkResult" type="enum">
                 <enum name="VK_SUCCESS" value="0"/>
@@ -815,6 +973,55 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <param><type>VkImageView</type> <name>imageView</name></param>
                   <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
                 </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateShaderModule</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkShaderModuleCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkShaderModule</type>* <name>pShaderModule</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyShaderModule</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkShaderModule</type> <name>shaderModule</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateRenderPass</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkRenderPassCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkRenderPass</type>* <name>pRenderPass</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyRenderPass</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkRenderPass</type> <name>renderPass</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>VkResult</type> <name>vkCreateFramebuffer</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param>const <type>VkFramebufferCreateInfo</type>* <name>pCreateInfo</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                  <param><type>VkFramebuffer</type>* <name>pFramebuffer</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkDestroyFramebuffer</name></proto>
+                  <param><type>VkDevice</type> <name>device</name></param>
+                  <param><type>VkFramebuffer</type> <name>framebuffer</name></param>
+                  <param>const <type>VkAllocationCallbacks</type>* <name>pAllocator</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkCmdBeginRenderPass</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                  <param>const <type>VkRenderPassBeginInfo</type>* <name>pRenderPassBegin</name></param>
+                  <param><type>VkSubpassContents</type> <name>contents</name></param>
+                </command>
+                <command export="vulkan">
+                  <proto><type>void</type> <name>vkCmdEndRenderPass</name></proto>
+                  <param><type>VkCommandBuffer</type> <name>commandBuffer</name></param>
+                </command>
               </commands>
               <feature api="vulkan,vulkansc" number="1.0">
                 <require>
@@ -857,6 +1064,14 @@ public sealed class VulkanBootstrapTests : IDisposable
                   <command name="vkCmdCopyImageToBuffer"/>
                   <command name="vkCreateImageView"/>
                   <command name="vkDestroyImageView"/>
+                  <command name="vkCreateShaderModule"/>
+                  <command name="vkDestroyShaderModule"/>
+                  <command name="vkCreateRenderPass"/>
+                  <command name="vkDestroyRenderPass"/>
+                  <command name="vkCreateFramebuffer"/>
+                  <command name="vkDestroyFramebuffer"/>
+                  <command name="vkCmdBeginRenderPass"/>
+                  <command name="vkCmdEndRenderPass"/>
                 </require>
               </feature>
             </registry>
