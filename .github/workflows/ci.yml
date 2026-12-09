@@ -22,5 +22,5 @@ jobs:
         run: dotnet restore Cvolo.Bindgen.slnx
       - name: Build
         run: dotnet build Cvolo.Bindgen.slnx -c Release --no-restore
-      - name: Run smoke and Clang regression checks
-        run: dotnet run --project tests/Cvolo.Bindgen.Smoke -c Release --no-build -- --clang-regression
+      - name: Run tests
+        run: dotnet test Cvolo.Bindgen.slnx -c Release --no-build

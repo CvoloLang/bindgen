@@ -53,16 +53,10 @@ C header bindings use native library imports. Optional `--library-win`, `--libra
 
 ## Tests
 
-Run the existing smoke checks:
+Run all xUnit tests (including real-Clang regression tests; Clang must be on PATH):
 
 ```sh
-dotnet run --project tests/Cvolo.Bindgen.Smoke
-```
-
-Include the real-Clang regression checks:
-
-```sh
-dotnet run --project tests/Cvolo.Bindgen.Smoke -- --clang-regression
+dotnet test Cvolo.Bindgen.slnx -c Release
 ```
 
 ## Current limitations
