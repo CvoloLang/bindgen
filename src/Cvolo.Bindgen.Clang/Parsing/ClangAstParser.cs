@@ -326,7 +326,16 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 }
                 if (childKind == "AlignedAttr")
                 {
-                    explicitAlignment ??= TryReadAlignment(child);
+                    var alignment = TryReadAlignment(child);
+                    if (alignment is null)
+                    {
+                        hasUnsupportedLayout = true;
+                    }
+                    else
+                    {
+                        explicitAlignment = Math.Max(explicitAlignment ?? 0, alignment.Value);
+                    }
+
                     continue;
                 }
                 if (childKind != "FieldDecl")
@@ -348,7 +357,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 }
 
                 var fieldType = CTypeSpellingParser.Parse(typeSpelling!);
-                if (ContainsAnonymousValue(fieldType))
+                if (ContainsUnsupportedFieldLayout(fieldType) || HasFieldLayoutAttributes(child))
                     hasUnsupportedLayout = true;
                 if (fieldType is FunctionPointerType functionPointer)
                 {
@@ -392,12 +401,32 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
     }
 
-    private static bool ContainsAnonymousValue(BindingType type) => type switch
+    /// <summary>
+    /// Rejects inline layouts that cannot be represented faithfully as Cvolo
+    /// fields. Flexible and zero-length arrays are not pointer fields.
+    /// </summary>
+    private static bool ContainsUnsupportedFieldLayout(BindingType type)
     {
-        NamedType named => IsClangAnonymousSpelling(named.Name),
-        ArrayType array => ContainsAnonymousValue(array.ElementType),
-        _ => false // Pointer-to-anonymous is one address and keeps the layout intact.
-    };
+        return type switch
+        {
+            NamedType named => IsClangAnonymousSpelling(named.Name),
+            ArrayType { Length: null or <= 0 } => true,
+            ArrayType array => ContainsUnsupportedFieldLayout(array.ElementType),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Field-specific packing or alignment cannot be expressed by applying
+    /// the corresponding attribute to the whole enclosing record.
+    /// </summary>
+    private static bool HasFieldLayoutAttributes(JsonElement field)
+    {
+        if (!field.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
+            return false;
+
+        return children.EnumerateArray().Any(child => GetString(child, "kind") is "AlignedAttr" or "PackedAttr" or "MaxFieldAlignmentAttr");
+    }
 
     private void ParseEnum(JsonElement node, BindingModel model)
     {
