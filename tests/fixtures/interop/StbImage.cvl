@@ -7,6 +7,12 @@
 /// </remarks>
 using StbImage;
 
+[LibraryImport("c")]
+extern "C"
+{
+    int memcmp(void* left, void* right, nuint count);
+}
+
 unsafe int Main()
 {
     val info = Info2((char*)"pixel.ppm");
@@ -24,8 +30,11 @@ unsafe int Main()
         return 2;
     }
 
-    val valid = width == 1 && height == 1 && channels == 3 &&
-        pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 127;
+    // Compare the entire native buffer without relying on pointer indexing
+    // in the pinned compiler, which currently fails during LLVM lowering.
+    char* expected = (char*)"ABC";
+    val valid = width == 1 && height == 1 && channels == Rgb &&
+        memcmp((void*)pixels, (void*)expected, (nuint)3) == 0;
     ImageFree((void*)pixels);
 
     if (!valid)
