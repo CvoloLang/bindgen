@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -100,6 +100,22 @@ jobs:
           cp "$work/bindings/"*.cvl "$work/app/"
           cp tests/fixtures/interop/StbImage.cvl "$work/app/Main.cvl"
           printf 'P6\n1 1\n255\nABC' > "$work/app/pixel.ppm"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
+      - name: Compile and run real miniaudio bindings
+        if: matrix.case == 'miniaudio'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/miniaudio-interop"
+          mkdir -p "$work/input" "$work/app"
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/mackron/miniaudio/f40cf03f80cdb7e741d43e53b7e706e8c1394bcf/miniaudio.h -o "$work/input/miniaudio.h"
+          printf '#define MINIAUDIO_IMPLEMENTATION\n#include "miniaudio.h"\n' > "$work/input/miniaudio.c"
+          clang -std=c11 -O1 -fPIC -shared "$work/input/miniaudio.c" -lm -ldl -pthread -o "$work/app/libminiaudio.so"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/input/miniaudio.h" --api c --namespace Miniaudio --library miniaudio --library-linux ./libminiaudio.so --strip-prefix ma_ --allow-partial --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp tests/fixtures/interop/Miniaudio.cvl "$work/app/Main.cvl"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"

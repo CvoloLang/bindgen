@@ -1,0 +1,32 @@
+/// <summary>
+/// Feature: generated miniaudio bindings query the native library version
+/// and sample widths using the native enum ABI without an audio device.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64.
+/// </remarks>
+using Miniaudio;
+
+unsafe int Main()
+{
+    var uint major = 0;
+    var uint minor = 0;
+    var uint revision = 0;
+    Version(&major, &minor, &revision);
+    if (major != 0 || minor != 11 || revision != 23)
+    {
+        return 1;
+    }
+
+    if (GetBytesPerSample((Format)2) != 2 || GetBytesPerSample((Format)5) != 4)
+    {
+        return 2;
+    }
+
+    if (VersionString() == null)
+    {
+        return 3;
+    }
+
+    return 0;
+}
