@@ -18,7 +18,17 @@ internal static partial class CTypeSpellingParser
             var returnType = Parse(functionPointer.Groups["ret"].Value);
             var parametersText = functionPointer.Groups["args"].Value.Trim();
             var parameters = ParseFunctionPointerParameters(parametersText);
-            return new FunctionPointerType(returnType, parameters, ParseConvention(spelling));
+            var callbackParts = functionPointer.Groups["pointers"].Value.Split('*');
+            BindingType callbackType = new FunctionPointerType(returnType, parameters, ParseConvention(spelling));
+
+            // The first star is represented by FunctionPointerType itself.
+            // Subsequent stars point to a stored function-pointer value.
+            for (var i = 2; i < callbackParts.Length; i++)
+            {
+                callbackType = new PointerType(callbackType, ContainsWord(callbackParts[i - 1], "const"));
+            }
+
+            return callbackType;
         }
 
         var arrayMatches = new List<long?>();
@@ -212,7 +222,7 @@ internal static partial class CTypeSpellingParser
     private static string Normalize(string text)
         => Regex.Replace(text.Trim(), @"\s+", " ");
 
-    [GeneratedRegex(@"^(?<ret>.+?)\s*\(\s*\*\s*(?:const\s*)?\)\s*\((?<args>.*)\)\s*(?:__attribute__\(\(.*\)\))?$")]
+    [GeneratedRegex(@"^(?<ret>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)\)\s*\((?<args>.*)\)\s*(?:__attribute__\(\(.*\)\))?$")]
     private static partial Regex FunctionPointerRegex();
 
     [GeneratedRegex(@"^(?<base>.+?)\s*\[\s*(?<length>\d*)\s*\]$")]

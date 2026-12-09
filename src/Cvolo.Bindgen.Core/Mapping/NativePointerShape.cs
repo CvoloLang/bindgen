@@ -23,9 +23,14 @@ internal static class NativePointerShape
             {
                 if (model.Find<StructDeclaration>(named.Name) is not null ||
                     model.Find<UnionDeclaration>(named.Name) is not null ||
-                    model.Find<EnumDeclaration>(named.Name) is not null ||
-                    model.Find<CallbackDeclaration>(named.Name) is not null ||
-                    model.Find<AliasDeclaration>(named.Name) is not { } alias)
+                    model.Find<EnumDeclaration>(named.Name) is not null)
+                    break;
+
+                // A named C callback already denotes one function pointer.
+                if (model.Find<CallbackDeclaration>(named.Name) is not null)
+                    return true;
+
+                if (model.Find<AliasDeclaration>(named.Name) is not { } alias)
                     break;
 
                 element = alias.TargetType;

@@ -268,6 +268,59 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task PreservesFunctionPointerIndirection()
+    {
+        var result = await GenerateAsync("Functions", "callback_indirection.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var table = model.Find<StructDeclaration>("handler_table")!;
+        Assert.False(table.IsOpaque);
+        Assert.Equal(new ArrayType(new NamedType("handler"), 3), table.Fields[0].Type);
+        Assert.Equal(new ArrayType(new NamedType("handler_alias"), 2), table.Fields[1].Type);
+        Assert.Equal(new PointerType(new NamedType("handler")), table.Fields[2].Type);
+
+        void AssertCallbackSlot(BindingType type, bool isConst)
+        {
+            var pointer = Assert.IsType<PointerType>(type);
+            Assert.Equal(isConst, pointer.IsConst);
+            var callback = Assert.IsType<FunctionPointerType>(pointer.ElementType);
+            Assert.Equal(integer, callback.ReturnType);
+            Assert.Equal(integer, Assert.Single(callback.Parameters).Type);
+        }
+
+        AssertCallbackSlot(table.Fields[3].Type, false);
+        AssertCallbackSlot(model.Find<AliasDeclaration>("handler_slot")!.TargetType, false);
+        AssertCallbackSlot(model.Find<AliasDeclaration>("const_handler_slot")!.TargetType, true);
+        AssertCallbackSlot(Assert.Single(model.Find<FunctionDeclaration>("use_direct_slot")!.Parameters).Type, false);
+        AssertCallbackSlot(Assert.Single(model.Find<FunctionDeclaration>("use_const_slot")!.Parameters).Type, true);
+        Assert.Equal(new NamedType("handler"), model.Find<FunctionDeclaration>("get_handler")!.ReturnType);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate int Handler(int arg0);", types);
+        Assert.Contains("Handler[3] Entries;", types);
+        Assert.Contains("HandlerAlias[2] Aliases;", types);
+        Assert.Contains("nint* Slot;", types);
+        Assert.Contains("nint* DirectSlot;", types);
+        Assert.Contains("alias HandlerSlot = nint*;", types);
+        Assert.Contains("alias ConstHandlerSlot = nint*;", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseNamedSlot(nint* slot)", native);
+        Assert.Contains("UseAliasSlot(nint* slot)", native);
+        Assert.Contains("UseDirectSlot(nint* slot)", native);
+        Assert.Contains("UseConstSlot(nint* slot)", native);
+        Assert.Contains("UseTypedefSlot(HandlerSlot slot)", native);
+        Assert.Contains("UseConstTypedefSlot(ConstHandlerSlot slot)", native);
+        Assert.Contains("Handler GetHandler()", native);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&
+            diagnostic.Message.Contains("'use_named_slot'"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&
+            diagnostic.Message.Contains("'use_direct_slot'"));
+    }
+
+    [Fact]
     public async Task RetainsExternalAndVariadicDeclarations()
     {
         var result = await GenerateAsync("Functions", "linkage.h");
