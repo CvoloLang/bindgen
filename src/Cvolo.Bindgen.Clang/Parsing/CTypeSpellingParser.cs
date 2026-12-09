@@ -258,6 +258,22 @@ internal static partial class CTypeSpellingParser
         };
     }
 
+    /// <summary>
+    /// Reads the object's own const qualifier, rather than qualifiers of
+    /// pointer targets or callback parameters. Input must be a supported
+    /// scalar, ordinary pointer or function-pointer spelling.
+    /// </summary>
+    public static bool HasTopLevelConst(string spelling)
+    {
+        var text = StripTopLevelAttributes(Normalize(spelling));
+        var callback = FunctionPointerRegex().Match(text);
+        if (callback.Success)
+            text = callback.Groups["pointers"].Value;
+
+        var star = text.LastIndexOf('*');
+        return ContainsWord(star < 0 ? text : text[(star + 1)..], "const");
+    }
+
     private static string NormalizeBuiltin(string text)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();

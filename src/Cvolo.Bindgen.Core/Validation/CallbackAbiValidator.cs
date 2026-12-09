@@ -134,6 +134,7 @@ internal static class CallbackAbiValidator
             UnionDeclaration { IsOpaque: false } union => union.Fields.Select(field => field.Type),
             AliasDeclaration alias => [alias.TargetType],
             EnumDeclaration enumeration => [enumeration.StorageType],
+            GlobalDeclaration global => [global.Type],
             ConstantDeclaration { Type: { } type } => [type],
             _ => []
         };
@@ -251,6 +252,7 @@ internal static class CallbackAbiValidator
             StructDeclaration { IsOpaque: false } record => record.Fields.Any(field => ContainsUnsupportedCallback(field.Type, model)),
             UnionDeclaration { IsOpaque: false } union => union.Fields.Any(field => ContainsUnsupportedCallback(field.Type, model)),
             AliasDeclaration alias => ContainsUnsupportedCallback(alias.TargetType, model),
+            GlobalDeclaration global => ContainsUnsupportedCallback(global.Type, model),
             _ => false
         };
     }

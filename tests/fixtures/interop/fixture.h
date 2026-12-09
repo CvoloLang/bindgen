@@ -5,6 +5,10 @@ typedef int (*fixture_transform)(int value);
 
 extern const int fixture_version;
 extern int fixture_counter;
+extern int* fixture_pointer;
+extern fixture_transform fixture_callback;
+int fixture_read_pointer(void);
+int fixture_call_stored(int value);
 int fixture_read_counter(void);
 void fixture_bump_counter(void);
 

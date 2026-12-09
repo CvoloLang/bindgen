@@ -128,15 +128,15 @@ public sealed record CallbackDeclaration(
 }
 
 /// <summary>
-/// A native externally linked scalar object, imported by symbol rather
+/// A native externally linked scalar or pointer object, imported by symbol rather
 /// than copied into a generated constant. Read-only describes the C
 /// declaration's top-level const qualifier.
 /// </summary>
-public sealed record GlobalDeclaration(string Name, PrimitiveType Type, bool IsReadOnly) : BindingDeclaration(Name)
+public sealed record GlobalDeclaration(string Name, BindingType Type, bool IsReadOnly) : BindingDeclaration(Name)
 {
     /// <summary>
     /// Original Clang type spelling, including typedef names and qualifiers.
-    /// Type holds the resolved scalar storage type used at the ABI boundary.
+    /// Type holds the supported storage type used at the ABI boundary.
     /// </summary>
     public string? NativeTypeSpelling { get; init; }
 }

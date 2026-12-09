@@ -22,6 +22,7 @@ public static class BindingModelValidator
                 StructDeclaration st => st.Fields.Any(f => NativePointerShape.ContainsNestedPointer(f.Type, model)),
                 UnionDeclaration un => un.Fields.Any(f => NativePointerShape.ContainsNestedPointer(f.Type, model)),
                 AliasDeclaration alias => NativePointerShape.ContainsNestedPointer(alias.TargetType, model),
+                GlobalDeclaration global => NativePointerShape.ContainsNestedPointer(global.Type, model),
                 _ => false
             };
             if (hasNestedPointer)

@@ -23,6 +23,11 @@ internal sealed class PublicTypeReachability
             foreach (var parameter in function.Parameters)
                 Visit(parameter.Type);
         }
+
+        foreach (var global in model.Globals)
+        {
+            Visit(global.Type);
+        }
     }
 
     public string Visibility(BindingDeclaration declaration)

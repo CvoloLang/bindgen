@@ -46,6 +46,9 @@ internal static class InlineCallbackLowering
                 case AliasDeclaration alias:
                     lowered.Add(alias with { TargetType = LowerType(alias.TargetType, alias.NativeName + "_proc", alias) });
                     break;
+                case GlobalDeclaration global:
+                    lowered.Add(global with { Type = LowerType(global.Type, global.NativeName + "_proc", global) });
+                    break;
                 default:
                     lowered.Add(declaration);
                     break;
@@ -91,6 +94,7 @@ internal static class InlineCallbackLowering
             lowered.Add(new CallbackDeclaration(name, returnType, parameters, callback.CallingConvention)
             {
                 IsVariadic = callback.IsVariadic,
+                HasPrototype = callback.HasPrototype,
                 Location = owner.Location
             });
 

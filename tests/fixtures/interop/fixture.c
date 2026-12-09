@@ -2,6 +2,18 @@
 
 const int fixture_version = 7;
 int fixture_counter = 10;
+int* fixture_pointer = &fixture_counter;
+fixture_transform fixture_callback = 0;
+
+int fixture_read_pointer(void)
+{
+    return *fixture_pointer;
+}
+
+int fixture_call_stored(int value)
+{
+    return fixture_callback ? fixture_callback(value) : -1;
+}
 
 int fixture_read_counter(void)
 {

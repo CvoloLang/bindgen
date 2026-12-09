@@ -1034,6 +1034,83 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreservesNativePointerAndCallbackGlobals(bool allowPartial)
+    {
+        var result = await GenerateAsync("Functions", "pointer_globals.h", allowPartial: allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+
+        var model = result.Model;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var target = model.Find<GlobalDeclaration>("readonly_target")!;
+        Assert.False(target.IsReadOnly);
+        Assert.Equal(new PointerType(integer, IsConst: true), target.Type);
+        var slot = model.Find<GlobalDeclaration>("readonly_slot")!;
+        Assert.True(slot.IsReadOnly);
+        Assert.Equal(new PointerType(integer), slot.Type);
+        Assert.True(model.Find<GlobalDeclaration>("typedef_fixed")!.IsReadOnly);
+        Assert.Equal(new NamedType("handler"), model.Find<GlobalDeclaration>("hook")!.Type);
+        Assert.Equal(new NamedType("handler"), model.Find<GlobalDeclaration>("alias_hook")!.Type);
+        Assert.True(model.Find<GlobalDeclaration>("fixed_hook")!.IsReadOnly);
+        Assert.Equal(new NamedType("handler"), model.Find<GlobalDeclaration>("fixed_hook")!.Type);
+        var inline = model.Find<GlobalDeclaration>("inline_fixed")!;
+        Assert.True(inline.IsReadOnly);
+        var callback = Assert.IsType<FunctionPointerType>(inline.Type);
+        Assert.Equal(new PointerType(integer, IsConst: true), Assert.Single(callback.Parameters).Type);
+
+        foreach (var name in new[] { "matrix", "volatile_slot" })
+        {
+            Assert.Null(model.Find<GlobalDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        if (!allowPartial)
+        {
+            Assert.False(Assert.IsType<FunctionPointerType>(model.Find<GlobalDeclaration>("legacy")!.Type).HasPrototype);
+            Assert.True(Assert.IsType<FunctionPointerType>(model.Find<GlobalDeclaration>("variadic")!.Type).IsVariadic);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains("'legacy'"));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains("'variadic'"));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+                diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains("'aggregate_callback'"));
+            return;
+        }
+
+        AssertSuccessful(result);
+        foreach (var name in new[] { "legacy", "variadic", "aggregate_callback" })
+        {
+            Assert.Null(model.Find<GlobalDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        var native = GetOutput(result, "Native");
+        var types = GetOutput(result, "Types");
+        Assert.Contains("public global var int* Writable;", native);
+        Assert.Contains("public global var int* ReadonlyTarget;", native);
+        Assert.Contains("public global int* ReadonlySlot;", native);
+        Assert.Contains("public global int* TypedefFixed;", native);
+        Assert.Contains("public global var nint* Nested;", native);
+        Assert.Contains("public global var void* Handle;", native);
+        Assert.Contains("public global var Pair* PairPointer;", native);
+        Assert.Contains("public global var Handler Hook;", native);
+        Assert.Contains("public global var Handler AliasHook;", native);
+        Assert.Contains("public global Handler FixedHook;", native);
+        Assert.Contains("public global var InlineHookProc InlineHook;", native);
+        Assert.Contains("public global InlineFixedProc InlineFixed;", native);
+        Assert.Contains("public global var int Unrelated;", native);
+        Assert.Contains("public struct Pair", types);
+        Assert.Contains("public unsafe \"C\" delegate int Handler(int arg0);", types);
+        Assert.Contains("public unsafe \"C\" delegate int InlineFixedProc(int* arg0);", types);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&
+            diagnostic.Message.Contains("'nested'"));
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", "ulong")]
     [InlineData("x86_64-pc-windows-msvc", "uint")]
     [InlineData("aarch64-unknown-linux-gnu", "ulong")]
@@ -1072,11 +1149,16 @@ public sealed class CConversionTests
         Assert.DoesNotContain("Version =", GetOutput(result, "Constants"));
         Assert.DoesNotContain("Counter =", GetOutput(result, "Constants"));
 
-        foreach (var name in new[] { "status", "atomic_count", "tls_count", "data", "pointer", "fixed_pointer", "extended", "object", "renamed" })
+        Assert.False(model.Find<GlobalDeclaration>("pointer")!.IsReadOnly);
+        Assert.True(model.Find<GlobalDeclaration>("fixed_pointer")!.IsReadOnly);
+        Assert.Contains("public global var int* Pointer;", native);
+        Assert.Contains("public global int* FixedPointer;", native);
+
+        foreach (var name in new[] { "status", "atomic_count", "tls_count", "data", "extended", "object", "renamed" })
         {
             Assert.Null(model.Find<GlobalDeclaration>(name));
             Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
-                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("scalar storage"));
+                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("scalar or pointer storage"));
         }
     }
 

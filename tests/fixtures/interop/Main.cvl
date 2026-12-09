@@ -66,5 +66,23 @@ int Main()
         return 8;
     }
 
+    if (ReadPointer() != 21)
+    {
+        return 9;
+    }
+
+    var int alternate = 37;
+    Fixture.Native.Pointer = &alternate;
+    if (ReadPointer() != 37)
+    {
+        return 10;
+    }
+
+    Fixture.Native.Callback = transform;
+    if (CallStored(40) != 42)
+    {
+        return 11;
+    }
+
     return 0;
 }

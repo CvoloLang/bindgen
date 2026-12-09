@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Models.Metadata;
@@ -431,7 +432,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     }
 
     /// <summary>
-    /// Imports only ordinary externally linked scalar storage. Do not
+    /// Imports ordinary externally linked scalar and pointer storage. Do not
     /// interpret TLS, atomic/volatile objects, custom symbol labels or
     /// aggregates as ordinary Cvolo globals. Unsupported objects are
     /// individually diagnosed, retaining the existing function-only subset.
@@ -450,9 +451,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (string.IsNullOrWhiteSpace(canonical))
             return;
 
-        var qualifiers = canonical.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var specialStorage = node.TryGetProperty("tls", out _) ||
-            qualifiers.Contains("volatile", StringComparer.Ordinal) ||
+            Regex.IsMatch(canonical, @"\bvolatile\b") ||
             canonical.Contains("_Atomic", StringComparison.Ordinal) ||
             canonical.Contains("__attribute__", StringComparison.Ordinal);
 
@@ -462,20 +462,64 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             children.EnumerateArray().Any(child =>
                 GetString(child, "kind") is "AsmLabelAttr" or "VisibilityAttr" or "WeakAttr" or "WeakImportAttr");
 
-        if (specialStorage || specialLinkage ||
-            CTypeSpellingParser.Parse(canonical) is not PrimitiveType { Kind: not PrimitiveKind.Void } scalar)
+        var storage = CTypeSpellingParser.Parse(canonical);
+        if (specialStorage || specialLinkage || !IsSupportedGlobalStorage(storage))
         {
             diagnostics.Warning(DiagnosticIds.UnsupportedDeclaration,
-                $"Native global '{name}' omitted: only ordinary externally linked scalar storage is supported.", GetLocation(node));
+                $"Native global '{name}' omitted: only ordinary externally linked scalar or pointer storage is supported.", GetLocation(node));
             return;
         }
 
-        model.Add(new GlobalDeclaration(name, scalar, qualifiers.Contains("const", StringComparer.Ordinal))
+        // Preserve an existing callback typedef's identity, so a global
+        // can be assigned the same delegate accepted by native functions.
+        // Canonical spelling still supplies the actual object qualifier.
+        if (storage is FunctionPointerType && spelling is not null &&
+            CTypeSpellingParser.Parse(spelling) is NamedType named)
+        {
+            storage = ResolveGlobalCallbackType(named, model) ?? storage;
+        }
+
+        model.Add(new GlobalDeclaration(name, storage, CTypeSpellingParser.HasTopLevelConst(canonical))
         {
             NativeTypeSpelling = spelling,
             Documentation = ExtractDocumentation(node),
             Location = GetLocation(node)
         });
+    }
+
+    /// <summary>
+    /// Direct arrays and aggregates remain outside the global storage
+    /// subset. Pointers to arrays also require a separate Cvolo lowering
+    /// rule; ordinary nested pointers use the existing address-slot policy.
+    /// </summary>
+    private static bool IsSupportedGlobalStorage(BindingType type)
+    {
+        return type switch
+        {
+            PrimitiveType { Kind: not PrimitiveKind.Void } => true,
+            FunctionPointerType => true,
+            PointerType { ElementType: ArrayType } => false,
+            PointerType { ElementType: PointerType nested } => IsSupportedGlobalStorage(nested),
+            PointerType => true,
+            _ => false
+        };
+    }
+
+    private static NamedType? ResolveGlobalCallbackType(NamedType type, BindingModel model)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (visited.Add(type.Name))
+        {
+            if (model.Find<CallbackDeclaration>(type.Name) is not null)
+                return type;
+
+            if (model.Find<AliasDeclaration>(type.Name)?.TargetType is not NamedType alias)
+                return null;
+
+            type = alias;
+        }
+
+        return null;
     }
 
     private void ParseFunction(JsonElement node, BindingModel model)
