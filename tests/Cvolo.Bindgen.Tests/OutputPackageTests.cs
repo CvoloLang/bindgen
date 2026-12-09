@@ -84,6 +84,7 @@ public sealed class OutputPackageTests : IDisposable
     [InlineData("/outside.cvl")]
     [InlineData("C:/outside.cvl")]
     [InlineData(".cvolo-bindgen-manifest.json")]
+    [InlineData(".cvolo-bindgen-manifest.json/child.cvl")]
     public void RejectsInvalidOutputPaths(string path)
     {
         var package = new OutputPackage();
@@ -119,6 +120,18 @@ public sealed class OutputPackageTests : IDisposable
 
         Assert.Throws<IOException>(() => package.WriteTo(_directory));
         Assert.Equal("user code", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void RejectsFileAndDirectoryConflictBeforeWriting()
+    {
+        var package = new OutputPackage();
+        package.Add("Api.cvl", "first");
+        package.Add("nested", "file");
+        package.Add("nested/child.cvl", "child");
+
+        Assert.Throws<IOException>(() => package.WriteTo(_directory));
+        Assert.Empty(Directory.GetFileSystemEntries(_directory));
     }
 
     public void Dispose()

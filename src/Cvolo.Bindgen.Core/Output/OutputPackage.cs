@@ -45,6 +45,11 @@ public sealed class OutputPackage
             ResolvePath(root, relativePath);
         }
 
+        // Reject file/directory conflicts within the requested set before
+        // creating any files, even when both paths are currently missing.
+        ValidatePathSet(next.Keys);
+        ValidatePathSet(previous.Keys);
+
         // Verify even stale files before removing them. A missing owned file
         // is harmless; a changed file must be preserved.
         foreach (var (relativePath, hash) in previous)
@@ -94,6 +99,9 @@ public sealed class OutputPackage
     private static Dictionary<string, string> ReadManifest(string path)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(path))
+            throw new IOException("The generated file manifest path is a directory.");
+
         if (!File.Exists(path))
             return result;
 
@@ -121,7 +129,7 @@ public sealed class OutputPackage
         if (segments.Any(segment => string.IsNullOrWhiteSpace(segment) || segment is "." or ".." ||
             segment.EndsWith('.') || segment.EndsWith(' ') ||
             segment.IndexOfAny([':', '<', '>', '"', '|', '?', '*', '\0']) >= 0) ||
-            normalized.Equals(ManifestName, StringComparison.OrdinalIgnoreCase))
+            segments[0].Equals(ManifestName, StringComparison.OrdinalIgnoreCase))
         {
             throw new IOException($"Invalid output path '{path}'.");
         }
@@ -147,6 +155,22 @@ public sealed class OutputPackage
         }
 
         return path;
+    }
+
+    /// <summary>
+    /// Rejects a file that would also have to be a parent directory.
+    /// </summary>
+    private static void ValidatePathSet(IEnumerable<string> paths)
+    {
+        var set = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in set)
+        {
+            for (var index = path.IndexOf('/'); index >= 0; index = path.IndexOf('/', index + 1))
+            {
+                if (set.Contains(path[..index]))
+                    throw new IOException($"Output path '{path}' conflicts with a file in its parent path.");
+            }
+        }
     }
 
     private static void RejectLink(string path)
