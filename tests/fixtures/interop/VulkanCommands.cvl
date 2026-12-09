@@ -1,0 +1,119 @@
+/// <summary>
+/// Feature: generated Vulkan command bindings record a buffer fill, submit
+/// it to a real queue and verify the device-written bytes on the host.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64; host-coherent memory and graphics queue.
+/// </remarks>
+using Vulkan;
+
+[LibraryImport("c")]
+extern "C"
+{
+    void* memcpy(void* destination, void* source, nuint count);
+    int memcmp(void* left, void* right, nuint count);
+}
+
+uint BufferUsage()
+{
+    return BufferUsageTransferDstBit;
+}
+
+uint RequiredQueueFlags()
+{
+    return QueueGraphicsBit;
+}
+
+unsafe int CheckMappedBytes(void* device, void* queue, void* buffer, void* memory)
+{
+    if (sizeof<VkCommandPoolCreateInfo>() != 24 || sizeof<VkCommandBufferAllocateInfo>() != 32 ||
+        sizeof<VkCommandBufferBeginInfo>() != 32 || sizeof<VkSubmitInfo>() != 72 ||
+        sizeof<VkMemoryBarrier>() != 24 || sizeof<VkBufferMemoryBarrier>() != 56 ||
+        sizeof<VkImageMemoryBarrier>() != 72)
+    {
+        return 18;
+    }
+
+    var nint address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 19;
+    }
+
+    uint initial = 0;
+    memcpy((void*)address, (void*)&initial, (nuint)4);
+    UnmapMemory(device, memory);
+
+    void* noNext = null;
+    VkCommandPoolCreateInfo poolInfo(SType: VkStructureType.VkStructureTypeCommandPoolCreateInfo, PNext: noNext, Flags: 0U, QueueFamilyIndex: 0U);
+    var nint poolAddress = 0;
+    if (CreateCommandPool(device, &poolInfo, null, &poolAddress) != VkResult.VkSuccess || poolAddress == 0)
+    {
+        return 20;
+    }
+
+    void* pool = (void*)poolAddress;
+    val result = RecordAndSubmit(device, queue, pool, buffer);
+    DestroyCommandPool(device, pool, null);
+    if (result != 0)
+        return result;
+
+    address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 26;
+    }
+
+    uint expected = 0x12345678U;
+    val valid = memcmp((void*)address, (void*)&expected, (nuint)4) == 0;
+    UnmapMemory(device, memory);
+
+    if (!valid)
+        return 27;
+
+    return 0;
+}
+
+unsafe int RecordAndSubmit(void* device, void* queue, void* pool, void* buffer)
+{
+    void* noNext = null;
+    VkCommandBufferAllocateInfo allocation(SType: VkStructureType.VkStructureTypeCommandBufferAllocateInfo, PNext: noNext, CommandPool: pool, Level: VkCommandBufferLevel.VkCommandBufferLevelPrimary, CommandBufferCount: 1U);
+    var nint commandAddress = 0;
+    if (AllocateCommandBuffers(device, &allocation, &commandAddress) != VkResult.VkSuccess || commandAddress == 0)
+    {
+        return 21;
+    }
+
+    void* command = (void*)commandAddress;
+    VkCommandBufferInheritanceInfo* noInheritance = null;
+    VkCommandBufferBeginInfo begin(SType: VkStructureType.VkStructureTypeCommandBufferBeginInfo, PNext: noNext, Flags: CommandBufferUsageOneTimeSubmitBit, PInheritanceInfo: noInheritance);
+    if (BeginCommandBuffer(command, &begin) != VkResult.VkSuccess)
+    {
+        return 22;
+    }
+
+    CmdFillBuffer(command, buffer, 0UL, 4UL, 0x12345678U);
+    VkMemoryBarrier barrier(SType: VkStructureType.VkStructureTypeMemoryBarrier, PNext: noNext, SrcAccessMask: AccessTransferWriteBit, DstAccessMask: AccessHostReadBit);
+    CmdPipelineBarrier(command, PipelineStageTransferBit, PipelineStageHostBit, 0U, 1U, &barrier, 0U, null, 0U, null);
+    if (EndCommandBuffer(command) != VkResult.VkSuccess)
+    {
+        return 23;
+    }
+
+    nint* commandAddresses = &commandAddress;
+    nint* noSemaphores = null;
+    uint* noStageMasks = null;
+    VkSubmitInfo submit(SType: VkStructureType.VkStructureTypeSubmitInfo, PNext: noNext, WaitSemaphoreCount: 0U, PWaitSemaphores: noSemaphores, PWaitDstStageMask: noStageMasks, CommandBufferCount: 1U, PCommandBuffers: commandAddresses, SignalSemaphoreCount: 0U, PSignalSemaphores: noSemaphores);
+    if (QueueSubmit(queue, 1U, &submit, null) != VkResult.VkSuccess)
+    {
+        return 24;
+    }
+
+    if (QueueWaitIdle(queue) != VkResult.VkSuccess)
+    {
+        return 25;
+    }
+
+    FreeCommandBuffers(device, pool, 1U, &commandAddress);
+    return 0;
+}

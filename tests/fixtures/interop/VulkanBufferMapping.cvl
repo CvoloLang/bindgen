@@ -1,0 +1,50 @@
+/// <summary>
+/// Feature: host-written bytes survive unmapping and remapping a bound Vulkan buffer.
+/// </summary>
+using Vulkan;
+
+[LibraryImport("c")]
+extern "C"
+{
+    void* memcpy(void* destination, void* source, nuint count);
+    int memcmp(void* left, void* right, nuint count);
+}
+
+uint BufferUsage()
+{
+    return BufferUsageTransferSrcBit;
+}
+
+uint RequiredQueueFlags()
+{
+    return 0;
+}
+
+unsafe int CheckMappedBytes(void* device, void* queue, void* buffer, void* memory)
+{
+    var nint address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 15;
+    }
+
+    char* expected = (char*)"CVLO";
+    memcpy((void*)address, (void*)expected, (nuint)4);
+    UnmapMemory(device, memory);
+
+    address = 0;
+    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
+    {
+        return 16;
+    }
+
+    val valid = memcmp((void*)address, (void*)expected, (nuint)4) == 0;
+    UnmapMemory(device, memory);
+
+    if (!valid)
+    {
+        return 17;
+    }
+
+    return 0;
+}

@@ -1,20 +1,13 @@
 /// <summary>
 /// Feature: generated Vulkan buffer bindings allocate coherent memory,
-/// bind a buffer and preserve written bytes across mapping calls.
+/// bind a buffer and run the selected mapping or command verification.
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64 with Mesa lavapipe.
 /// </remarks>
 using Vulkan;
 
-[LibraryImport("c")]
-extern "C"
-{
-    void* memcpy(void* destination, void* source, nuint count);
-    int memcmp(void* left, void* right, nuint count);
-}
-
-unsafe int CheckBuffer(void* physicalDevice, void* device)
+unsafe int CheckBuffer(void* physicalDevice, void* device, void* queue)
 {
     if (sizeof<VkBufferCreateInfo>() != 56 || sizeof<VkMemoryAllocateInfo>() != 32 ||
         sizeof<VkMemoryRequirements>() != 24 || sizeof<VkPhysicalDeviceMemoryProperties>() != 520)
@@ -25,7 +18,7 @@ unsafe int CheckBuffer(void* physicalDevice, void* device)
     void* noNext = null;
     uint* noIndices = null;
     ulong size = 4;
-    VkBufferCreateInfo bufferInfo(SType: VkStructureType.VkStructureTypeBufferCreateInfo, PNext: noNext, Flags: 0U, Size: size, Usage: BufferUsageTransferSrcBit, SharingMode: VkSharingMode.VkSharingModeExclusive, QueueFamilyIndexCount: 0U, PQueueFamilyIndices: noIndices);
+    VkBufferCreateInfo bufferInfo(SType: VkStructureType.VkStructureTypeBufferCreateInfo, PNext: noNext, Flags: 0U, Size: size, Usage: BufferUsage(), SharingMode: VkSharingMode.VkSharingModeExclusive, QueueFamilyIndexCount: 0U, PQueueFamilyIndices: noIndices);
     var nint bufferAddress = 0;
     if (CreateBuffer(device, &bufferInfo, null, &bufferAddress) != VkResult.VkSuccess || bufferAddress == 0)
     {
@@ -33,11 +26,11 @@ unsafe int CheckBuffer(void* physicalDevice, void* device)
     }
 
     void* buffer = (void*)bufferAddress;
-    val result = CheckMemory(physicalDevice, device, buffer);
+    val result = CheckMemory(physicalDevice, device, queue, buffer);
     return result;
 }
 
-unsafe int CheckMemory(void* physicalDevice, void* device, void* buffer)
+unsafe int CheckMemory(void* physicalDevice, void* device, void* queue, void* buffer)
 {
     var VkMemoryRequirements requirements(Size: 0UL, Alignment: 0UL, MemoryTypeBits: 0U);
     GetBufferMemoryRequirements(device, buffer, &requirements);
@@ -78,41 +71,12 @@ unsafe int CheckMemory(void* physicalDevice, void* device, void* buffer)
     var int result = 14;
     if (BindBufferMemory(device, buffer, memory, 0UL) == VkResult.VkSuccess)
     {
-        result = CheckMappedBytes(device, memory);
+        result = CheckMappedBytes(device, queue, buffer, memory);
     }
 
     DestroyBuffer(device, buffer, null);
     FreeMemory(device, memory, null);
     return result;
-}
-
-unsafe int CheckMappedBytes(void* device, void* memory)
-{
-    var nint address = 0;
-    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
-    {
-        return 15;
-    }
-
-    char* expected = (char*)"CVLO";
-    memcpy((void*)address, (void*)expected, (nuint)4);
-    UnmapMemory(device, memory);
-
-    address = 0;
-    if (MapMemory(device, memory, 0UL, 4UL, 0U, &address) != VkResult.VkSuccess || address == 0)
-    {
-        return 16;
-    }
-
-    val valid = memcmp((void*)address, (void*)expected, (nuint)4) == 0;
-    UnmapMemory(device, memory);
-
-    if (!valid)
-    {
-        return 17;
-    }
-
-    return 0;
 }
 
 unsafe int CheckDevice(void* physicalDevice)
@@ -129,7 +93,7 @@ unsafe int CheckDevice(void* physicalDevice)
     VkExtent3D extent(Width: 0U, Height: 0U, Depth: 0U);
     var VkQueueFamilyProperties family(QueueFlags: 0U, QueueCount: 0U, TimestampValidBits: 0U, MinImageTransferGranularity: extent);
     GetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, &family);
-    if (familyCount != 1 || family.QueueCount == 0)
+    if (familyCount != 1 || family.QueueCount == 0 || (family.QueueFlags & RequiredQueueFlags()) != RequiredQueueFlags())
     {
         return 7;
     }
@@ -161,7 +125,7 @@ unsafe int CheckDevice(void* physicalDevice)
         return 9;
     }
 
-    val bufferResult = CheckBuffer(physicalDevice, device);
+    val bufferResult = CheckBuffer(physicalDevice, device, (void*)queueAddress);
     DestroyDevice(device, null);
     return bufferResult;
 }

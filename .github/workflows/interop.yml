@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer]
+        case: [compiler-abi, generated-sources, generated-package, stb_image, miniaudio, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -161,6 +161,7 @@ jobs:
             vulkan) profile=bootstrap; fixture=Vulkan ;;
             vulkan-device) profile=device; fixture=VulkanDevice ;;
             vulkan-buffer) profile=buffer; fixture=VulkanBuffer ;;
+            vulkan-commands) profile=commands; fixture=VulkanBuffer ;;
             *) exit 1 ;;
           esac
           work="$RUNNER_TEMP/vulkan-interop"
@@ -170,6 +171,10 @@ jobs:
           cp "$work/bindings/"*.cvl "$work/app/"
           clang -std=c11 -fsyntax-only tests/fixtures/interop/vulkan_layout.c
           cp "tests/fixtures/interop/$fixture.cvl" "$work/app/Main.cvl"
+          case "$profile" in
+            buffer) cp tests/fixtures/interop/VulkanBufferMapping.cvl "$work/app/" ;;
+            commands) cp tests/fixtures/interop/VulkanCommands.cvl "$work/app/" ;;
+          esac
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           test -x "$work/app/bin/Release/app"

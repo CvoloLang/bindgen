@@ -8,7 +8,7 @@ using Cvolo.Bindgen.Core.Pipeline;
 namespace Cvolo.Bindgen.Khronos.Vulkan;
 
 /// <summary>
-/// Lowers a deliberately bounded Vulkan 1.0 instance, device and buffer profiles.
+/// Lowers a deliberately bounded Vulkan 1.0 instance, device, buffer and command profiles.
 /// Only exported loader commands and their reachable types are included;
 /// requesting the complete API or extensions is not supported yet.
 /// </summary>
@@ -47,6 +47,20 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         "vkUnmapMemory"
     ];
 
+    private static readonly string[] CommandBufferCommands =
+    [
+        "vkCreateCommandPool",
+        "vkDestroyCommandPool",
+        "vkAllocateCommandBuffers",
+        "vkFreeCommandBuffers",
+        "vkBeginCommandBuffer",
+        "vkEndCommandBuffer",
+        "vkCmdFillBuffer",
+        "vkCmdPipelineBarrier",
+        "vkQueueSubmit",
+        "vkQueueWaitIdle"
+    ];
+
     private readonly HashSet<string> _visiting = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -55,9 +69,9 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
     /// </summary>
     public static BindingModel Build(XElement registry, BindingRequest request, CancellationToken cancellationToken)
     {
-        if (request.Profile is not ("bootstrap" or "device" or "buffer") || request.Version is not (null or "1.0") ||
+        if (request.Profile is not ("bootstrap" or "device" or "buffer" or "commands") || request.Version is not (null or "1.0") ||
             request.ExtensionList.Count != 0)
-            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap, device or buffer, version 1.0, without extensions.");
+            throw new NotSupportedException("Vulkan currently supports only --profile bootstrap, device, buffer or commands, version 1.0, without extensions.");
 
         if (request.Target != "x86_64-unknown-linux-gnu")
             throw new NotSupportedException("Vulkan bootstrap requires --target x86_64-unknown-linux-gnu.");
@@ -87,6 +101,7 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         {
             "device" => Commands.Concat(DeviceCommands),
             "buffer" => Commands.Concat(DeviceCommands).Concat(BufferCommands),
+            "commands" => Commands.Concat(DeviceCommands).Concat(BufferCommands).Concat(CommandBufferCommands),
             _ => Commands
         };
         foreach (var name in commands)
@@ -99,11 +114,22 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             source.ReadCommand(name);
         }
 
-        if (request.Profile == "buffer")
+        if (request.Profile is "buffer" or "commands")
         {
             source.ReadFlag("VkBufferUsageFlagBits", "VK_BUFFER_USAGE_TRANSFER_SRC_BIT");
             source.ReadFlag("VkMemoryPropertyFlagBits", "VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT");
             source.ReadFlag("VkMemoryPropertyFlagBits", "VK_MEMORY_PROPERTY_HOST_COHERENT_BIT");
+        }
+
+        if (request.Profile == "commands")
+        {
+            source.ReadFlag("VkBufferUsageFlagBits", "VK_BUFFER_USAGE_TRANSFER_DST_BIT");
+            source.ReadFlag("VkQueueFlagBits", "VK_QUEUE_GRAPHICS_BIT");
+            source.ReadFlag("VkCommandBufferUsageFlagBits", "VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT");
+            source.ReadFlag("VkAccessFlagBits", "VK_ACCESS_TRANSFER_WRITE_BIT");
+            source.ReadFlag("VkAccessFlagBits", "VK_ACCESS_HOST_READ_BIT");
+            source.ReadFlag("VkPipelineStageFlagBits", "VK_PIPELINE_STAGE_TRANSFER_BIT");
+            source.ReadFlag("VkPipelineStageFlagBits", "VK_PIPELINE_STAGE_HOST_BIT");
         }
 
         return model;
@@ -234,9 +260,11 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
             var handleKind = node.Element("type")?.Value;
             // The supported Linux x64 header ABI defines
             // VK_USE_64_BIT_PTR_DEFINES=1, including non-dispatchable handles.
-            // Admit only the non-dispatchable types used by the buffer profile.
+            // Admit only the non-dispatchable types used by the selected subsets.
+            var supportedNonDispatchable = name is "VkBuffer" or "VkDeviceMemory" or
+                "VkCommandPool" or "VkRenderPass" or "VkFramebuffer" or "VkSemaphore" or "VkFence" or "VkImage";
             if (handleKind != "VK_DEFINE_HANDLE" &&
-                !(handleKind == "VK_DEFINE_NON_DISPATCHABLE_HANDLE" && name is "VkBuffer" or "VkDeviceMemory"))
+                !(handleKind == "VK_DEFINE_NON_DISPATCHABLE_HANDLE" && supportedNonDispatchable))
                 throw new NotSupportedException($"Non-dispatchable Vulkan handle '{name}' is not in the supported profiles.");
 
             if (model.Find<StructDeclaration>(name) is null)
@@ -257,7 +285,7 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
         {
             switch (category)
             {
-                case "enum" when name is "VkResult" or "VkStructureType" or "VkSharingMode":
+                case "enum" when name is "VkResult" or "VkStructureType" or "VkSharingMode" or "VkCommandBufferLevel" or "VkImageLayout":
                     ReadEnum(name);
                     break;
                 case "struct" when name == "VkAllocationCallbacks":
@@ -265,7 +293,9 @@ internal sealed class VulkanBootstrapSource(XElement registry, BindingModel mode
                     break;
                 case "struct" when name is "VkApplicationInfo" or "VkInstanceCreateInfo" or "VkExtensionProperties" or "VkLayerProperties" or
                     "VkDeviceQueueCreateInfo" or "VkDeviceCreateInfo" or "VkPhysicalDeviceFeatures" or "VkQueueFamilyProperties" or "VkExtent3D" or
-                    "VkBufferCreateInfo" or "VkMemoryAllocateInfo" or "VkMemoryRequirements" or "VkPhysicalDeviceMemoryProperties" or "VkMemoryType" or "VkMemoryHeap":
+                    "VkBufferCreateInfo" or "VkMemoryAllocateInfo" or "VkMemoryRequirements" or "VkPhysicalDeviceMemoryProperties" or "VkMemoryType" or "VkMemoryHeap" or
+                    "VkCommandPoolCreateInfo" or "VkCommandBufferAllocateInfo" or "VkCommandBufferBeginInfo" or "VkCommandBufferInheritanceInfo" or "VkSubmitInfo" or
+                    "VkMemoryBarrier" or "VkBufferMemoryBarrier" or "VkImageMemoryBarrier" or "VkImageSubresourceRange":
                     var fields = node.Elements("member").Where(SupportsVulkan)
                         .Select(member => new Field(ReadName(member), ReadTypedNode(member))).ToArray();
                     model.Add(new StructDeclaration(name, fields));

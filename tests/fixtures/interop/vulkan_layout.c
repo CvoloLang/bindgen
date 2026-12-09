@@ -24,6 +24,16 @@ _Static_assert(sizeof(VkMemoryAllocateInfo) == 32, "VkMemoryAllocateInfo layout"
 _Static_assert(sizeof(VkMemoryRequirements) == 24, "VkMemoryRequirements layout");
 _Static_assert(sizeof(VkPhysicalDeviceMemoryProperties) == 520, "VkPhysicalDeviceMemoryProperties layout");
 
+_Static_assert(sizeof(VkCommandPool) == sizeof(void*), "Command pool handle");
+_Static_assert(sizeof(VkCommandBuffer) == sizeof(void*), "Command buffer handle");
+_Static_assert(sizeof(VkCommandPoolCreateInfo) == 24, "VkCommandPoolCreateInfo layout");
+_Static_assert(sizeof(VkCommandBufferAllocateInfo) == 32, "VkCommandBufferAllocateInfo layout");
+_Static_assert(sizeof(VkCommandBufferBeginInfo) == 32, "VkCommandBufferBeginInfo layout");
+_Static_assert(sizeof(VkSubmitInfo) == 72, "VkSubmitInfo layout");
+_Static_assert(sizeof(VkMemoryBarrier) == 24, "VkMemoryBarrier layout");
+_Static_assert(sizeof(VkBufferMemoryBarrier) == 56, "VkBufferMemoryBarrier layout");
+_Static_assert(sizeof(VkImageMemoryBarrier) == 72, "VkImageMemoryBarrier layout");
+
 int main(void)
 {
     uint32_t extensions = 0;
