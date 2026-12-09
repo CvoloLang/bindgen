@@ -286,6 +286,55 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task MaterializesAnonymousRecordsWithNamedFields()
+    {
+        var result = await GenerateAsync("Records", "anonymous_named_fields.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var envelope = model.Find<StructDeclaration>("envelope")!;
+        var point = model.Find<StructDeclaration>("envelope_point_record_2")!;
+        var items = model.Find<UnionDeclaration>("envelope_items_record")!;
+        var box = model.Find<StructDeclaration>("box")!;
+        Assert.False(envelope.IsOpaque);
+        Assert.False(point.IsOpaque);
+        Assert.False(items.IsOpaque);
+        Assert.False(box.IsOpaque);
+        Assert.Equal(new NamedType("envelope_point_record_2"), envelope.Fields[0].Type);
+        Assert.Equal(new NamedType("envelope_point_record_2_value_record"), point.Fields[1].Type);
+        Assert.Equal(new ArrayType(new NamedType("envelope_items_record"), 3), envelope.Fields[1].Type);
+        Assert.Equal(new NamedType("envelope_items_record"), envelope.Fields[2].Type);
+        Assert.Equal(new PointerType(new NamedType("envelope_pointer_record")), envelope.Fields[3].Type);
+        Assert.Equal(new NamedType("box_embedded_record"), Assert.Single(box.Fields).Type);
+        Assert.Equal("existing", Assert.Single(model.Find<StructDeclaration>("envelope_point_record")!.Fields).Name);
+        Assert.Single(model.Unions, union => union.NativeName == "envelope_items_record");
+        Assert.True(model.Find<StructDeclaration>("unsupported")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("bad_child_bits_record")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("bad_child")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("bad_parent")!.IsOpaque);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("EnvelopePointRecord2 Point;", types);
+        Assert.Contains("EnvelopePointRecord2ValueRecord Value;", types);
+        Assert.Contains("EnvelopeItemsRecord[3] Items;", types);
+        Assert.Contains("EnvelopeItemsRecord Item;", types);
+        Assert.Contains("EnvelopePointerRecord* Pointer;", types);
+        Assert.Contains("BoxEmbeddedRecord Embedded;", types);
+        Assert.DoesNotContain("(unnamed ", types);
+        Assert.DoesNotContain("(anonymous ", types);
+        Assert.True(types.IndexOf("union EnvelopePointRecord2ValueRecord", StringComparison.Ordinal) <
+            types.IndexOf("struct EnvelopePointRecord2", StringComparison.Ordinal));
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseEnvelope(Envelope* value)", native);
+        Assert.Contains("UseBox(Box* value)", native);
+        Assert.Contains("UseUnsupported(void* value)", native);
+        Assert.Contains("UseBadParent(void* value)", native);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains("'unsupported'"));
+    }
+
+    [Fact]
     public async Task PreservesRecursiveRecordsAndForwardDeclarations()
     {
         var result = await GenerateAsync("Records", "recursive_records.h");

@@ -19,6 +19,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _recordSpellings = new(StringComparer.Ordinal);
     private readonly HashSet<string> _nonDefaultFunctions = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
+    private bool _materializeAnonymousFields;
 
     public async Task<BindingModel> ParseAsync(string json, BindingRequest request, bool isCpp, CancellationToken cancellationToken)
     {
@@ -32,6 +35,20 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
+        _materializeAnonymousFields = !isCpp;
+        if (_materializeAnonymousFields)
+        {
+            _reservedNames.UnionWith(_anonymousNames.Values);
+            foreach (var declaration in EnumerateDescendants(children))
+            {
+                if (GetString(declaration, "kind") is "RecordDecl" or "EnumDecl" or "TypedefDecl" or "FunctionDecl" &&
+                    GetString(declaration, "name") is { Length: > 0 } reserved)
+                {
+                    _reservedNames.Add(reserved);
+                }
+            }
+        }
+
         ProcessTopLevel(children, model, isCpp);
         var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model), diagnostics);
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
@@ -168,11 +185,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         return result;
     }
 
-    // A nested anonymous aggregate has no named Cvolo declaration. Emitting a
-    // synthetic field type would be uncompilable (and inventing its size would
-    // be an ABI bug). An aggregate embedding such a record must stay opaque,
-    // including transitively through fields of other aggregates. Pointer uses
-    // remain valid and map to void* as usual.
+    // Unresolved anonymous aggregates and unsupported embedded layouts
+    // cannot be emitted faithfully. Propagate opacity through by-value fields,
+    // while retaining pointer-only uses.
     private static BindingModel OpaqueRecordsWithUnsupportedEmbeddedLayouts(BindingModel source, DiagnosticBag diagnostics)
     {
         var records = source.Declarations.ToList();
@@ -316,7 +331,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     /// Imports named C tags declared inside a record. Clang nests these
     /// declarations in the AST even though C tag names belong to the enclosing
     /// scope. C++ nested types have different scope and are not flattened.
-    /// Anonymous aggregates still follow the existing opaque-layout policy.
+    /// Unnamed member declarations are resolved separately from their fields.
     /// </summary>
     private void ParseNestedTags(JsonElement record, BindingModel model)
     {
@@ -469,6 +484,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 }
 
                 var fieldType = CTypeSpellingParser.Parse(typeSpelling!);
+                if (_materializeAnonymousFields && ContainsAnonymousRecord(fieldType))
+                    fieldType = ResolveAnonymousFieldType(fieldType, child, inner, name!, fieldName!, model);
+
                 if (ContainsUnsupportedFieldLayout(fieldType) || HasFieldLayoutAttributes(child))
                     hasUnsupportedLayout = true;
                 if (fieldType is FunctionPointerType functionPointer)
@@ -501,7 +519,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             if (complete)
             {
                 var tagName = GetString(node, "name");
-                _recordSpellings[name!] = string.IsNullOrWhiteSpace(tagName) ? name! : $"struct {tagName}";
+                // Synthetic names are not native C type spellings and must
+                // never be used in a by-value ABI probe.
+                if (!string.IsNullOrWhiteSpace(tagName))
+                    _recordSpellings[name!] = $"struct {tagName}";
+                else if (!_syntheticRecordNames.Contains(name!))
+                    _recordSpellings[name!] = name!;
             }
 
             model.Add(new StructDeclaration(name!, fields, opaque, isPacked, explicitAlignment)
@@ -518,6 +541,73 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 Location = GetLocation(node)
             });
         }
+    }
+
+    /// <summary>
+    /// Resolves a named field's anonymous record using Clang's shared source
+    /// offset for the tag and the field's declarator. Multiple fields from the
+    /// same declaration reuse the same synthetic type. If the AST does not
+    /// establish this relationship, retain the original unresolved type.
+    /// </summary>
+    private BindingType ResolveAnonymousFieldType(BindingType type, JsonElement field, JsonElement siblings, string ownerName, string fieldName, BindingModel model)
+    {
+        if (!field.TryGetProperty("range", out var range) ||
+            !range.TryGetProperty("begin", out var begin) ||
+            GetInt(begin, "offset") is not int offset)
+            return type;
+
+        foreach (var candidate in siblings.EnumerateArray())
+        {
+            if (GetString(candidate, "kind") != "RecordDecl" ||
+                !string.IsNullOrWhiteSpace(GetString(candidate, "name")) ||
+                !GetBool(candidate, "completeDefinition") ||
+                !candidate.TryGetProperty("loc", out var location) ||
+                GetInt(location, "offset") != offset ||
+                GetString(candidate, "id") is not { Length: > 0 } id)
+                continue;
+
+            if (!_anonymousNames.TryGetValue(id, out var name))
+            {
+                var baseName = ownerName + "_" + fieldName + "_record";
+                name = baseName;
+                for (var suffix = 2; !_reservedNames.Add(name); suffix++)
+                {
+                    name = baseName + "_" + suffix;
+                }
+
+                _anonymousNames.Add(id, name);
+                _syntheticRecordNames.Add(name);
+            }
+
+            if (model.Find<StructDeclaration>(name) is null && model.Find<UnionDeclaration>(name) is null)
+                ParseRecord(candidate, model);
+
+            return ReplaceAnonymousRecord(type, name);
+        }
+
+        return type;
+    }
+
+    private static bool ContainsAnonymousRecord(BindingType type)
+    {
+        return type switch
+        {
+            NamedType named => IsClangAnonymousSpelling(named.Name),
+            ArrayType array => ContainsAnonymousRecord(array.ElementType),
+            PointerType pointer => ContainsAnonymousRecord(pointer.ElementType),
+            _ => false
+        };
+    }
+
+    private static BindingType ReplaceAnonymousRecord(BindingType type, string name)
+    {
+        return type switch
+        {
+            NamedType named when IsClangAnonymousSpelling(named.Name) => new NamedType(name),
+            ArrayType array => array with { ElementType = ReplaceAnonymousRecord(array.ElementType, name) },
+            PointerType pointer => pointer with { ElementType = ReplaceAnonymousRecord(pointer.ElementType, name) },
+            _ => type
+        };
     }
 
     /// <summary>
