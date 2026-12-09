@@ -98,6 +98,10 @@ internal static class NativeConstantResolver
     /// </summary>
     private static string Normalize(string literal)
     {
+        var octal = Regex.Match(literal, @"^(?<number>[+-]?0[0-7]+)(?<suffix>[uUlL]*)$");
+        if (octal.Success && IntegerExpression.TryEvaluate(octal.Groups["number"].Value, out var value))
+            literal = value.ToString(CultureInfo.InvariantCulture) + octal.Groups["suffix"].Value;
+
         var match = Regex.Match(literal, @"^(?<number>[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+))(?<suffix>ULL|LLU|LL)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (!match.Success)
             return literal;
@@ -215,6 +219,22 @@ internal static class NativeConstantResolver
             if (_position == start) throw new FormatException("Expected numeric literal");
             var number = _text[start.._position];
             SkipIntegerSuffix();
+
+            // A leading zero denotes an octal integer in C, not a decimal.
+            if (number.Length > 1 && number[0] == '0')
+            {
+                var value = BigInteger.Zero;
+                foreach (var digit in number)
+                {
+                    if (digit is < '0' or > '7')
+                        throw new FormatException("Invalid octal constant");
+
+                    value = value * 8 + (digit - '0');
+                }
+
+                return value;
+            }
+
             return BigInteger.Parse(number, CultureInfo.InvariantCulture);
         }
         private void SkipIntegerSuffix()
