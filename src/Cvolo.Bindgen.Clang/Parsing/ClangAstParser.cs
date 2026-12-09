@@ -432,7 +432,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     }
 
     /// <summary>
-    /// Imports ordinary externally linked scalar and pointer storage. Do not
+    /// Imports ordinary externally linked scalar, pointer and fixed scalar array storage. Do not
     /// interpret TLS, atomic/volatile objects, custom symbol labels or
     /// aggregates as ordinary Cvolo globals. Unsupported objects are
     /// individually diagnosed, retaining the existing function-only subset.
@@ -466,7 +466,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (specialStorage || specialLinkage || !IsSupportedGlobalStorage(storage))
         {
             diagnostics.Warning(DiagnosticIds.UnsupportedDeclaration,
-                $"Native global '{name}' omitted: only ordinary externally linked scalar or pointer storage is supported.", GetLocation(node));
+                $"Native global '{name}' omitted: only ordinary externally linked scalar, pointer or fixed scalar array storage is supported.", GetLocation(node));
             return;
         }
 
@@ -488,16 +488,20 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     }
 
     /// <summary>
-    /// Direct arrays and aggregates remain outside the global storage
-    /// subset. Pointers to arrays also require a separate Cvolo lowering
-    /// rule; ordinary nested pointers use the existing address-slot policy.
+    /// Allows fixed one-dimensional arrays of resolved primitive elements.
+    /// Keep the inline extent: an external array is not a pointer slot.
+    /// Bound the maximum storage size conservatively to the SDK's signed
+    /// 32-bit size range, using the largest supported scalar width.
+    /// Other arrays and aggregates require additional storage verification.
     /// </summary>
     private static bool IsSupportedGlobalStorage(BindingType type)
     {
+        const long MaxScalarArrayLength = int.MaxValue / 8;
         return type switch
         {
             PrimitiveType { Kind: not PrimitiveKind.Void } => true,
             FunctionPointerType => true,
+            ArrayType { ElementType: PrimitiveType { Kind: not PrimitiveKind.Void }, Length: > 0 and <= MaxScalarArrayLength } => true,
             PointerType { ElementType: ArrayType } => false,
             PointerType { ElementType: PointerType nested } => IsSupportedGlobalStorage(nested),
             PointerType => true,

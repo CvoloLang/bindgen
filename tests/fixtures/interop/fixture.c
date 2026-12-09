@@ -4,6 +4,26 @@ const int fixture_version = 7;
 int fixture_counter = 10;
 int* fixture_pointer = &fixture_counter;
 fixture_transform fixture_callback = 0;
+int fixture_values[4] = { 10, 20, 30, 40 };
+const int fixture_readonly_values[3] = { 2, 4, 8 };
+
+int fixture_values_size(void)
+{
+    return (int)sizeof(fixture_values);
+}
+
+int fixture_read_value(int index)
+{
+    return fixture_values[index];
+}
+
+void fixture_bump_values(void)
+{
+    for (int i = 0; i < 4; i++)
+    {
+        fixture_values[i] += i + 1;
+    }
+}
 
 int fixture_read_pointer(void)
 {

@@ -1182,6 +1182,49 @@ public sealed class CConversionTests
     [InlineData("x86_64-unknown-linux-gnu", "ulong")]
     [InlineData("x86_64-pc-windows-msvc", "uint")]
     [InlineData("aarch64-unknown-linux-gnu", "ulong")]
+    public async Task ImportsFixedScalarGlobalArrays(string target, string nativeLong)
+    {
+        var result = await GenerateAsync("Functions", "array_globals.h", target);
+        AssertSuccessful(result);
+        var model = result.Model!;
+        var native = GetOutput(result, "Native");
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+
+        var values = Assert.Single(model.Globals, global => global.NativeName == "values");
+        Assert.Equal(new ArrayType(integer, 4), values.Type);
+        Assert.False(values.IsReadOnly);
+        foreach (var name in new[] { "readonly_values", "aliased" })
+        {
+            var global = model.Find<GlobalDeclaration>(name)!;
+            Assert.Equal(new ArrayType(integer, 3), global.Type);
+            Assert.True(global.IsReadOnly);
+        }
+
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.ULong), 2), model.Find<GlobalDeclaration>("words")!.Type);
+        Assert.Equal(new ArrayType(integer, 2), model.Find<GlobalDeclaration>("completed")!.Type);
+        Assert.Contains("[ImportName(\"values\")]", native);
+        Assert.Contains("public global var int[4] Values;", native);
+        Assert.Contains("public global int[3] ReadonlyValues;", native);
+        Assert.Contains("public global int[3] Aliased;", native);
+        Assert.Contains($"public global var {nativeLong}[2] Words;", native);
+        Assert.Contains("public global var double[2] Ratios;", native);
+        Assert.Contains("public global var byte[8] Bytes;", native);
+        Assert.Contains("public global var int[2] Completed;", native);
+        Assert.DoesNotContain("global var int* Values;", native);
+        Assert.Null(model.Find<GlobalDeclaration>("hidden"));
+
+        foreach (var name in new[] { "incomplete", "zero", "oversized", "matrix", "slots", "unresolved", "volatile_values", "row" })
+        {
+            Assert.Null(model.Find<GlobalDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "ulong")]
+    [InlineData("x86_64-pc-windows-msvc", "uint")]
+    [InlineData("aarch64-unknown-linux-gnu", "ulong")]
     public async Task ImportsExternallyLinkedScalarGlobals(string target, string nativeLong)
     {
         var result = await GenerateAsync("Functions", "native_globals.h", target);
@@ -1222,11 +1265,14 @@ public sealed class CConversionTests
         Assert.Contains("public global var int* Pointer;", native);
         Assert.Contains("public global int* FixedPointer;", native);
 
-        foreach (var name in new[] { "status", "atomic_count", "tls_count", "data", "extended", "object", "renamed" })
+        Assert.Equal(new ArrayType(new PrimitiveType(PrimitiveKind.Int), 4), model.Find<GlobalDeclaration>("data")!.Type);
+        Assert.Contains("public global var int[4] Data;", native);
+
+        foreach (var name in new[] { "status", "atomic_count", "tls_count", "extended", "object", "renamed" })
         {
             Assert.Null(model.Find<GlobalDeclaration>(name));
             Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
-                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("scalar or pointer storage"));
+                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("fixed scalar array storage"));
         }
     }
 

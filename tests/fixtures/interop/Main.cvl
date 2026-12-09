@@ -118,5 +118,32 @@ int Main()
         return 15;
     }
 
+    if (ValuesSize() != 16 || sizeof<int[4]>() != 16)
+    {
+        return 16;
+    }
+
+    if (Fixture.Native.Values[0] != 10 || Fixture.Native.Values[1] != 20 ||
+        Fixture.Native.Values[2] != 30 || Fixture.Native.Values[3] != 40 ||
+        Fixture.Native.ReadonlyValues[0] != 2 || Fixture.Native.ReadonlyValues[1] != 4 ||
+        Fixture.Native.ReadonlyValues[2] != 8)
+    {
+        return 17;
+    }
+
+    BumpValues();
+    if (Fixture.Native.Values[0] != 11 || Fixture.Native.Values[1] != 22 ||
+        Fixture.Native.Values[2] != 33 || Fixture.Native.Values[3] != 44)
+    {
+        return 18;
+    }
+
+    Fixture.Native.Values[2] = 73;
+    if (ReadValue(0) != 11 || ReadValue(1) != 22 ||
+        ReadValue(2) != 73 || ReadValue(3) != 44)
+    {
+        return 19;
+    }
+
     return 0;
 }
