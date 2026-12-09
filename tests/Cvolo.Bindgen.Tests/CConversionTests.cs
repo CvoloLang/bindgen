@@ -463,11 +463,9 @@ public sealed class CConversionTests
             new NativeFieldLayout("items", 8, 48, 8), new NativeFieldLayout("pointer", 56, 8, 8));
 
         var hidden = model.Find<StructDeclaration>("hidden")!;
-        Assert.True(hidden.IsOpaque);
-        Assert.Null(hidden.NativeLayout);
-        Assert.True(model.Find<UnionDeclaration>("hidden_anonymous_1_record")!.IsOpaque);
-        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
-            diagnostic.Message.Contains("'hidden'"));
+        Assert.False(hidden.IsOpaque);
+        AssertMeasured(hidden.NativeLayout, 4, 4, new NativeFieldLayout("anonymous_1", 0, 4, 4));
+        Assert.False(model.Find<UnionDeclaration>("hidden_anonymous_1_record")!.IsOpaque);
 
         var types = GetOutput(result, "Types").Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("[Layout(Pack = 1, Size = 5)]\npublic struct EnvelopePayloadRecord", types);
@@ -476,12 +474,69 @@ public sealed class CConversionTests
         Assert.Contains("EnvelopePointerRecord* Pointer;", types);
         Assert.Contains("BoxPointRecord Point;", types);
         Assert.DoesNotContain("__typeof__", types);
-        Assert.DoesNotContain("struct Hidden\n", types);
+        Assert.Contains("HiddenAnonymous1Record Anonymous1;", types);
 
         var native = GetOutput(result, "Native");
         Assert.Contains("UseEnvelope(Envelope* value)", native);
         Assert.Contains("UseBox(Box* value)", native);
-        Assert.Contains("UseHidden(void* value)", native);
+        Assert.Contains("UseHidden(Hidden* value)", native);
+        Assert.DoesNotContain(model.Metadata.Keys, key => key.StartsWith("abi.aggregate.verified.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task MeasuresPhysicalAnonymousMembersInLayoutPreview(string target)
+    {
+        var result = await GenerateAsync("Records", "anonymous_members.h", target, previewLayout: true);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var envelope = model.Find<StructDeclaration>("envelope")!;
+        var number = model.Find<UnionDeclaration>("envelope_anonymous_2_record")!;
+        var halvesType = Assert.IsType<NamedType>(number.Fields[1].Type);
+        var halves = model.Find<StructDeclaration>(halvesType.Name)!;
+        var point = model.Find<StructDeclaration>("envelope_anonymous_3_record")!;
+        var overlay = model.Find<UnionDeclaration>("overlay")!;
+        var overlayChild = model.Find<StructDeclaration>("overlay_anonymous_1_record")!;
+        Assert.False(envelope.IsOpaque);
+        Assert.False(number.IsOpaque);
+        Assert.False(halves.IsOpaque);
+        Assert.False(point.IsOpaque);
+        Assert.False(overlay.IsOpaque);
+        Assert.False(overlayChild.IsOpaque);
+
+        void AssertLayout(NativeRecordLayout? layout, long size, long alignment, params NativeFieldLayout[] fields)
+        {
+            Assert.NotNull(layout);
+            Assert.Equal(size, layout.Size);
+            Assert.Equal(alignment, layout.Alignment);
+            Assert.Equal(fields, layout.Fields.ToArray());
+        }
+
+        AssertLayout(envelope.NativeLayout, 20, 4, new NativeFieldLayout("tag", 0, 1, 1),
+            new NativeFieldLayout("anonymous_2", 4, 4, 4), new NativeFieldLayout("anonymous_3", 8, 8, 4),
+            new NativeFieldLayout("anonymous_1", 16, 4, 4));
+        AssertLayout(number.NativeLayout, 4, 4, new NativeFieldLayout("integer", 0, 4, 4),
+            new NativeFieldLayout(number.Fields[1].Name, 0, 4, 2));
+        AssertLayout(halves.NativeLayout, 4, 2, new NativeFieldLayout("low", 0, 2, 2), new NativeFieldLayout("high", 2, 2, 2));
+        AssertLayout(point.NativeLayout, 8, 4, new NativeFieldLayout("x", 0, 4, 4), new NativeFieldLayout("y", 4, 4, 4));
+        AssertLayout(overlay.NativeLayout, 8, 8, new NativeFieldLayout("anonymous_1", 0, 8, 4), new NativeFieldLayout("whole", 0, 8, 8));
+        AssertLayout(overlayChild.NativeLayout, 8, 4, new NativeFieldLayout("first", 0, 4, 4), new NativeFieldLayout("second", 4, 4, 4));
+
+        Assert.True(model.Find<StructDeclaration>("bad")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("bad_parent")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("unnamed_bitfield")!.IsOpaque);
+        var types = GetOutput(result, "Types");
+        Assert.Contains("EnvelopeAnonymous2Record Anonymous2;", types);
+        Assert.Contains("EnvelopeAnonymous3Record Anonymous3;", types);
+        Assert.Contains("OverlayAnonymous1Record Anonymous1;", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseEnvelope(Envelope* value)", native);
+        Assert.Contains("UseOverlay(Overlay* value)", native);
+        Assert.Contains("UseBadParent(void* value)", native);
+        Assert.Contains("UseUnnamedBitfield(void* value)", native);
         Assert.DoesNotContain(model.Metadata.Keys, key => key.StartsWith("abi.aggregate.verified.", StringComparison.Ordinal));
     }
 

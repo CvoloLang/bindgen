@@ -20,6 +20,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _recordSpellings = new(StringComparer.Ordinal);
     private readonly HashSet<string> _layoutProbeRecords = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _recordDumpKeys = new(StringComparer.Ordinal);
+    private byte[]? _sourceBytes;
     private readonly HashSet<string> _nonDefaultFunctions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reservedNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
@@ -69,6 +71,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (_previewLayout)
         {
             resolved = await NativeRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _syntheticRecordNames, _layoutProbeRecords, diagnostics, cancellationToken);
+            resolved = await AnonymousRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _syntheticRecordNames,
+                _layoutProbeRecords, _recordDumpKeys, diagnostics, cancellationToken);
             resolved = NativeRecordLayoutPreview.Select(resolved, diagnostics);
             resolved = OpaqueRecordsWithUnsupportedEmbeddedLayouts(resolved, diagnostics);
         }
@@ -574,12 +578,13 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
 
         var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
-        // Named member designators are required, but the enclosing type
-        // itself may be anonymous and reachable through a named field.
-        if (_previewLayout && complete && !hasUnsupportedLayout && fields.Count > 0 &&
-            fields.All(field => !field.IsAnonymous))
+        // Only complete records with a supported physical field list are
+        // candidates. Anonymous members use a separate record-dump probe.
+        if (_previewLayout && complete && !hasUnsupportedLayout && fields.Count > 0)
         {
             _layoutProbeRecords.Add(name!);
+            if (GetRecordDumpKey(node, tag) is { } dumpKey)
+                _recordDumpKeys[name!] = dumpKey;
         }
 
         // Field-specific attributes are only candidates for measured struct
@@ -638,6 +643,48 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 Location = GetLocation(node)
             });
         }
+    }
+
+    /// <summary>
+    /// Identifies anonymous layout dump entries by their actual source
+    /// coordinates, not generated names or promoted member names. Clang
+    /// omits repeated line numbers in JSON; recover them from byte offsets.
+    /// Reject macro locations and inconsistent coordinates rather than guess.
+    /// </summary>
+    private string? GetRecordDumpKey(JsonElement node, string tag)
+    {
+        if (GetString(node, "name") is { Length: > 0 } tagName)
+            return $"{tag} {tagName}";
+
+        if (!node.TryGetProperty("loc", out var loc) ||
+            GetInt(loc, "offset") is not int offset || offset < 0 ||
+            GetInt(loc, "col") is not int column || column <= 0 ||
+            loc.TryGetProperty("spellingLoc", out _) || loc.TryGetProperty("expansionLoc", out _) ||
+            loc.TryGetProperty("presumedLine", out _) || loc.TryGetProperty("presumedFile", out _))
+            return null;
+
+        if (GetString(loc, "file") is { } file && !IsMainFile(NormalizePath(file)))
+            return null;
+
+        var bytes = _sourceBytes ??= File.ReadAllBytes(_mainFile);
+        if (offset >= bytes.Length)
+            return null;
+
+        var line = 1;
+        var lineStart = 0;
+        for (var i = 0; i < offset; i++)
+        {
+            if (bytes[i] == (byte)'\n')
+            {
+                line++;
+                lineStart = i + 1;
+            }
+        }
+
+        if (offset - lineStart + 1 != column || (GetInt(loc, "line") is int actualLine && actualLine != line))
+            return null;
+
+        return AnonymousRecordLayoutProbe.LocationKey(tag, _mainFile, line, column);
     }
 
     /// <summary>

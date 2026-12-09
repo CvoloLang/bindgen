@@ -40,7 +40,7 @@ internal static class NativeRecordLayoutProbe
                 _ => null
             };
 
-            if (fields is not null)
+            if (fields is not null && fields.All(field => !field.IsAnonymous))
                 candidates.Add(new Candidate(declaration.NativeName, spelling, fields));
         }
 
@@ -121,7 +121,7 @@ internal static class NativeRecordLayoutProbe
     /// when the field stores an array or pointer. Keep these designators
     /// local to the storage probe; they are not new native typedef names.
     /// </summary>
-    private static Dictionary<string, string> BuildProbeSpellings(BindingModel model, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> syntheticNames)
+    internal static Dictionary<string, string> BuildProbeSpellings(BindingModel model, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> syntheticNames)
     {
         var result = new Dictionary<string, string>(spellings, StringComparer.Ordinal);
         var records = model.Declarations
@@ -238,7 +238,7 @@ internal static class NativeRecordLayoutProbe
     /// Reads the evaluated constant through any implicit casts in Clang's
     /// AST. Missing and out-of-range values remain distinct from zero.
     /// </summary>
-    private static long? ReadConstant(JsonElement node)
+    internal static long? ReadConstant(JsonElement node)
     {
         if (node.GetProperty("kind").GetString() == "ConstantExpr" &&
             node.TryGetProperty("value", out var value))
