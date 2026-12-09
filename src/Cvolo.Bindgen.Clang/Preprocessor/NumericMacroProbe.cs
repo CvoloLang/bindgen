@@ -47,7 +47,7 @@ internal static class NumericMacroProbe
                 args.AddRange(["-x", "c", "-std=c11", "-include", Path.GetFullPath(request.InputPath),
                     "-Werror=integer-overflow", "-Werror=implicitly-unsigned-literal",
                     "-Werror=multichar", "-Werror=four-char-constants", "-Werror=unknown-escape-sequence",
-                    "-Werror=gnu-pointer-arith", "-Werror=shift-count-overflow", "-Werror=shift-count-negative",
+                    "-Werror=pointer-arith", "-Werror=shift-count-overflow", "-Werror=shift-count-negative",
                     "-Werror=shift-negative-value", "-Werror=shift-sign-overflow", "-Werror=division-by-zero",
                     "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter", "-Xclang", prefix,
                     "-fsyntax-only", path]);
