@@ -680,7 +680,43 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (attribute >= 0)
             text = text[..attribute];
         var index = text.IndexOf('(');
-        return index > 0 ? text[..index].Trim() : text.Trim();
+        if (index <= 0)
+            return text.Trim();
+
+        // Clang spells a function returning a pointer to a function or array
+        // as int (*(args))(int) or int (*(args))[4]. Remove only the outer
+        // function's parameter list, retaining the returned declarator.
+        var parameterStart = index + 1;
+        while (parameterStart < text.Length && char.IsWhiteSpace(text[parameterStart]))
+        {
+            parameterStart++;
+        }
+
+        if (parameterStart < text.Length && text[parameterStart] == '*')
+        {
+            while (parameterStart < text.Length && (text[parameterStart] == '*' || char.IsWhiteSpace(text[parameterStart])))
+            {
+                parameterStart++;
+            }
+
+            if (parameterStart < text.Length && text[parameterStart] == '(')
+            {
+                var depth = 0;
+                for (var i = parameterStart; i < text.Length; i++)
+                {
+                    if (text[i] == '(')
+                    {
+                        depth++;
+                    }
+                    else if (text[i] == ')' && --depth == 0)
+                    {
+                        return text.Remove(parameterStart, i - parameterStart + 1).Trim();
+                    }
+                }
+            }
+        }
+
+        return text[..index].Trim();
     }
 
     private static Documentation? ExtractDocumentation(JsonElement node)

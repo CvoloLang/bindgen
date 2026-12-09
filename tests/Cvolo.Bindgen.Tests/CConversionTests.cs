@@ -361,6 +361,77 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task ConvertsAnonymousCallbackArrays()
+    {
+        var result = await GenerateAsync("Functions", "callback_arrays.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var alias = Assert.IsType<ArrayType>(model.Find<AliasDeclaration>("handler_array")!.TargetType);
+        Assert.Equal(3L, alias.Length);
+        Assert.IsType<FunctionPointerType>(alias.ElementType);
+
+        var record = model.Find<StructDeclaration>("callback_arrays")!;
+        Assert.False(record.IsOpaque);
+        var outer = Assert.IsType<ArrayType>(record.Fields[0].Type);
+        Assert.Equal(2L, outer.Length);
+        var inner = Assert.IsType<ArrayType>(outer.ElementType);
+        Assert.Equal(3L, inner.Length);
+        var callback = Assert.IsType<FunctionPointerType>(inner.ElementType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), callback.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), Assert.Single(callback.Parameters).Type);
+
+        var slots = Assert.IsType<ArrayType>(record.Fields[1].Type);
+        Assert.Equal(4L, slots.Length);
+        Assert.IsType<FunctionPointerType>(Assert.IsType<PointerType>(slots.ElementType).ElementType);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate int HandlerArrayProc(int arg0);", types);
+        Assert.Contains("alias HandlerArray = HandlerArrayProc[3];", types);
+        Assert.Contains("delegate int CallbackArraysEntriesProc(int arg0);", types);
+        Assert.Contains("CallbackArraysEntriesProc[3][2] Entries;", types);
+        Assert.Contains("nint*[4] Slots;", types);
+        Assert.DoesNotContain("fn*(", types);
+    }
+
+    [Fact]
+    public async Task ConvertsFunctionsReturningAnonymousPointers()
+    {
+        var result = await GenerateAsync("Functions", "callback_returns.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var function = model.Find<FunctionDeclaration>("get_handler")!;
+        var callback = Assert.IsType<FunctionPointerType>(function.ReturnType);
+        Assert.Equal(integer, callback.ReturnType);
+        Assert.Equal(integer, Assert.Single(callback.Parameters).Type);
+        Assert.Equal(integer, Assert.Single(function.Parameters).Type);
+
+        var nested = model.Find<FunctionDeclaration>("get_nested_handler")!;
+        Assert.IsType<FunctionPointerType>(nested.ReturnType);
+        Assert.IsType<FunctionPointerType>(Assert.Single(nested.Parameters).Type);
+
+        var slot = model.Find<FunctionDeclaration>("get_slot")!;
+        Assert.IsType<FunctionPointerType>(Assert.IsType<PointerType>(slot.ReturnType).ElementType);
+        Assert.Empty(slot.Parameters);
+        Assert.Equal(new PointerType(new ArrayType(integer, 4)), model.Find<FunctionDeclaration>("get_row")!.ReturnType);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate int GetHandlerReturnProc(int arg0);", types);
+        Assert.Contains("delegate int GetNestedHandlerReturnProc(int arg0);", types);
+        Assert.Contains("delegate void GetNestedHandlerNotifyProc(int arg0);", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("GetHandlerReturnProc GetHandler(int value)", native);
+        Assert.Contains("GetNestedHandlerReturnProc GetNestedHandler(GetNestedHandlerNotifyProc notify)", native);
+        Assert.Contains("nint* GetSlot()", native);
+        Assert.Contains("int[4]* GetRow()", native);
+        Assert.DoesNotContain("fn*(", native);
+        Assert.DoesNotContain("fn*(", GetOutput(result, "Api"));
+    }
+
+    [Fact]
     public async Task RetainsExternalAndVariadicDeclarations()
     {
         var result = await GenerateAsync("Functions", "linkage.h");

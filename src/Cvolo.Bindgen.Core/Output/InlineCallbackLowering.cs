@@ -5,8 +5,8 @@ using Cvolo.Bindgen.Core.Models.Types;
 namespace Cvolo.Bindgen.Core.Output;
 
 /// <summary>
-/// Materializes inline function pointers in callable signatures as named Cvolo
-/// delegates. The native model remains unchanged for ABI validation and JSON.
+/// Materializes inline function pointers in emitted type positions as named
+/// Cvolo delegates. The native model remains unchanged for ABI validation and JSON.
 /// </summary>
 internal static class InlineCallbackLowering
 {
@@ -37,6 +37,15 @@ internal static class InlineCallbackLowering
                         Parameters = LowerParameters(callback.Parameters, callback.NativeName, callback)
                     });
                     break;
+                case StructDeclaration { IsOpaque: false } record:
+                    lowered.Add(record with { Fields = LowerFields(record.Fields, record) });
+                    break;
+                case UnionDeclaration { IsOpaque: false } union:
+                    lowered.Add(union with { Fields = LowerFields(union.Fields, union) });
+                    break;
+                case AliasDeclaration alias:
+                    lowered.Add(alias with { TargetType = LowerType(alias.TargetType, alias.NativeName + "_proc", alias) });
+                    break;
                 default:
                     lowered.Add(declaration);
                     break;
@@ -53,8 +62,19 @@ internal static class InlineCallbackLowering
             }).ToArray();
         }
 
+        Field[] LowerFields(IReadOnlyList<Field> fields, BindingDeclaration owner)
+        {
+            return fields.Select(field => field with
+            {
+                Type = LowerType(field.Type, owner.NativeName + "_" + field.Name + "_proc", owner)
+            }).ToArray();
+        }
+
         BindingType LowerType(BindingType type, string baseName, BindingDeclaration owner)
         {
+            if (type is ArrayType array)
+                return array with { ElementType = LowerType(array.ElementType, baseName, owner) };
+
             // A pointer to a function pointer is already lowered to an address
             // slot by the mapper, so do not materialize its erased signature.
             if (type is not FunctionPointerType callback)

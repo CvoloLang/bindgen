@@ -28,6 +28,13 @@ internal static partial class CTypeSpellingParser
                 callbackType = new PointerType(callbackType, ContainsWord(callbackParts[i - 1], "const"));
             }
 
+            var dimensions = Regex.Matches(functionPointer.Groups["dimensions"].Value, @"\[\s*(?<length>\d*)\s*\]");
+            foreach (var dimension in dimensions.Cast<Match>().Reverse())
+            {
+                var length = long.TryParse(dimension.Groups["length"].Value, out var size) ? (long?)size : null;
+                callbackType = new ArrayType(callbackType, length);
+            }
+
             return callbackType;
         }
 
@@ -222,7 +229,7 @@ internal static partial class CTypeSpellingParser
     private static string Normalize(string text)
         => Regex.Replace(text.Trim(), @"\s+", " ");
 
-    [GeneratedRegex(@"^(?<ret>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)\)\s*\((?<args>.*)\)\s*(?:__attribute__\(\(.*\)\))?$")]
+    [GeneratedRegex(@"^(?<ret>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)(?<dimensions>(?:\[\s*\d*\s*\]\s*)*)\)\s*\((?<args>.*)\)\s*(?:__attribute__\(\(.*\)\))?$")]
     private static partial Regex FunctionPointerRegex();
 
     [GeneratedRegex(@"^(?<base>.+?)\s*\[\s*(?<length>\d*)\s*\]$")]
