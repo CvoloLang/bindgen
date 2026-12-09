@@ -27,7 +27,6 @@ internal sealed class OpenGLTypeMapper : ITypeMapper
         ["GLuint"] = new("uint"),
         ["GLenum"] = new("uint"),
         ["GLbitfield"] = new("uint"),
-        ["GLhandleARB"] = new("uint"),
         ["GLint64"] = new("long"),
         ["GLint64EXT"] = new("long"),
         ["GLuint64"] = new("ulong"),
@@ -68,6 +67,21 @@ internal sealed class OpenGLTypeMapper : ITypeMapper
                     PrimitiveKind.Char => new CvoloType("char"),
                     _ => throw new ArgumentOutOfRangeException()
                 };
+
+            case NamedType { Name: "GLhandleARB" }:
+                // The registry's glext.h defines a pointer on Apple and
+                // unsigned int elsewhere. This is not a fixed-width GLenum.
+                if (model.Metadata.TryGetValue("abi.glhandle_arb", out var handleType))
+                {
+                    if (handleType == "pointer")
+                        return new CvoloType("void*", RequiresUnsafe: true, IsPointerLike: true);
+
+                    if (handleType == "uint")
+                        return new CvoloType("uint");
+                }
+
+                diagnostics.Error(DiagnosticIds.UnsupportedType, "GLhandleARB requires a known OpenGL target ABI.");
+                return new CvoloType("void*", RequiresUnsafe: true, IsPointerLike: true);
 
             case NamedType named when Direct.TryGetValue(named.Name, out var mapped):
                 return mapped;

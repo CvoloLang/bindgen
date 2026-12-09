@@ -35,6 +35,9 @@ public sealed class KhronosBindingSource : IBindingSource
 
     public Task<BindingModel> ReadAsync(BindingRequest request, DiagnosticBag diagnostics, CancellationToken cancellationToken = default)
     {
+        if (request.PreviewLayout)
+            throw new NotSupportedException("Khronos registry generation does not support --preview-layout; native C header measurements are required.");
+
         var path = Path.GetFullPath(request.InputPath);
         var (document, registry) = KhronosRegistryParser.Parse(path);
         var root = document.Root!;
@@ -62,8 +65,7 @@ public sealed class KhronosBindingSource : IBindingSource
         model.Metadata["version.major"] = selection.Version.Major.ToString(CultureInfo.InvariantCulture);
         model.Metadata["version.minor"] = selection.Version.Minor.ToString(CultureInfo.InvariantCulture);
         model.Metadata["profile"] = selection.Profile;
-        model.Metadata["sizeof.pointer"] = (IntPtr.Size).ToString(CultureInfo.InvariantCulture);
-        model.Metadata["sizeof.long"] = "8";
+        OpenGLTargetAbi.Apply(model, request);
 
         foreach (var command in selection.Commands)
         {

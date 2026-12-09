@@ -16,6 +16,93 @@ namespace Cvolo.Bindgen.Tests;
 
 public sealed class OpenGLLoaderTests
 {
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "8", "8", "uint")]
+    [InlineData("aarch64-unknown-linux-gnu", "8", "8", "uint")]
+    [InlineData("i686-unknown-linux-gnu", "4", "4", "uint")]
+    [InlineData("x86_64-pc-windows-msvc", "8", "4", "uint")]
+    [InlineData("i686-pc-windows-msvc", "4", "4", "uint")]
+    [InlineData("aarch64-pc-windows-msvc", "8", "4", "uint")]
+    [InlineData("x86_64-apple-darwin", "8", "8", "void*")]
+    [InlineData("aarch64-apple-darwin", "8", "8", "void*")]
+    public async Task UsesExplicitTargetScalarModelAndArbHandle(string target, string pointerSize, string longSize, string handleType)
+    {
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-gl-target-").FullName;
+        try
+        {
+            var input = Path.Combine(directory, "gl.xml");
+            await WriteTargetRegistryAsync(input);
+            var request = new BindingRequest { InputPath = input, OutputDirectory = directory, Namespace = "OpenGL", Api = "opengl", Target = target };
+            var diagnostics = new DiagnosticBag();
+            var model = await new Cvolo.Bindgen.Khronos.KhronosBindingSource().ReadAsync(request, diagnostics);
+            Assert.Equal(target, model.Metadata["target"]);
+            Assert.Equal(pointerSize, model.Metadata["sizeof.pointer"]);
+            Assert.Equal(longSize, model.Metadata["sizeof.long"]);
+            Assert.Equal("OpenGL target table", model.Metadata["abi.data_model.source"]);
+
+            var profile = new Cvolo.Bindgen.Khronos.OpenGL.OpenGLProfileProvider().Create();
+            var function = Assert.Single(model.Functions);
+            Assert.Equal(new NamedType("GLhandleARB"), function.ReturnType);
+            Assert.Equal(handleType, profile.TypeMapper.Map(function.ReturnType, model, Cvolo.Bindgen.Core.Mapping.TypeUsage.Return, diagnostics).Text);
+            Assert.Equal("nint", profile.TypeMapper.Map(function.Parameters[0].Type, model, Cvolo.Bindgen.Core.Mapping.TypeUsage.Parameter, diagnostics).Text);
+            Assert.Equal("ulong", profile.TypeMapper.Map(function.Parameters[1].Type, model, Cvolo.Bindgen.Core.Mapping.TypeUsage.Parameter, diagnostics).Text);
+            Assert.Equal(handleType == "void*" ? "nint*" : "uint*", profile.TypeMapper.Map(function.Parameters[2].Type, model, Cvolo.Bindgen.Core.Mapping.TypeUsage.Parameter, diagnostics).Text);
+
+            var output = new CvoloPackageEmitter().Emit(model, request, profile, diagnostics);
+            var metadata = string.Join("\n", output.Files.Select(file => file.Content));
+            Assert.Contains($"public global int NativePointerSize = {pointerSize};", metadata);
+            Assert.Contains($"public global int NativeLongSize = {longSize};", metadata);
+            Assert.Contains($"delegate {handleType} TargetProbeProc(nint size, ulong timeout, {(handleType == "void*" ? "nint*" : "uint*")} handles);",
+                output.Files.Single(file => file.RelativePath == "OpenGLNative.cvl").Content);
+            Assert.False(diagnostics.HasErrors);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnux32", null, false)]
+    [InlineData("riscv64-unknown-linux-gnu", null, false)]
+    [InlineData("x86_64-unknown-linux-gnu", "-m32", false)]
+    [InlineData("x86_64-unknown-linux-gnu", null, true)]
+    public async Task RejectsUnverifiedRegistryTargetOptions(string target, string? clangArgs, bool previewLayout)
+    {
+        var directory = Directory.CreateTempSubdirectory("cvolo-bindgen-gl-target-invalid-").FullName;
+        try
+        {
+            var input = Path.Combine(directory, "gl.xml");
+            await WriteTargetRegistryAsync(input);
+            var request = new BindingRequest { InputPath = input, OutputDirectory = directory, Namespace = "OpenGL", Api = "opengl", Target = target, ClangArgs = clangArgs, PreviewLayout = previewLayout };
+            await Assert.ThrowsAsync<NotSupportedException>(async () =>
+                await new Cvolo.Bindgen.Khronos.KhronosBindingSource().ReadAsync(request, new DiagnosticBag()));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static Task WriteTargetRegistryAsync(string input)
+    {
+        return File.WriteAllTextAsync(input, """
+            <registry>
+              <commands>
+                <command>
+                  <proto><ptype>GLhandleARB</ptype> <name>glTargetProbe</name></proto>
+                  <param><ptype>GLsizeiptr</ptype> <name>size</name></param>
+                  <param><ptype>GLuint64</ptype> <name>timeout</name></param>
+                  <param><ptype>GLhandleARB</ptype> *<name>handles</name></param>
+                </command>
+              </commands>
+              <feature api="gl" number="2.0">
+                <require><command name="glTargetProbe"/></require>
+              </feature>
+            </registry>
+            """);
+    }
+
     [Fact]
     public async Task PreservesConstAtEachRegistryPointerLayer()
     {
