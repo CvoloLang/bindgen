@@ -65,7 +65,7 @@ public sealed class ClangBindingSource : IBindingSource
                 model.Metadata["target"] = triple.StdOut.Trim();
         }
 
-        model.AddRange(await MacroCollector.CollectAsync(request, diagnostics, cancellationToken));
+        model.AddRange(await MacroCollector.CollectAsync(request, isCpp, diagnostics, cancellationToken));
         return model;
     }
 }

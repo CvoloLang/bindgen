@@ -118,4 +118,11 @@ public sealed record CallbackDeclaration(
 public sealed record ConstantDeclaration(
     string Name,
     string Value,
-    BindingType? Type = null) : BindingDeclaration(Name);
+    BindingType? Type = null) : BindingDeclaration(Name)
+{
+    /// <summary>
+    /// Compiler-evaluated integer literal, when available. Value retains
+    /// the original native macro spelling for diagnostic inspection.
+    /// </summary>
+    public string? EvaluatedValue { get; init; }
+}

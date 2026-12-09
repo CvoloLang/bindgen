@@ -11,11 +11,12 @@ internal static partial class MacroCollector
 {
     public static async Task<IReadOnlyList<ConstantDeclaration>> CollectAsync(
         BindingRequest request,
+        bool isCpp,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken)
     {
         var sourceText = await File.ReadAllTextAsync(request.InputPath, cancellationToken);
-        var sourceNames = GetObjectMacroNames(sourceText);
+        var sourceNames = GetObjectMacroNames(sourceText, isCpp);
         var sourceDocs = ReadSourceDocumentation(sourceText);
         if (sourceNames.Count == 0)
             return [];
@@ -60,11 +61,43 @@ internal static partial class MacroCollector
         }
         foreach (var name in values.Keys.Except(valid))
             diagnostics.Warning(DiagnosticIds.UnsupportedMacro, $"Macro '{name}' skipped (not an integer/string constant or references an unsupported macro).");
-        return values.Where(pair => valid.Contains(pair.Key))
+        var declarations = values.Where(pair => valid.Contains(pair.Key))
             .Select(pair => new ConstantDeclaration(pair.Key, pair.Value)
             {
                 Documentation = sourceDocs.GetValueOrDefault(pair.Key)
             }).ToArray();
+
+        if (isCpp)
+            return declarations;
+
+        // Keep simple literal spelling and the established public constant
+        // types. Integer expressions must instead use Clang's expansion and
+        // evaluation, including target-specific integer promotions.
+        var integerNames = declarations.Where(declaration =>
+            IsIntegerExpression(declaration.NativeName, values, new HashSet<string>(StringComparer.Ordinal)) &&
+            !SimpleIntegerLiteralRegex().IsMatch(declaration.Value))
+            .Select(declaration => declaration.NativeName).ToArray();
+        var evaluated = await IntegerMacroProbe.EvaluateAsync(integerNames, request, diagnostics, cancellationToken);
+        var candidates = integerNames.ToHashSet(StringComparer.Ordinal);
+        var retained = new List<ConstantDeclaration>();
+        foreach (var declaration in declarations)
+        {
+            if (evaluated.TryGetValue(declaration.NativeName, out var integer))
+            {
+                retained.Add(declaration with { Type = integer.Type, EvaluatedValue = integer.Value });
+            }
+            else if (!candidates.Contains(declaration.NativeName))
+            {
+                // Parenthesized noninteger expressions are not part of this
+                // integer feature. Preserve the existing literal subset.
+                if (declaration.Value.StartsWith('('))
+                    diagnostics.Warning(DiagnosticIds.UnsupportedMacro, $"Macro '{declaration.NativeName}' skipped (unsupported noninteger expression).");
+                else
+                    retained.Add(declaration);
+            }
+        }
+
+        return retained;
     }
 
     public static async Task<IReadOnlyDictionary<string, string>> ReadCompilerMacrosAsync(
@@ -95,7 +128,7 @@ internal static partial class MacroCollector
         return args;
     }
 
-    private static HashSet<string> GetObjectMacroNames(string sourceText)
+    private static HashSet<string> GetObjectMacroNames(string sourceText, bool isCpp)
     {
         var logical = sourceText.Replace("\\\r\n", "", StringComparison.Ordinal)
             .Replace("\\\n", "", StringComparison.Ordinal);
@@ -105,6 +138,13 @@ internal static partial class MacroCollector
             var match = SourceDefineRegex().Match(line);
             if (!match.Success)
                 continue;
+
+            // Only an immediately adjacent '(' makes a function-like macro.
+            // Keep the previous C++ expression subset until it has its own
+            // typed evaluation path.
+            if (isCpp && line[match.Length..].TrimStart().StartsWith('('))
+                continue;
+
             names.Add(match.Groups["name"].Value);
         }
         return names;
@@ -197,6 +237,29 @@ internal static partial class MacroCollector
         return true;
     }
 
+    /// <summary>
+    /// Separates the existing string/floating literal subset from integer
+    /// expressions, following object-like macro references without evaluating
+    /// them. Cyclic integer references are sent to Clang and rejected there.
+    /// </summary>
+    private static bool IsIntegerExpression(string name, IReadOnlyDictionary<string, string> values, HashSet<string> active)
+    {
+        if (!active.Add(name))
+            return true;
+
+        try
+        {
+            if (!values.TryGetValue(name, out var value) || value.Contains('"') || value.Contains('.'))
+                return false;
+
+            return MacroIdentifiers(value).All(identifier => IsIntegerExpression(identifier, values, active));
+        }
+        finally
+        {
+            active.Remove(name);
+        }
+    }
+
     private static IEnumerable<string> MacroIdentifiers(string value)
     {
         // Hex literals (0x...) should not create bogus 'x...' identifier references.
@@ -208,7 +271,7 @@ internal static partial class MacroCollector
     [GeneratedRegex(@"^#define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?<value>.+)$")]
     private static partial Regex DefineRegex();
 
-    [GeneratedRegex(@"^\s*#\s*define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)(?!\s*\()(?=\s|$)")]
+    [GeneratedRegex(@"^\s*#\s*define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)(?=\s|$)")]
     private static partial Regex SourceDefineRegex();
 
     [GeneratedRegex(@"\b[A-Za-z_][A-Za-z0-9_]*\s*\(")]
@@ -222,4 +285,7 @@ internal static partial class MacroCollector
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:[uUlLfF]+)?")]
     private static partial Regex NumericLiteralRegex();
+
+    [GeneratedRegex(@"^[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*$")]
+    private static partial Regex SimpleIntegerLiteralRegex();
 }

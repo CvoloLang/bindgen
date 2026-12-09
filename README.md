@@ -104,3 +104,7 @@ The Vulkan interoperability scenarios compile generated bindings against the nat
 - Generated code must be validated against the current Cvolo SDK.
 - Regeneration tracks owned files and their SHA-256 hashes in `.cvolo-bindgen-manifest.json`. Unchanged stale files are removed; modified or conflicting unowned files cause an error before writing. Legacy output without a manifest can be adopted only when existing files match the newly generated contents. Otherwise use a fresh directory.
 - Native libraries and upstream registry/header files are not bundled.
+
+### C integer macro expressions
+
+Object-like C macros may start with a parenthesized expression; function-like macros still require an immediately adjacent `(` and are not emitted. Supported integer expressions and aliases are evaluated by Clang in bounded batches with the original target and compiler arguments. The model retains the source expression and a separate evaluated value and integer type. Failed expressions are omitted with diagnostics rather than folded using arbitrary-precision arithmetic. Simple literal spelling and the existing string/floating literal subset are retained; C++ and Khronos expression evaluation are unchanged. This is not full C constant-expression or function-like macro support.

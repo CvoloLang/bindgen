@@ -11,6 +11,52 @@ namespace Cvolo.Bindgen.Tests;
 
 public sealed class MacroTests
 {
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "ulong", "18446744073709551615")]
+    [InlineData("x86_64-pc-windows-msvc", "uint", "4294967295")]
+    [InlineData("aarch64-unknown-linux-gnu", "ulong", "18446744073709551615")]
+    public async Task EvaluatesIntegerExpressionsWithClang(string target, string nativeUnsignedLong, string longMask)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "integer_expressions.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var ungrouped = result.Model.Constants.Single(constant => constant.NativeName == "UNGROUPED");
+        Assert.Equal("(BASE * 3)", ungrouped.Value);
+        Assert.Equal("7", ungrouped.EvaluatedValue);
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        Assert.Contains("public global int Base = 3;", constants);
+        Assert.Contains("public global int Ungrouped = 7;", constants);
+        Assert.Contains("public global int Grouped = 9;", constants);
+        Assert.Contains("public global int Paren = 3;", constants);
+        Assert.Contains("public global uint UnsignedMask = 4294967295;", constants);
+        Assert.Contains("public global uint Wrap = 0;", constants);
+        Assert.Contains($"public global {nativeUnsignedLong} WideMask = {longMask};", constants);
+        Assert.Contains($"public global {nativeUnsignedLong} WideShift = 2147483648;", constants);
+        Assert.Contains("public global ulong HugeMask = 18446744073709551615;", constants);
+        Assert.Contains("public global int Mixed = 0;", constants);
+        Assert.Contains("public global int Continued = 3;", constants);
+        Assert.Contains("public global int ValidAfter = 12;", constants);
+        Assert.Contains("public global string TextAlias = \"value\";", constants);
+
+        foreach (var name in new[] { "OVERFLOW", "BAD_SHIFT", "BAD_DIVISION", "BAD_ALIAS" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, constant => constant.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'") && diagnostic.Message.Contains("Clang"));
+        }
+
+        Assert.DoesNotContain(result.Model.Constants, constant => constant.NativeName is "FUNCTION" or "ALIAS_FUNCTION");
+        Assert.DoesNotContain("public global int Overflow", constants);
+        Assert.DoesNotContain("public global int BadShift", constants);
+    }
+
     [Fact]
     public async Task PreservesMacroIdentifiersAndQuotedTextWhenNormalizingSuffixes()
     {

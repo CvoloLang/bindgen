@@ -21,6 +21,12 @@ internal static class NativeConstantResolver
     {
         literal = string.Empty;
         error = string.Empty;
+        if (declaration.EvaluatedValue is { } evaluated)
+        {
+            literal = evaluated;
+            return true;
+        }
+
         try
         {
             var expanded = Expand(declaration.NativeName, constants, new HashSet<string>(StringComparer.Ordinal));
