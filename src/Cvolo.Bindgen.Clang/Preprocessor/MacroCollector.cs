@@ -29,14 +29,23 @@ internal static partial class MacroCollector
         ClangProcess.ThrowIfFailed(result, "collecting preprocessor macros");
 
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var integerConstructors = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in result.StdOut.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
             var match = DefineRegex().Match(line);
             if (!match.Success)
+            {
+                // Only the standard integer literal constructor families
+                // may be invoked by a C object macro. Their definitions
+                // and token-pasting implementation remain Clang's concern.
+                if (!isCpp && IntegerConstructorDefineRegex().Match(line) is { Success: true } constructor)
+                    integerConstructors.Add(constructor.Groups["name"].Value);
+
                 continue;
+            }
 
             var name = match.Groups["name"].Value;
-            if (!sourceNames.Contains(name))
+            if (isCpp && !sourceNames.Contains(name))
                 continue;
 
             var value = match.Groups["value"].Value.Trim();
@@ -46,7 +55,8 @@ internal static partial class MacroCollector
         // Resolve dependency chains: ABI tokens like APIENTRY -> __stdcall and
         // GLAPIENTRY -> APIENTRY must never be emitted as numeric constants.
         var knownIdentifiers = isCpp ? new HashSet<string>(StringComparer.Ordinal) : GetKnownExpressionIdentifiers(model);
-        var valid = values.Where(pair => IsSupportedObjectExpression(pair.Value, isCpp))
+        knownIdentifiers.UnionWith(integerConstructors);
+        var valid = values.Where(pair => IsSupportedObjectExpression(pair.Value, isCpp, integerConstructors))
             .Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
         var changed = true;
         while (changed)
@@ -63,9 +73,13 @@ internal static partial class MacroCollector
                 }
             }
         }
-        foreach (var name in values.Keys.Except(valid))
-            diagnostics.Warning(DiagnosticIds.UnsupportedMacro, $"Macro '{name}' skipped (not an integer/string constant or references an unsupported macro).");
-        var declarations = values.Where(pair => valid.Contains(pair.Key))
+        // Included and compiler-provided macros are dependencies only.
+        // Do not expose their names or report diagnostics for unrelated
+        // definitions in the surrounding preprocessing context.
+        foreach (var name in values.Keys.Where(sourceNames.Contains).Except(valid))
+            diagnostics.Warning(DiagnosticIds.UnsupportedMacro, $"Macro '{name}' skipped (not a supported constant or references an unsupported macro).");
+
+        var declarations = values.Where(pair => sourceNames.Contains(pair.Key) && valid.Contains(pair.Key))
             .Select(pair => new ConstantDeclaration(pair.Key, pair.Value)
             {
                 Documentation = sourceDocs.GetValueOrDefault(pair.Key)
@@ -227,7 +241,7 @@ internal static partial class MacroCollector
         return new Documentation(summary, remarks.Count == 0 ? null : string.Join(" ", remarks));
     }
 
-    private static bool IsSupportedObjectExpression(string value, bool isCpp)
+    private static bool IsSupportedObjectExpression(string value, bool isCpp, IReadOnlySet<string> integerConstructors)
     {
         if (string.IsNullOrWhiteSpace(value)) return false;
 
@@ -237,13 +251,14 @@ internal static partial class MacroCollector
         if (!isCpp)
             value = QuotedTokenRegex().Replace(value, "0");
         if (value.Contains("##", StringComparison.Ordinal) || value.Contains('#') ||
-            value.Contains('{') || value.Contains('}') || value.Contains("__", StringComparison.Ordinal))
+            value.Contains('{') || value.Contains('}') || (isCpp && value.Contains("__", StringComparison.Ordinal)))
             return false;
         // sizeof and _Alignof are C operators, not function calls.
         // Only remove their names for the call-shape test; Clang still
         // evaluates the full original expression.
         var callTokens = isCpp ? value : LayoutOperatorRegex().Replace(value, " ");
-        if (FunctionCallRegex().IsMatch(callTokens)) return false;
+        if (FunctionCallRegex().Matches(callTokens).Any(match => !integerConstructors.Contains(match.Groups["name"].Value)))
+            return false;
 
         // Reject declaration fragments and compiler attributes. C type
         // names and enumerators are allowed only when known to the model.
@@ -385,8 +400,11 @@ internal static partial class MacroCollector
     [GeneratedRegex(@"\b(?:sizeof|_Alignof)\s*(?=\()")]
     private static partial Regex LayoutOperatorRegex();
 
-    [GeneratedRegex(@"\b[A-Za-z_][A-Za-z0-9_]*\s*\(")]
+    [GeneratedRegex(@"\b(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(")]
     private static partial Regex FunctionCallRegex();
+
+    [GeneratedRegex(@"^#define\s+(?<name>(?:__)?U?INT(?:8|16|32|64|MAX)_C)\(")]
+    private static partial Regex IntegerConstructorDefineRegex();
 
     [GeneratedRegex(@"^[A-Za-z0-9_\s\(\)\+\-\*\/\|&~<>!^%.,]+$")]
     private static partial Regex AllowedExpressionRegex();

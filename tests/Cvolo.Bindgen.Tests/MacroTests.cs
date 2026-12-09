@@ -13,6 +13,63 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class MacroTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", PrimitiveKind.ULong, PrimitiveKind.Long, PrimitiveKind.ULong, "18446744073709551615", "ulong", "UL", 8)]
+    [InlineData("x86_64-pc-windows-msvc", PrimitiveKind.ULongLong, PrimitiveKind.LongLong, PrimitiveKind.ULongLong, "18446744073709551615", "ulong", "UL", 8)]
+    [InlineData("aarch64-unknown-linux-gnu", PrimitiveKind.ULong, PrimitiveKind.Long, PrimitiveKind.ULong, "18446744073709551615", "ulong", "UL", 8)]
+    [InlineData("i686-unknown-linux-gnu", PrimitiveKind.ULongLong, PrimitiveKind.LongLong, PrimitiveKind.UInt, "4294967295", "uint", "U", 4)]
+    public async Task ResolvesIncludedAndStandardMacroDependencies(string target, PrimitiveKind uint64Kind, PrimitiveKind int64Kind, PrimitiveKind sizeKind, string sizeMax, string sizeType, string sizeSuffix, int pointerSize)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "included_constants.h");
+        // Clang's freestanding stdint.h supplies target-specific definitions
+        // without requiring host libc or cross-target system SDK headers.
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, ClangArgs = "-ffreestanding" };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, kind, type, value, literal) in new[]
+        {
+            ("LOCAL_CHAIN", "LocalChain", PrimitiveKind.Int, "int", "26", "26"),
+            ("LOCAL_FLOAT", "LocalFloat", PrimitiveKind.Float, "float", "0.75", "0.75f"),
+            ("LOCAL_MAX32", "LocalMax32", PrimitiveKind.UInt, "uint", "4294967295", "4294967295U"),
+            ("LOCAL_MAX64", "LocalMax64", uint64Kind, "ulong", "18446744073709551615", "18446744073709551615UL"),
+            ("LOCAL_MIN64", "LocalMin64", int64Kind, "long", "-9223372036854775808", "(-9223372036854775807L - 1L)"),
+            ("LOCAL_SIZE_MAX", "LocalSizeMax", sizeKind, sizeType, sizeMax, sizeMax + sizeSuffix),
+            ("LOCAL_UINT64", "LocalUint64", uint64Kind, "ulong", "65535", "65535UL"),
+            ("LOCAL_INT64", "LocalInt64", int64Kind, "long", "42", "42L"),
+            ("LOCAL_UINT32", "LocalUint32", PrimitiveKind.UInt, "uint", "4000000000", "4000000000U"),
+            ("LOCAL_MAX", "LocalMax", uint64Kind, "ulong", "99", "99UL"),
+            ("LOCAL_BUILTIN", "LocalBuiltin", PrimitiveKind.Int, "int", pointerSize.ToString(System.Globalization.CultureInfo.InvariantCulture), pointerSize.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("LOCAL_AFTER", "LocalAfter", PrimitiveKind.Int, "int", "17", "17")
+        })
+        {
+            var constant = result.Model.Constants.SingleOrDefault(item => item.NativeName == nativeName);
+            Assert.True(constant is not null, $"Missing {nativeName}: {string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message))}");
+            Assert.Equal(new PrimitiveType(kind), constant.Type);
+            Assert.Equal(value, constant.EvaluatedValue);
+            Assert.Contains($"public global {type} {name} = {literal};", constants);
+        }
+
+        Assert.Contains("public global string LocalText = \"included text\";", constants);
+        Assert.Equal("UINT64_C(0xffff)", result.Model.Constants.Single(item => item.NativeName == "LOCAL_UINT64").Value);
+        Assert.All(result.Model.Constants, item => Assert.StartsWith("LOCAL_", item.NativeName));
+        Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+            diagnostic.Message.Contains("'INCLUDED_", StringComparison.Ordinal));
+
+        foreach (var name in new[] { "LOCAL_BAD", "LOCAL_CALL", "LOCAL_RUNTIME", "LOCAL_LINE", "LOCAL_UNKNOWN", "LOCAL_INVALID" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", PrimitiveKind.ULong, "ulong", "UL", 8, 8, 16, 8)]
     [InlineData("x86_64-pc-windows-msvc", PrimitiveKind.ULongLong, "ulong", "UL", 4, 8, 8, 4)]
     [InlineData("aarch64-unknown-linux-gnu", PrimitiveKind.ULong, "ulong", "UL", 8, 8, 16, 8)]
