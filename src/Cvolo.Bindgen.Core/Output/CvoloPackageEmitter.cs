@@ -17,7 +17,7 @@ public sealed partial class CvoloPackageEmitter
 {
     public OutputPackage Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
     {
-        profile = WithCollisionSafeNames(model, profile);
+        profile = WithCollisionSafeNames(model, request, profile);
 
         var output = new OutputPackage();
         var layout = profile.OutputLayout;
@@ -425,49 +425,86 @@ public sealed partial class CvoloPackageEmitter
     private static IEnumerable<T> DistinctByName<T>(IEnumerable<T> declarations) where T : BindingDeclaration
         => declarations.GroupBy(x => x.NativeName, StringComparer.Ordinal).Select(x => x.First());
 
-    private static BindingProfile WithCollisionSafeNames(BindingModel model, BindingProfile profile)
+    private static BindingProfile WithCollisionSafeNames(BindingModel model, BindingRequest request, BindingProfile profile)
     {
-        var naming = new CollisionSafeNamingPolicy(profile.Naming, BuildUniqueTypeNameMap(model, profile.Naming));
+        var naming = BuildCollisionSafeNaming(model, request, profile);
         var mapper = profile.TypeMapper is CAbiTypeMapper
             ? new CAbiTypeMapper(naming)
             : profile.TypeMapper;
         return profile with { Naming = naming, TypeMapper = mapper };
     }
 
-    private static Dictionary<BindingDeclaration, string> BuildUniqueTypeNameMap(BindingModel model, INamingPolicy naming)
+    /// <summary>
+    /// Allocates emitted identifiers independently in the public and native
+    /// namespaces. Existing type names take precedence over functions and
+    /// constants; native import symbols are never changed.
+    /// </summary>
+    private static CollisionSafeNamingPolicy BuildCollisionSafeNaming(BindingModel model, BindingRequest request, BindingProfile profile)
     {
+        var naming = profile.Naming;
         var visibility = new PublicTypeReachability(model);
-        var byNamespace = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
-        {
-            ["public"] = new(StringComparer.Ordinal),
-            ["internal"] = new(StringComparer.Ordinal)
-        };
-        var names = new Dictionary<BindingDeclaration, string>();
+        var publicNames = new HashSet<string>(StringComparer.Ordinal);
+        var nativeNames = new HashSet<string>(StringComparer.Ordinal);
+        var declarationNames = new Dictionary<BindingDeclaration, string>();
+        var nativeFunctions = new Dictionary<FunctionDeclaration, string>();
+        var procedures = new Dictionary<FunctionDeclaration, string>();
 
-        foreach (var declaration in TypeDeclarationsInEmissionOrder(model))
+        foreach (var (key, name) in new[]
         {
-            var bucketName = visibility.Visibility(declaration) == "public" ? "public" : "internal";
-            var used = byNamespace[bucketName];
-            var baseName = declaration is CallbackDeclaration callback
-                ? naming.Callback(callback)
-                : naming.Type(declaration);
-            var name = UniqueTypeName(baseName, TypeCollisionSuffix(declaration), used);
-            names[declaration] = name;
+            ("version.major", "TargetVersionMajor"),
+            ("version.minor", "TargetVersionMinor"),
+            ("sizeof.pointer", "NativePointerSize"),
+            ("sizeof.long", "NativeLongSize")
+        })
+        {
+            if (model.Metadata.ContainsKey(key))
+            {
+                publicNames.Add(name);
+            }
         }
 
-        return names;
-    }
+        if (profile.Id == "opengl")
+        {
+            publicNames.Add("Load");
+            publicNames.Add("IsLoaded");
+            nativeNames.Add("ProcAddressLoader");
+        }
 
-    private static IEnumerable<BindingDeclaration> TypeDeclarationsInEmissionOrder(BindingModel model)
-    {
-        foreach (var callback in DistinctByName(model.Callbacks))
-            yield return callback;
-        foreach (var record in DistinctByName(model.Structs).Where(record => !record.IsOpaque))
-            yield return record;
-        foreach (var union in DistinctByName(model.Unions).Where(union => !union.IsOpaque))
-            yield return union;
-        foreach (var @enum in DistinctByName(model.Enums))
-            yield return @enum;
+        foreach (var declaration in NativeTypeEmissionOrder.CollectDeclarations(model))
+        {
+            if (declaration is StructDeclaration { IsOpaque: true } or UnionDeclaration { IsOpaque: true })
+                continue;
+
+            var used = visibility.Visibility(declaration) == "public" ? publicNames : nativeNames;
+            var baseName = declaration is CallbackDeclaration callback ? naming.Callback(callback) : naming.Type(declaration);
+            declarationNames[declaration] = UniqueTypeName(baseName, TypeCollisionSuffix(declaration), used);
+        }
+
+        var functions = DistinctByName(model.Functions).ToArray();
+        foreach (var function in functions)
+        {
+            if (request.EmitWrappers && !function.IsVariadic)
+            {
+                declarationNames[function] = UniqueTypeName(naming.Function(function), "Function", publicNames);
+            }
+
+            nativeFunctions[function] = UniqueTypeName(naming.NativeFunction(function), "Function", nativeNames);
+        }
+
+        if (profile.Loader.HasLoader)
+        {
+            foreach (var function in functions)
+            {
+                procedures[function] = UniqueTypeName(naming.ProcedureType(function), "Delegate", nativeNames);
+            }
+        }
+
+        foreach (var constant in DistinctByName(model.Constants))
+        {
+            declarationNames[constant] = UniqueTypeName(naming.Constant(constant), "Constant", publicNames);
+        }
+
+        return new CollisionSafeNamingPolicy(naming, declarationNames, nativeFunctions, procedures);
     }
 
     private static string UniqueTypeName(string baseName, string suffix, HashSet<string> used)
@@ -493,19 +530,52 @@ public sealed partial class CvoloPackageEmitter
         StructDeclaration => "Struct",
         UnionDeclaration => "Union",
         EnumDeclaration => "Enum",
+        AliasDeclaration => "Alias",
         _ => "Type"
     };
 
-    private sealed class CollisionSafeNamingPolicy(INamingPolicy inner, IReadOnlyDictionary<BindingDeclaration, string> typeNames) : INamingPolicy
+    private sealed class CollisionSafeNamingPolicy(INamingPolicy inner, IReadOnlyDictionary<BindingDeclaration, string> names,
+        IReadOnlyDictionary<FunctionDeclaration, string> nativeFunctions, IReadOnlyDictionary<FunctionDeclaration, string> procedures) : INamingPolicy
     {
-        public string Function(FunctionDeclaration declaration) => inner.Function(declaration);
-        public string NativeFunction(FunctionDeclaration declaration) => inner.NativeFunction(declaration);
-        public string ProcedureType(FunctionDeclaration declaration) => inner.ProcedureType(declaration);
-        public string Constant(ConstantDeclaration declaration) => inner.Constant(declaration);
-        public string Type(BindingDeclaration declaration) => typeNames.TryGetValue(declaration, out var name) ? name : inner.Type(declaration);
-        public string Parameter(Parameter parameter) => inner.Parameter(parameter);
-        public string Field(Field field) => inner.Field(field);
-        public string Callback(CallbackDeclaration declaration) => typeNames.TryGetValue(declaration, out var name) ? name : inner.Callback(declaration);
+        public string Function(FunctionDeclaration declaration)
+        {
+            return names.TryGetValue(declaration, out var name) ? name : inner.Function(declaration);
+        }
+
+        public string NativeFunction(FunctionDeclaration declaration)
+        {
+            return nativeFunctions.TryGetValue(declaration, out var name) ? name : inner.NativeFunction(declaration);
+        }
+
+        public string ProcedureType(FunctionDeclaration declaration)
+        {
+            return procedures.TryGetValue(declaration, out var name) ? name : inner.ProcedureType(declaration);
+        }
+
+        public string Constant(ConstantDeclaration declaration)
+        {
+            return names.TryGetValue(declaration, out var name) ? name : inner.Constant(declaration);
+        }
+
+        public string Type(BindingDeclaration declaration)
+        {
+            return names.TryGetValue(declaration, out var name) ? name : inner.Type(declaration);
+        }
+
+        public string Parameter(Parameter parameter)
+        {
+            return inner.Parameter(parameter);
+        }
+
+        public string Field(Field field)
+        {
+            return inner.Field(field);
+        }
+
+        public string Callback(CallbackDeclaration declaration)
+        {
+            return names.TryGetValue(declaration, out var name) ? name : inner.Callback(declaration);
+        }
     }
 
     private static string Convention(CallingConvention convention) => convention == CallingConvention.System ? "system" : "C";

@@ -70,7 +70,7 @@ internal static class NativeTypeEmissionOrder
     /// Selects the same declarations as the emitter, including opaque record
     /// comments but excluding aliases to omitted or identical concrete types.
     /// </summary>
-    private static List<BindingDeclaration> CollectDeclarations(BindingModel model)
+    internal static List<BindingDeclaration> CollectDeclarations(BindingModel model)
     {
         var declarations = model.Callbacks.Cast<BindingDeclaration>()
             .Concat(model.Structs).Concat(model.Unions).Concat(model.Enums)
