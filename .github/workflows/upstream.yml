@@ -1,0 +1,69 @@
+name: Upstream bindings
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Directory.*.props'
+      - '.github/workflows/upstream.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    name: ${{ matrix.library }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [glfw, stb_image, miniaudio, opengl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build generator
+        run: dotnet build src/Cvolo.Bindgen -c Release
+      - name: Download pinned upstream input and generate
+        env:
+          LIBRARY: ${{ matrix.library }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/bindgen-input"
+          output="$RUNNER_TEMP/bindgen-output"
+          mkdir -p "$input" "$output"
+          case "$LIBRARY" in
+            glfw)
+              curl --fail --silent --show-error --location https://raw.githubusercontent.com/glfw/glfw/7b6aead9fb88b3623e3b3725ebb42670cbe4c579/include/GLFW/glfw3.h -o "$input/glfw3.h"
+              args=("$input/glfw3.h" --api c --namespace GLFW --library glfw3 --clang-args=-DGLFW_INCLUDE_NONE)
+              ;;
+            stb_image)
+              curl --fail --silent --show-error --location https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h -o "$input/stb_image.h"
+              args=("$input/stb_image.h" --api c --namespace StbImage --library stb_image --strip-prefix stbi_)
+              ;;
+            miniaudio)
+              curl --fail --silent --show-error --location https://raw.githubusercontent.com/mackron/miniaudio/f40cf03f80cdb7e741d43e53b7e706e8c1394bcf/miniaudio.h -o "$input/miniaudio.h"
+              args=("$input/miniaudio.h" --api c --namespace Miniaudio --library miniaudio --strip-prefix ma_ --allow-partial)
+              ;;
+            opengl)
+              curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
+              args=("$input/gl.xml" --api opengl --version 4.6 --profile core --namespace OpenGL)
+              ;;
+            *) exit 1 ;;
+          esac
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "${args[@]}" --out "$output" --emit-model-json
+          test -s "$output/binding-model.json"
+          find "$output" -maxdepth 1 -name '*.cvlproj' -type f -size +0c | grep -q .
+          find "$output" -maxdepth 1 -name '*.cvl' -type f -size +0c | grep -q .
+          python3 - "$output/binding-model.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as file:
+              model = json.load(file)
+          assert model["Functions"], "No functions generated"
+          print(f"Functions: {len(model['Functions'])}")
+          PY

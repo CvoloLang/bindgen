@@ -59,6 +59,10 @@ Run all xUnit tests (including real-Clang regression tests; Clang must be on PAT
 dotnet test Cvolo.Bindgen.slnx -c Release
 ```
 
+### Upstream integration checks
+
+The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, miniaudio and the Khronos OpenGL registry into the runner's temporary directory. It checks generation independently for each library. Miniaudio currently uses partial generation; the other inputs use strict mode. These checks do not compile or execute the generated Cvolo bindings.
+
 ## Current limitations
 
 - The Clang frontend uses AST JSON via the Clang executable; general C++ bindings are not supported.
