@@ -335,6 +335,60 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", 8, 8)]
+    [InlineData("x86_64-pc-windows-msvc", 4, 8)]
+    [InlineData("aarch64-unknown-linux-gnu", 8, 8)]
+    [InlineData("i686-unknown-linux-gnu", 4, 4)]
+    public async Task ChecksMappedFieldWidthsInLayoutPreview(string target, long longSize, long pointerSize)
+    {
+        var result = await GenerateAsync("Records", "mapped_storage_widths.h", target, allowPartial: true, previewLayout: true);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var valid = model.Find<StructDeclaration>("valid")!;
+        Assert.False(valid.IsOpaque);
+        Assert.NotNull(valid.PreviewLayout);
+        Assert.Equal(longSize * 2, valid.NativeLayout!.Fields[0].Size);
+        Assert.Equal(4, valid.NativeLayout.Fields[1].Size);
+        Assert.Equal(pointerSize, valid.NativeLayout.Fields[2].Size);
+        Assert.Equal(pointerSize, valid.NativeLayout.Fields[3].Size);
+
+        foreach (var name in new[] { "wrong", "wrong_array", "embedding" })
+        {
+            var record = model.Find<StructDeclaration>(name)!;
+            Assert.True(record.IsOpaque);
+            Assert.Null(record.PreviewLayout);
+            Assert.NotNull(record.NativeLayout);
+        }
+
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains("'wrong.code'") && diagnostic.Message.Contains("measured size 2 bytes") &&
+            diagnostic.Message.Contains("mapped storage size is 1 bytes"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains("'wrong_array.values'") && diagnostic.Message.Contains("measured size 6 bytes") &&
+            diagnostic.Message.Contains("mapped storage size is 3 bytes"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains("'embedding.value'") && diagnostic.Message.Contains("unknown"));
+
+        Assert.False(model.Find<StructDeclaration>("pointer_only")!.IsOpaque);
+        var types = GetOutput(result, "Types");
+        Assert.Contains("NativeLongAlias[2] Values;", types);
+        Assert.Contains("Handler Callback;", types);
+        Assert.Contains("void* Value;", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseValid(Valid* value)", native);
+        Assert.Contains("UseWrong(void* value)", native);
+        Assert.Contains("UseWrongArray(void* value)", native);
+        Assert.Contains("UseEmbedding(void* value)", native);
+        Assert.Contains("UsePointerOnly(PointerOnly* value)", native);
+        Assert.DoesNotContain("GetWrong(", native);
+        Assert.Null(model.Find<FunctionDeclaration>("get_wrong"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+            diagnostic.Message.Contains("'get_wrong'"));
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu")]
     [InlineData("x86_64-pc-windows-msvc")]
     [InlineData("aarch64-unknown-linux-gnu")]

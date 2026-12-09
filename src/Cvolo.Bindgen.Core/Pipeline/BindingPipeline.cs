@@ -32,6 +32,14 @@ public sealed class BindingPipeline(
             var namespacePrefix = request.Namespace.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
             var effectivePrefix = request.StripPrefix ?? namespacePrefix;
             var profile = profiles.Resolve(api, model.SourceKind, effectivePrefix);
+            if (request.PreviewLayout && model.Metadata.ContainsKey("layout.preview"))
+            {
+                if (profile.TypeMapper is CAbiTypeMapper cMapper)
+                    model = NativeRecordStoragePreview.Validate(model, cMapper, diagnostics);
+                else
+                    diagnostics.Error(DiagnosticIds.UnsupportedLayout, "Layout preview requires the C ABI type mapper.");
+            }
+
             await profile.Documentation.EnrichAsync(model, request, diagnostics, cancellationToken);
             if (request.AllowPartial)
                 model = CallbackAbiValidator.DropUnsupportedCallbacks(model, diagnostics);

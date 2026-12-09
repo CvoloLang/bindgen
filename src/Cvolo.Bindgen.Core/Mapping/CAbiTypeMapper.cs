@@ -244,6 +244,100 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
         return new CvoloType("void");
     }
 
+    /// <summary>
+    /// Returns the expected byte width of the mapped source type for preview
+    /// validation. This checks scalar widths and array extent, not Cvolo
+    /// alignment, compiler support or native calling classification.
+    /// </summary>
+    internal long? GetPreviewStorageSize(BindingType type, BindingModel model, Func<string, long?> getRecordSize)
+    {
+        var resolving = new HashSet<string>(StringComparer.Ordinal);
+        return GetSize(type);
+
+        long? GetSize(BindingType value)
+        {
+            switch (value)
+            {
+                case PointerType:
+                case FunctionPointerType:
+                    return GetPointerSize();
+                case ArrayType { Length: long length } array when length > 0:
+                    var elementSize = GetSize(array.ElementType);
+                    if (elementSize is not long size || size <= 0 || length > long.MaxValue / size)
+                        return null;
+
+                    return size * length;
+                case PrimitiveType primitive:
+                    return GetScalarSize(primitive);
+                case NamedType named when resolving.Add(named.Name):
+                    try
+                    {
+                        // Match MapNamed's precedence, including its fixed
+                        // standard names and target-specific scalar typedefs.
+                        if (StandardNames.ContainsKey(named.Name) || IsFastInteger(named.Name) ||
+                            named.Name is "wchar_t" or "va_list" or "__builtin_va_list")
+                            return GetScalarSize(named);
+
+                        if (model.Find<CallbackDeclaration>(named.Name) is not null)
+                            return GetPointerSize();
+
+                        if (model.Find<StructDeclaration>(named.Name) is not null ||
+                            model.Find<UnionDeclaration>(named.Name) is not null)
+                            return getRecordSize(named.Name);
+
+                        if (model.Find<EnumDeclaration>(named.Name) is { } enumeration)
+                            return GetSize(enumeration.StorageType);
+
+                        if (model.Find<AliasDeclaration>(named.Name) is { } alias)
+                            return GetSize(alias.TargetType);
+
+                        return GetScalarSize(named);
+                    }
+                    finally
+                    {
+                        resolving.Remove(named.Name);
+                    }
+                default:
+                    return null;
+            }
+        }
+
+        long? GetPointerSize()
+        {
+            if (model.Metadata.TryGetValue("sizeof.pointer", out var pointerSize))
+            {
+                return pointerSize switch
+                {
+                    "4" => 4L,
+                    "8" => 8L,
+                    _ => null
+                };
+            }
+
+            return null;
+        }
+
+        long? GetScalarSize(BindingType scalar)
+        {
+            // Use the actual mapper rather than inferring C long/wchar widths
+            // or assuming that a native typedef's name proves its size.
+            var mappingDiagnostics = new DiagnosticBag();
+            var mapped = Map(scalar, model, TypeUsage.Field, mappingDiagnostics);
+            if (mappingDiagnostics.HasErrors)
+                return null;
+
+            return mapped.Text switch
+            {
+                "bool" or "byte" or "sbyte" or "char" => 1L,
+                "short" or "ushort" => 2L,
+                "int" or "uint" or "float" => 4L,
+                "long" or "ulong" or "double" => 8L,
+                "nint" or "nuint" => GetPointerSize(),
+                _ => null
+            };
+        }
+    }
+
     private static bool IsKnownName(string name, BindingModel model)
         => StandardNames.ContainsKey(name)
             || IsFastInteger(name)
