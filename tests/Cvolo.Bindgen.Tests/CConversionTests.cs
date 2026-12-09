@@ -1021,7 +1021,8 @@ public sealed class CConversionTests
         Assert.Equal(integer, third.ReturnType);
 
         var record = model.Find<StructDeclaration>("callbacks")!;
-        var select = Assert.IsType<FunctionPointerType>(record.Fields[0].Type);
+        Assert.Equal(new NamedType("callbacks_select_proc"), record.Fields[0].Type);
+        var select = model.Find<CallbackDeclaration>("callbacks_select_proc")!;
         Assert.Equal(integer, Assert.Single(select.Parameters).Type);
         var selectedReturn = Assert.IsType<FunctionPointerType>(select.ReturnType);
         Assert.Equal(noValue, selectedReturn.ReturnType);
