@@ -28,6 +28,12 @@ public enum PrimitiveKind
     ULongLong,
     Float,
     Double,
+
+    /// <summary>
+    /// Native C plain char, distinct from signed char and unsigned char.
+    /// INC 10 / INC 11.1 will map this category to nchar rather than the
+    /// Unicode scalar char. Preserve its native identity across aliases.
+    /// </summary>
     Char
 }
 

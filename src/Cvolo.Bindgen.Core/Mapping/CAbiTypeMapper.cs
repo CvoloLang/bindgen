@@ -129,6 +129,10 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
             PrimitiveKind.ULongLong => "ulong",
             PrimitiveKind.Float => "float",
             PrimitiveKind.Double => "double",
+            // TODO(INC 10): switch plain C char to nchar only when the SDK
+            // supports the new nominal type and its target-specific ABI.
+            // The current alpha uses an eight-bit char; the future char is
+            // a 32-bit Unicode scalar. Byte and SByte mappings stay unchanged.
             PrimitiveKind.Char => "char",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
@@ -326,6 +330,8 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
             if (mappingDiagnostics.HasErrors)
                 return null;
 
+            // TODO(INC 10): update this preview width table with the SDK
+            // cutover: nchar is one byte, Unicode char is four bytes.
             return mapped.Text switch
             {
                 "bool" or "byte" or "sbyte" or "char" => 1L,

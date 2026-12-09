@@ -60,6 +60,31 @@ public sealed class CConversionTests
         Assert.Contains("void NoResult();", native);
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", null, "signed")]
+    [InlineData("x86_64-pc-windows-msvc", null, "signed")]
+    [InlineData("aarch64-unknown-linux-gnu", null, "unsigned")]
+    [InlineData("x86_64-unknown-linux-gnu", "-funsigned-char", "unsigned")]
+    [InlineData("aarch64-unknown-linux-gnu", "-fsigned-char", "signed")]
+    public async Task RetainsPlainCharIdentityAndTargetSignedness(string target, string? clangArgs, string signedness)
+    {
+        var result = await GenerateAsync("Types", "primitives.h", target, clangArgs: clangArgs);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Equal("8", model.Metadata["char.bits"]);
+        Assert.Equal(signedness, model.Metadata["char.signedness"]);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Char), model.Find<FunctionDeclaration>("echo_char")!.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.SByte), model.Find<FunctionDeclaration>("echo_signed_char")!.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Byte), model.Find<FunctionDeclaration>("echo_unsigned_char")!.ReturnType);
+
+        // INC 10 will change only the plain char spelling after the SDK cutover.
+        var native = GetOutput(result, "Native");
+        Assert.Contains("char EchoChar(char value)", native);
+        Assert.Contains("sbyte EchoSignedChar(sbyte value)", native);
+        Assert.Contains("byte EchoUnsignedChar(byte value)", native);
+    }
+
     [Fact]
     public async Task ConvertsPointersAndArrayParameters()
     {
@@ -1221,10 +1246,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

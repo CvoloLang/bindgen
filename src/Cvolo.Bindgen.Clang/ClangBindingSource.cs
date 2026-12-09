@@ -46,6 +46,16 @@ public sealed class ClangBindingSource : IBindingSource
         if (compilerMacros.TryGetValue("__WCHAR_TYPE__", out var wcharType))
             model.Metadata["wchar.type"] = wcharType;
 
+        // INC 10 / INC 11.1: nchar has the identity of C plain char, with
+        // target-dependent numeric signedness. Do not infer this from the
+        // OS or pointer width: -fsigned-char/-funsigned-char override it.
+        // These macro-derived facts are diagnostic metadata, not ABI proof.
+        if (compilerMacros.TryGetValue("__CHAR_BIT__", out var charBits))
+        {
+            model.Metadata["char.bits"] = charBits;
+            model.Metadata["char.signedness"] = compilerMacros.ContainsKey("__CHAR_UNSIGNED__") ? "unsigned" : "signed";
+        }
+
         if (!string.IsNullOrWhiteSpace(request.Target))
             model.Metadata["target"] = request.Target!;
         else

@@ -238,7 +238,10 @@ internal static partial class CTypeSpellingParser
         {
             "void" => new PrimitiveType(PrimitiveKind.Void),
             "_Bool" or "bool" => new PrimitiveType(PrimitiveKind.Bool),
-            "char" or "signed char" => new PrimitiveType(key == "char" ? PrimitiveKind.Char : PrimitiveKind.SByte),
+            // INC 10: plain C char will map to nchar. Explicitly signed and
+            // unsigned char remain sbyte and byte, independent of the target.
+            "char" => new PrimitiveType(PrimitiveKind.Char),
+            "signed char" => new PrimitiveType(PrimitiveKind.SByte),
             "unsigned char" => new PrimitiveType(PrimitiveKind.Byte),
             "short" or "short int" or "signed short" or "signed short int" => new PrimitiveType(PrimitiveKind.Short),
             "unsigned short" or "unsigned short int" => new PrimitiveType(PrimitiveKind.UShort),
