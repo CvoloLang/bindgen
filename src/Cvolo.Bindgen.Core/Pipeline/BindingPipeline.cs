@@ -1,5 +1,6 @@
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Mapping;
 using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Output;
@@ -79,7 +80,9 @@ public sealed class BindingPipeline(
 
     private static void ReportUnverifiedAggregateFunctions(BindingModel model, DiagnosticBag diagnostics)
     {
-        foreach (var function in model.Functions.Where(f => HasUnverifiedAggregateByValue(f, model)))
+        foreach (var function in model.Functions.Where(f => HasUnverifiedAggregateByValue(f, model) ||
+                     RequiresOpaqueByValue(f.ReturnType, model, new HashSet<string>(StringComparer.Ordinal)) ||
+                     f.Parameters.Any(p => RequiresOpaqueByValue(p.Type, model, new HashSet<string>(StringComparer.Ordinal)))))
             diagnostics.Error(DiagnosticIds.UnsupportedLayout,
                 $"Function '{function.NativeName}' passes or returns a native struct/union by value. " +
                 "Cvolo target ABI classification has not been verified; use --allow-partial to omit the function.",
@@ -136,8 +139,7 @@ public sealed class BindingPipeline(
                     return true;
                 if (!resolving.Add(named.Name))
                     return false;
-                if (model.Find<StructDeclaration>(named.Name) is { IsOpaque: true } ||
-                    model.Find<UnionDeclaration>(named.Name) is { IsOpaque: true })
+                if (OpaqueTypeResolver.ReferencesOpaqueByValue(named, model))
                     return true;
                 if (model.Find<AliasDeclaration>(named.Name) is { } alias)
                     return RequiresOpaqueByValue(alias.TargetType, model, resolving);

@@ -230,17 +230,23 @@ public sealed class CAbiTypeMapper(INamingPolicy? naming = null) : ITypeMapper
             }
         }
 
-        // Native SDK/platform typedefs that were introduced by included headers are intentionally
-        // not copied into the model. Recognize the common spelling first; otherwise preserve the
-        // name and emit a diagnostic so the user can add an override later.
-        diagnostics.Warning(DiagnosticIds.UnsupportedType,
-            $"Unknown named native type '{named.Name}' was preserved verbatim. Verify that Cvolo can resolve it or add a mapper override.");
-        return new CvoloType(CvoloIdentifier.PascalCase(named.Name));
+        // Included scalar typedefs use the actual target type reported by Clang.
+        if (model.Metadata.TryGetValue("typedef." + named.Name, out var nativeKind) &&
+            Enum.TryParse<PrimitiveKind>(nativeKind, out var primitiveKind))
+        {
+            return MapPrimitive(primitiveKind, model, diagnostics);
+        }
+
+        diagnostics.Error(DiagnosticIds.UnsupportedType,
+            $"Native type '{named.Name}' has no verified by-value ABI mapping.");
+        return new CvoloType("void");
     }
 
     private static bool IsKnownName(string name, BindingModel model)
         => StandardNames.ContainsKey(name)
             || IsFastInteger(name)
+            || model.Metadata.ContainsKey("typedef." + name)
+            || (name == "wchar_t" && model.Metadata.ContainsKey("sizeof.wchar") && model.Metadata.ContainsKey("wchar.type"))
             || model.Find<CallbackDeclaration>(name) is not null
             || model.Find<StructDeclaration>(name) is not null
             || model.Find<UnionDeclaration>(name) is not null

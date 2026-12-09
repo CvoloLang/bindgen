@@ -27,12 +27,22 @@ public static class OpaqueTypeResolver
                 if (model.Find<StructDeclaration>(named.Name) is { IsOpaque: true } ||
                     model.Find<UnionDeclaration>(named.Name) is { IsOpaque: true })
                     return true;
+                // A concrete declaration in the input takes precedence over
+                // a forward declaration or typedef from an included header.
+                if (model.Find<StructDeclaration>(named.Name) is not null ||
+                    model.Find<UnionDeclaration>(named.Name) is not null ||
+                    model.Find<EnumDeclaration>(named.Name) is not null ||
+                    model.Find<CallbackDeclaration>(named.Name) is not null)
+                    return false;
+
                 if (!activeAliases.Add(named.Name))
                     return false; // A cyclic alias is diagnosed separately.
                 try
                 {
-                    return model.Find<AliasDeclaration>(named.Name) is { } alias &&
-                           ReferencesOpaqueByValue(alias.TargetType, model, activeAliases);
+                    if (model.Find<AliasDeclaration>(named.Name) is { } alias)
+                        return ReferencesOpaqueByValue(alias.TargetType, model, activeAliases);
+
+                    return model.Metadata.ContainsKey("typedef.opaque." + named.Name);
                 }
                 finally
                 {

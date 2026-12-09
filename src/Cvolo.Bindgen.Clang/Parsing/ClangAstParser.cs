@@ -7,6 +7,7 @@ using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Pipeline;
+using Cvolo.Bindgen.Core.Mapping;
 
 namespace Cvolo.Bindgen.Clang.Parsing;
 
@@ -28,11 +29,11 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         if (!root.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array)
             return model;
 
-        ReadFastIntegerTypedefs(children, model);
+        ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
         ProcessTopLevel(children, model);
-        var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model));
+        var normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(CoalesceRecordDeclarations(model), diagnostics);
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
         if (!isCpp)
         {
@@ -43,31 +44,78 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     }
 
     /// <summary>
-    /// Records the actual integer types declared by the target's stdint.h.
-    /// The compiler's predefined fast-integer macros may differ from the
-    /// typedefs chosen by a system header (for example, glibc).
+    /// Records compiler-resolved scalar typedefs without importing entire
+    /// system headers. External aggregate declarations are marked opaque:
+    /// their by-value layout is not established by a typedef spelling.
     /// </summary>
-    private static void ReadFastIntegerTypedefs(JsonElement nodes, BindingModel model)
+    private void ReadNativeTypedefs(JsonElement nodes, BindingModel model)
     {
+        string? currentFile = null;
         foreach (var node in nodes.EnumerateArray())
         {
-            if (GetString(node, "kind") != "TypedefDecl")
-                continue;
-
+            currentFile = ResolveFile(node, currentFile);
+            var kind = GetString(node, "kind");
             var name = GetString(node, "name");
-            if (name is not ("int_fast8_t" or "uint_fast8_t" or "int_fast16_t" or "uint_fast16_t" or
-                "int_fast32_t" or "uint_fast32_t" or "int_fast64_t" or "uint_fast64_t"))
+            if (string.IsNullOrWhiteSpace(name))
                 continue;
 
-            if (!node.TryGetProperty("type", out var type))
+            if (kind == "RecordDecl" && !IsMainFile(currentFile))
+            {
+                model.Metadata["typedef.opaque." + name] = "true";
+                continue;
+            }
+
+            if (kind != "TypedefDecl" || !node.TryGetProperty("type", out var type))
                 continue;
 
             var spelling = GetString(type, "desugaredQualType") ?? GetString(type, "qualType");
             if (spelling is not null && CTypeSpellingParser.Parse(spelling) is PrimitiveType primitive)
             {
                 model.Metadata["typedef." + name] = primitive.Kind.ToString();
+                continue;
+            }
+
+            if (IsMainFile(currentFile))
+                continue;
+
+            // Clang's desugared spelling of an anonymous record typedef can
+            // be the typedef itself. Its actual RecordType node is decisive.
+            if (node.TryGetProperty("inner", out var children) &&
+                EnumerateDirectTagTypes(children).Any(child => GetString(child, "kind") == "RecordType"))
+            {
+                model.Metadata["typedef.opaque." + name] = "true";
+            }
+            else if (spelling is not null &&
+                (spelling.StartsWith("struct ", StringComparison.Ordinal) || spelling.StartsWith("union ", StringComparison.Ordinal)) &&
+                CTypeSpellingParser.Parse(spelling) is NamedType)
+            {
+                model.Metadata["typedef.opaque." + name] = "true";
             }
         }
+
+        // Desugared aliases of anonymous records can retain the first typedef
+        // name rather than a struct/union keyword.
+        bool changed;
+        do
+        {
+            changed = false;
+            foreach (var node in nodes.EnumerateArray())
+            {
+                if (GetString(node, "kind") != "TypedefDecl" ||
+                    !node.TryGetProperty("type", out var type))
+                    continue;
+
+                var name = GetString(node, "name");
+                var spelling = GetString(type, "desugaredQualType") ?? GetString(type, "qualType");
+                if (name is not null && spelling is not null &&
+                    model.Metadata.ContainsKey("typedef.opaque." + spelling) &&
+                    !model.Metadata.ContainsKey("typedef.opaque." + name))
+                {
+                    model.Metadata["typedef.opaque." + name] = "true";
+                    changed = true;
+                }
+            }
+        } while (changed);
     }
 
     private void IndexTagNodes(JsonElement nodes)
@@ -125,7 +173,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     // be an ABI bug). An aggregate embedding such a record must stay opaque,
     // including transitively through fields of other aggregates. Pointer uses
     // remain valid and map to void* as usual.
-    private static BindingModel OpaqueRecordsWithUnsupportedEmbeddedLayouts(BindingModel source)
+    private static BindingModel OpaqueRecordsWithUnsupportedEmbeddedLayouts(BindingModel source, DiagnosticBag diagnostics)
     {
         var records = source.Declarations.ToList();
         var opaqueNames = records.OfType<StructDeclaration>().Where(r => r.IsOpaque).Select(r => r.NativeName)
@@ -141,11 +189,15 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 {
                     case StructDeclaration { IsOpaque: false } record when
                         record.Fields.Any(f => ContainsEmbeddedOpaqueType(f.Type, source, opaqueNames, new HashSet<string>(StringComparer.Ordinal))):
+                        diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
+                            $"Native struct '{record.NativeName}' embeds an opaque or unverified record; it will be treated as opaque.", record.Location);
                         records[i] = record with { IsOpaque = true };
                         added |= opaqueNames.Add(record.NativeName);
                         break;
                     case UnionDeclaration { IsOpaque: false } record when
                         record.Fields.Any(f => ContainsEmbeddedOpaqueType(f.Type, source, opaqueNames, new HashSet<string>(StringComparer.Ordinal))):
+                        diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
+                            $"Native union '{record.NativeName}' embeds an opaque or unverified record; it will be treated as opaque.", record.Location);
                         records[i] = record with { IsOpaque = true };
                         added |= opaqueNames.Add(record.NativeName);
                         break;
@@ -171,7 +223,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             case ArrayType array:
                 return ContainsEmbeddedOpaqueType(array.ElementType, model, opaqueNames, visited);
             case NamedType named:
-                if (IsClangAnonymousSpelling(named.Name) || opaqueNames.Contains(named.Name))
+                if (IsClangAnonymousSpelling(named.Name) || opaqueNames.Contains(named.Name) ||
+                    OpaqueTypeResolver.ReferencesOpaqueByValue(named, model))
                     return true;
                 if (!visited.Add(named.Name))
                     return false;
