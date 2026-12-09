@@ -62,7 +62,7 @@ public sealed class CallbackAbiTests
         try
         {
             var input = Path.Combine(directory, "api.h");
-            await File.WriteAllTextAsync(input, $"""
+            await File.WriteAllTextAsync(input, $$"""
                 typedef struct { int a; int b; } pair;
                 typedef pair pair_alias;
                 union number { int a; float b; };
