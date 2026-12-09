@@ -3,11 +3,12 @@ using Cvolo.Bindgen.Core.Mapping;
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Models.Types;
+using Cvolo.Bindgen.Core.Models.Metadata;
 
 namespace Cvolo.Bindgen.Core.Validation;
 
 /// <summary>
-/// Rejects callback signatures containing unverified by-value aggregates.
+/// Rejects unsupported native callable conventions and callback signatures.
 /// Function ABI verification does not establish the calling ABI of a
 /// delegate, including delegates embedded in native records.
 /// </summary>
@@ -21,7 +22,12 @@ internal static class CallbackAbiValidator
     {
         foreach (var declaration in model.Declarations)
         {
-            if (HasVariadicCallback(declaration))
+            if (HasUnsupportedConvention(declaration, model))
+            {
+                diagnostics.Error(DiagnosticIds.UnsupportedDeclaration,
+                    $"Native declaration '{declaration.NativeName}' contains an unsupported or ambiguous calling convention for the target. Cvolo supports C and target-specific system conventions.", declaration.Location);
+            }
+            else if (HasVariadicCallback(declaration))
             {
                 diagnostics.Error(DiagnosticIds.UnsupportedDeclaration,
                     $"Native declaration '{declaration.NativeName}' contains a variadic callback. Cvolo native delegates do not support variadic signatures.", declaration.Location);
@@ -46,12 +52,15 @@ internal static class CallbackAbiValidator
 
         foreach (var declaration in model.Declarations)
         {
+            var unsupportedConvention = HasUnsupportedConvention(declaration, model);
             var hasVariadicCallback = HasVariadicCallback(declaration);
-            if (hasVariadicCallback || HasUnsupportedCallback(declaration, model))
+            if (unsupportedConvention || hasVariadicCallback || HasUnsupportedCallback(declaration, model))
             {
-                var reason = hasVariadicCallback
-                    ? "contains a variadic callback unsupported by Cvolo native delegates"
-                    : "contains a callback with an unverified by-value ABI";
+                var reason = "contains a callback with an unverified by-value ABI";
+                if (unsupportedConvention)
+                    reason = "contains an unsupported or ambiguous calling convention for the target";
+                else if (hasVariadicCallback)
+                    reason = "contains a variadic callback unsupported by Cvolo native delegates";
                 ReportOmission(declaration, reason, diagnostics);
                 if (IsTypeDeclaration(declaration))
                     omittedTypes.Add(declaration.NativeName);
@@ -75,7 +84,7 @@ internal static class CallbackAbiValidator
                     continue;
 
                 retained.RemoveAt(i);
-                ReportOmission(declaration, "depends on a type omitted because of an unsupported callback ABI", diagnostics);
+                ReportOmission(declaration, "depends on a type omitted because of an unsupported callable ABI", diagnostics);
                 if (IsTypeDeclaration(declaration))
                     changed |= omittedTypes.Add(declaration.NativeName);
             }
@@ -133,6 +142,49 @@ internal static class CallbackAbiValidator
                 callback.Parameters.Any(parameter => ReferencesOmittedType(parameter.Type, omittedTypes)),
             _ => false
         };
+    }
+
+    /// <summary>
+    /// Rejects callable conventions that cannot be expressed by the current
+    /// Cvolo ABI. A native stdcall on 32-bit non-Windows x86 is not "system".
+    /// </summary>
+    private static bool HasUnsupportedConvention(BindingDeclaration declaration, BindingModel model)
+    {
+        return declaration is FunctionDeclaration function && !IsSupportedConvention(function.CallingConvention, model) ||
+            declaration is CallbackDeclaration callback && !IsSupportedConvention(callback.CallingConvention, model) ||
+            GetReferencedTypes(declaration).Any(type => ContainsUnsupportedConvention(type, model));
+    }
+
+    private static bool ContainsUnsupportedConvention(BindingType type, BindingModel model)
+    {
+        return type switch
+        {
+            FunctionPointerType callback => !IsSupportedConvention(callback.CallingConvention, model) ||
+                ContainsUnsupportedConvention(callback.ReturnType, model) ||
+                callback.Parameters.Any(parameter => ContainsUnsupportedConvention(parameter.Type, model)),
+            PointerType pointer => ContainsUnsupportedConvention(pointer.ElementType, model),
+            ArrayType array => ContainsUnsupportedConvention(array.ElementType, model),
+            _ => false
+        };
+    }
+
+    private static bool IsSupportedConvention(CallingConvention convention, BindingModel model)
+    {
+        if (convention == CallingConvention.C)
+            return true;
+
+        if (convention != CallingConvention.System)
+            return false;
+
+        if (model.SourceKind != "clang")
+            return true;
+
+        // On non-Windows targets, Clang may accept an explicit stdcall
+        // attribute, even though Cvolo "system" resolves to default C.
+        if (!model.Metadata.TryGetValue("target", out var target))
+            return false;
+
+        return target.Contains("windows", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

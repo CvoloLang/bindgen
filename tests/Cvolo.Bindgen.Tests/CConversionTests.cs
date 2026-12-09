@@ -2,6 +2,7 @@ using Cvolo.Bindgen.Clang;
 using Cvolo.Bindgen.Clang.Profiles;
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Output;
 using Cvolo.Bindgen.Core.Pipeline;
@@ -489,6 +490,77 @@ public sealed class CConversionTests
         Assert.DoesNotContain("RegisterInline(", native);
         Assert.DoesNotContain("GetLogger(", native);
         Assert.DoesNotContain("LogMessage(", GetOutput(result, "Api"));
+    }
+
+    [Fact]
+    public async Task PreservesCallingConventionOfEachCallable()
+    {
+        var result = await GenerateAsync("Functions", "calling_conventions.h", "i686-pc-windows-msvc");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Equal(CallingConvention.C, model.Find<FunctionDeclaration>("c_call")!.CallingConvention);
+        Assert.Equal(CallingConvention.System, model.Find<FunctionDeclaration>("system_call")!.CallingConvention);
+        Assert.Equal(CallingConvention.C, model.Find<FunctionDeclaration>("echo_count")!.CallingConvention);
+        Assert.Equal(CallingConvention.System, model.Find<CallbackDeclaration>("system_handler")!.CallingConvention);
+        var inline = model.Find<FunctionDeclaration>("register_inline")!;
+        Assert.Equal(CallingConvention.C, inline.CallingConvention);
+        Assert.Equal(CallingConvention.System, Assert.IsType<FunctionPointerType>(Assert.Single(inline.Parameters).Type).CallingConvention);
+        var system = model.Find<FunctionDeclaration>("register_system")!;
+        Assert.Equal(CallingConvention.System, system.CallingConvention);
+        Assert.Equal(CallingConvention.C, Assert.IsType<FunctionPointerType>(Assert.Single(system.Parameters).Type).CallingConvention);
+        var outer = model.Find<CallbackDeclaration>("outer_handler")!;
+        Assert.Equal(CallingConvention.C, outer.CallingConvention);
+        Assert.Equal(CallingConvention.System, Assert.IsType<FunctionPointerType>(Assert.Single(outer.Parameters).Type).CallingConvention);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("unsafe \"system\" delegate int RegisterInlineCallbackProc(int arg0);", types);
+        Assert.Contains("unsafe \"C\" delegate int RegisterSystemCallbackProc(int arg0);", types);
+        Assert.Contains("unsafe \"system\" delegate int OuterHandlerArg0Proc(int arg0);", types);
+        Assert.Contains("unsafe \"C\" delegate void OuterHandler(OuterHandlerArg0Proc arg0);", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("extern \"C\"", native);
+        Assert.Contains("extern \"system\"", native);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectsUnsupportedCallingConventions(bool allowPartial)
+    {
+        var result = await GenerateAsync("Functions", "unsupported_conventions.h", "i686-pc-windows-msvc", allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+
+        var model = result.Model;
+        var unsupported = new[] { "fast_handler", "fast_call", "register_inline_fast", "nested_fast", "get_handler" };
+        Assert.NotNull(model.Find<FunctionDeclaration>("independent"));
+
+        if (!allowPartial)
+        {
+            Assert.Equal(CallingConvention.Unsupported, model.Find<FunctionDeclaration>("fast_call")!.CallingConvention);
+            Assert.Equal(CallingConvention.Unsupported, model.Find<CallbackDeclaration>("fast_handler")!.CallingConvention);
+            Assert.Equal(CallingConvention.Unsupported, model.Find<FunctionDeclaration>("get_handler")!.CallingConvention);
+            foreach (var name in unsupported)
+            {
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                    diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{name}'") &&
+                    diagnostic.Message.Contains("calling convention"));
+            }
+
+            return;
+        }
+
+        AssertSuccessful(result);
+        foreach (var name in unsupported.Concat(new[] { "fast_alias", "register_fast", "register_nested" }))
+        {
+            Assert.DoesNotContain(model.Declarations, declaration => declaration.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.Contains("Independent(int value)", GetOutput(result, "Native"));
+        Assert.DoesNotContain("FastCall(", GetOutput(result, "Native"));
     }
 
     [Fact]

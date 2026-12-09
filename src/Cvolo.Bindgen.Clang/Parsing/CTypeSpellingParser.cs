@@ -10,7 +10,9 @@ internal static partial class CTypeSpellingParser
     public static BindingType Parse(string spelling)
     {
         var text = Normalize(spelling);
-        text = StripAttributes(text);
+        // Leave nested attributes in callback parameter spellings. They
+        // describe a different callable type and are parsed recursively.
+        text = StripTopLevelAttributes(text);
 
         var functionPointer = FunctionPointerRegex().Match(text);
         if (functionPointer.Success)
@@ -41,6 +43,7 @@ internal static partial class CTypeSpellingParser
             return callbackType;
         }
 
+        text = StripAttributes(text);
         var arrayMatches = new List<long?>();
         while (true)
         {
@@ -106,14 +109,76 @@ internal static partial class CTypeSpellingParser
         return type;
     }
 
+    /// <summary>
+    /// Classifies only attributes belonging to the current callable type.
+    /// Clang emits the expanded calling convention as a type attribute.
+    /// </summary>
     public static CallingConvention ParseConvention(string spelling)
     {
-        if (spelling.Contains("stdcall", StringComparison.OrdinalIgnoreCase) ||
-            spelling.Contains("__stdcall", StringComparison.OrdinalIgnoreCase) ||
-            spelling.Contains("WINAPI", StringComparison.OrdinalIgnoreCase) ||
-            spelling.Contains("APIENTRY", StringComparison.OrdinalIgnoreCase))
-            return CallingConvention.System;
-        return CallingConvention.C;
+        CallingConvention? convention = null;
+        foreach (var attribute in TopLevelAttributes(spelling))
+        {
+            var body = attribute.Groups["body"].Value.Trim().Trim('_');
+            CallingConvention? current = body switch
+            {
+                "cdecl" => CallingConvention.C,
+                "stdcall" => CallingConvention.System,
+                "fastcall" or "thiscall" or "vectorcall" or "regcall" or
+                "ms_abi" or "sysv_abi" or "aapcs" or "aapcs-vfp" or "swiftcall" or
+                "swiftasynccall" or "preserve_most" or "preserve_all" or
+                "preserve_none" or "pcs" or "regparm" => CallingConvention.Unsupported,
+                _ => null
+            };
+
+            // Some convention attributes have arguments, e.g. pcs("aapcs").
+            if (current is null && Regex.IsMatch(body, @"^(?:pcs|regparm)\s*\("))
+                current = CallingConvention.Unsupported;
+
+            if (current is null)
+                continue;
+
+            if (current == CallingConvention.Unsupported || convention is not null && convention != current)
+                return CallingConvention.Unsupported;
+
+            convention = current;
+        }
+
+        return convention ?? CallingConvention.C;
+    }
+
+    /// <summary>
+    /// Removes only attributes outside the parameter and declarator groups.
+    /// A nested callback must retain its own convention until recursively parsed.
+    /// </summary>
+    public static string StripTopLevelAttributes(string spelling)
+    {
+        foreach (var attribute in TopLevelAttributes(spelling).Reverse())
+        {
+            spelling = spelling.Remove(attribute.Index, attribute.Length);
+        }
+
+        return Normalize(spelling);
+    }
+
+    private static IEnumerable<Match> TopLevelAttributes(string spelling)
+    {
+        var depth = 0;
+        var offset = 0;
+        foreach (Match attribute in AttributeRegex().Matches(spelling))
+        {
+            for (; offset < attribute.Index; offset++)
+            {
+                if (spelling[offset] == '(')
+                    depth++;
+                else if (spelling[offset] == ')')
+                    depth--;
+            }
+
+            if (depth == 0)
+                yield return attribute;
+
+            offset = attribute.Index + attribute.Length;
+        }
     }
 
     private static IReadOnlyList<Parameter> ParseFunctionPointerParameters(string text)
@@ -244,7 +309,7 @@ internal static partial class CTypeSpellingParser
     [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)\)$")]
     private static partial Regex ArrayPointerRegex();
 
-    [GeneratedRegex(@"__attribute__\s*\(\(.*?\)\)")]
+    [GeneratedRegex(@"__attribute__\s*\(\((?<body>.*?)\)\)")]
     private static partial Regex AttributeRegex();
 
     [GeneratedRegex(@"__declspec\s*\(.*?\)")]

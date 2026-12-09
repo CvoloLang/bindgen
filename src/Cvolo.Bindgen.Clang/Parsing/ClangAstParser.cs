@@ -328,6 +328,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
 
         var returnSpelling = GetFunctionReturnSpelling(functionSpelling);
+        var convention = CTypeSpellingParser.ParseConvention(functionSpelling);
+        // A trailing non-C attribute on a complex return declarator can
+        // describe either the outer function or the returned callable.
+        // qualType alone cannot disambiguate those two ABI positions.
+        if (convention != CallingConvention.C && returnSpelling.Contains('('))
+            convention = CallingConvention.Unsupported;
         var parameters = new List<Parameter>();
         if (node.TryGetProperty("inner", out var inner) && inner.ValueKind == JsonValueKind.Array)
         {
@@ -350,7 +356,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             name!,
             CTypeSpellingParser.Parse(returnSpelling),
             parameters,
-            CTypeSpellingParser.ParseConvention(functionSpelling!),
+            convention,
             isVariadic)
         {
             Documentation = ExtractDocumentation(node),
@@ -677,10 +683,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
     private static string GetFunctionReturnSpelling(string functionSpelling)
     {
-        var text = functionSpelling;
-        var attribute = text.IndexOf(" __attribute__", StringComparison.Ordinal);
-        if (attribute >= 0)
-            text = text[..attribute];
+        var text = CTypeSpellingParser.StripTopLevelAttributes(functionSpelling);
         var index = text.IndexOf('(');
         if (index <= 0)
             return text.Trim();

@@ -3,7 +3,8 @@ namespace Cvolo.Bindgen.Core.Models.Metadata;
 public enum CallingConvention
 {
     C,
-    System
+    System,
+    Unsupported
 }
 
 public sealed record SourceLocation(string FilePath, int Line = 0, int Column = 0);
