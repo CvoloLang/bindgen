@@ -90,6 +90,7 @@ internal static class InlineCallbackLowering
             var parameters = LowerParameters(callback.Parameters, name, owner);
             lowered.Add(new CallbackDeclaration(name, returnType, parameters, callback.CallingConvention)
             {
+                IsVariadic = callback.IsVariadic,
                 Location = owner.Location
             });
 

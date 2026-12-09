@@ -345,7 +345,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             }
         }
 
-        var isVariadic = functionSpelling!.Contains("...", StringComparison.Ordinal) || GetBool(node, "variadic");
+        var isVariadic = GetBool(node, "variadic");
         var declaration = new FunctionDeclaration(
             name!,
             CTypeSpellingParser.Parse(returnSpelling),
@@ -439,6 +439,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                     model.Add(new CallbackDeclaration(callbackName, functionPointer.ReturnType,
                         functionPointer.Parameters, functionPointer.CallingConvention)
                     {
+                        IsVariadic = functionPointer.IsVariadic,
                         Location = GetLocation(child)
                     });
                     fieldType = new NamedType(callbackName);
@@ -623,6 +624,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         {
             model.Add(new CallbackDeclaration(name!, functionPointer.ReturnType, functionPointer.Parameters, functionPointer.CallingConvention)
             {
+                IsVariadic = functionPointer.IsVariadic,
                 Documentation = ExtractDocumentation(node),
                 Location = GetLocation(node)
             });

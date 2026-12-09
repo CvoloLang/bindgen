@@ -19,7 +19,10 @@ internal static partial class CTypeSpellingParser
             var parametersText = functionPointer.Groups["args"].Value.Trim();
             var parameters = ParseFunctionPointerParameters(parametersText);
             var callbackParts = functionPointer.Groups["pointers"].Value.Split('*');
-            BindingType callbackType = new FunctionPointerType(returnType, parameters, ParseConvention(spelling));
+            BindingType callbackType = new FunctionPointerType(returnType, parameters, ParseConvention(spelling))
+            {
+                IsVariadic = SplitTopLevel(parametersText).LastOrDefault() == "..."
+            };
 
             // The first star is represented by FunctionPointerType itself.
             // Subsequent stars point to a stored function-pointer value.
@@ -119,6 +122,9 @@ internal static partial class CTypeSpellingParser
             return [];
 
         var parts = SplitTopLevel(text);
+        if (parts[^1] == "...")
+            parts.RemoveAt(parts.Count - 1);
+
         var result = new List<Parameter>(parts.Count);
         for (var i = 0; i < parts.Count; i++)
             result.Add(new Parameter($"arg{i}", Parse(parts[i])));

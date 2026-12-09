@@ -41,7 +41,10 @@ public sealed record CallbackDeclaration(
     string Name,
     BindingType ReturnType,
     IReadOnlyList<Parameter> Parameters,
-    CallingConvention CallingConvention = CallingConvention.C) : BindingDeclaration(Name);
+    CallingConvention CallingConvention = CallingConvention.C) : BindingDeclaration(Name)
+{
+    public bool IsVariadic { get; init; }
+}
 
 public sealed record ConstantDeclaration(
     string Name,

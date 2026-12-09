@@ -42,4 +42,7 @@ public sealed record ArrayType(BindingType ElementType, long? Length) : BindingT
 public sealed record FunctionPointerType(
     BindingType ReturnType,
     IReadOnlyList<Parameter> Parameters,
-    CallingConvention CallingConvention) : BindingType;
+    CallingConvention CallingConvention) : BindingType
+{
+    public bool IsVariadic { get; init; }
+}

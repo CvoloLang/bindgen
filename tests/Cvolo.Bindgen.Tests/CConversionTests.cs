@@ -431,6 +431,66 @@ public sealed class CConversionTests
         Assert.DoesNotContain("fn*(", GetOutput(result, "Api"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectsVariadicCallbacksWithoutMisclassifyingOuterFunctions(bool allowPartial)
+    {
+        var result = await GenerateAsync("Functions", "variadic_callbacks.h", allowPartial: allowPartial);
+        Assert.Equal(allowPartial, result.Success);
+        Assert.NotNull(result.Model);
+
+        var model = result.Model;
+        var message = model.Find<FunctionDeclaration>("log_message")!;
+        Assert.True(message.IsVariadic);
+        Assert.Single(message.Parameters);
+        Assert.False(model.Find<FunctionDeclaration>("register_plain")!.IsVariadic);
+
+        if (!allowPartial)
+        {
+            var named = model.Find<CallbackDeclaration>("log_callback")!;
+            Assert.True(named.IsVariadic);
+            Assert.Single(named.Parameters);
+            var inline = model.Find<FunctionDeclaration>("register_inline")!;
+            Assert.False(inline.IsVariadic);
+            var callback = Assert.IsType<FunctionPointerType>(Assert.Single(inline.Parameters).Type);
+            Assert.True(callback.IsVariadic);
+            Assert.Single(callback.Parameters);
+            var outer = Assert.IsType<FunctionPointerType>(Assert.Single(model.Find<FunctionDeclaration>("register_nested")!.Parameters).Type);
+            Assert.False(outer.IsVariadic);
+            Assert.True(Assert.IsType<FunctionPointerType>(Assert.Single(outer.Parameters).Type).IsVariadic);
+            var getter = model.Find<FunctionDeclaration>("get_logger")!;
+            Assert.False(getter.IsVariadic);
+            Assert.True(Assert.IsType<FunctionPointerType>(getter.ReturnType).IsVariadic);
+
+            foreach (var name in new[] { "log_callback", "log_array", "log_table_write_proc", "register_inline", "register_nested", "get_logger" })
+            {
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+                    diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{name}'") &&
+                    diagnostic.Message.Contains("variadic callback"));
+            }
+
+            return;
+        }
+
+        AssertSuccessful(result);
+        foreach (var name in new[] { "log_callback", "log_alias", "log_array", "log_table_write_proc", "log_table", "register_named", "register_inline",
+            "register_nested", "use_array", "use_table", "get_logger" })
+        {
+            Assert.DoesNotContain(model.Declarations, declaration => declaration.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("LogMessage(char* format, ...)", native);
+        Assert.Contains("RegisterPlain(PlainCallback callback)", native);
+        Assert.Contains("Add(int left, int right)", native);
+        Assert.DoesNotContain("RegisterInline(", native);
+        Assert.DoesNotContain("GetLogger(", native);
+        Assert.DoesNotContain("LogMessage(", GetOutput(result, "Api"));
+    }
+
     [Fact]
     public async Task RetainsExternalAndVariadicDeclarations()
     {

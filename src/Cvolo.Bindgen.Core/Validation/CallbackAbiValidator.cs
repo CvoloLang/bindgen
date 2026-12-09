@@ -21,7 +21,12 @@ internal static class CallbackAbiValidator
     {
         foreach (var declaration in model.Declarations)
         {
-            if (HasUnsupportedCallback(declaration, model))
+            if (HasVariadicCallback(declaration))
+            {
+                diagnostics.Error(DiagnosticIds.UnsupportedDeclaration,
+                    $"Native declaration '{declaration.NativeName}' contains a variadic callback. Cvolo native delegates do not support variadic signatures.", declaration.Location);
+            }
+            else if (HasUnsupportedCallback(declaration, model))
             {
                 diagnostics.Error(DiagnosticIds.UnsupportedLayout,
                     $"Native declaration '{declaration.NativeName}' contains a callback passing or returning an unverified aggregate by value. Callback ABI verification is not implemented.", declaration.Location);
@@ -41,9 +46,13 @@ internal static class CallbackAbiValidator
 
         foreach (var declaration in model.Declarations)
         {
-            if (HasUnsupportedCallback(declaration, model))
+            var hasVariadicCallback = HasVariadicCallback(declaration);
+            if (hasVariadicCallback || HasUnsupportedCallback(declaration, model))
             {
-                ReportOmission(declaration, "contains a callback with an unverified by-value ABI", diagnostics);
+                var reason = hasVariadicCallback
+                    ? "contains a variadic callback unsupported by Cvolo native delegates"
+                    : "contains a callback with an unverified by-value ABI";
+                ReportOmission(declaration, reason, diagnostics);
                 if (IsTypeDeclaration(declaration))
                     omittedTypes.Add(declaration.NativeName);
             }
@@ -122,6 +131,29 @@ internal static class CallbackAbiValidator
             ArrayType array => ReferencesOmittedType(array.ElementType, omittedTypes),
             FunctionPointerType callback => ReferencesOmittedType(callback.ReturnType, omittedTypes) ||
                 callback.Parameters.Any(parameter => ReferencesOmittedType(parameter.Type, omittedTypes)),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Detects variadic callback declarations and inline signatures, including
+    /// callbacks nested inside arrays, pointers and other callbacks.
+    /// Named callback dependencies are removed by the existing closure pass.
+    /// </summary>
+    private static bool HasVariadicCallback(BindingDeclaration declaration)
+    {
+        return declaration is CallbackDeclaration { IsVariadic: true } ||
+            GetReferencedTypes(declaration).Any(ContainsVariadicCallback);
+    }
+
+    private static bool ContainsVariadicCallback(BindingType type)
+    {
+        return type switch
+        {
+            FunctionPointerType callback => callback.IsVariadic || ContainsVariadicCallback(callback.ReturnType) ||
+                callback.Parameters.Any(parameter => ContainsVariadicCallback(parameter.Type)),
+            PointerType pointer => ContainsVariadicCallback(pointer.ElementType),
+            ArrayType array => ContainsVariadicCallback(array.ElementType),
             _ => false
         };
     }
