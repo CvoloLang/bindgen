@@ -14,6 +14,11 @@ unsafe "C" int AddTwo(int value)
     return value + 2;
 }
 
+unsafe "C" int AddFive(int value)
+{
+    return value + 5;
+}
+
 [UnsafeBody]
 int Main()
 {
@@ -266,6 +271,14 @@ int Main()
         largeDouble.A != 1.25 || largeDouble.B != -2.5 || largeDouble.C != 4.75)
     {
         return 34;
+    }
+
+    CallbackBox callbackBox(Callback: transform);
+    Transform replacementCallback = &AddFive;
+    val callbackBoxOut = ReplaceCallback(callbackBox, replacementCallback);
+    if (callbackBoxOut.Callback(37) != 42 || callbackBox.Callback(40) != 42)
+    {
+        return 35;
     }
 
     return 0;

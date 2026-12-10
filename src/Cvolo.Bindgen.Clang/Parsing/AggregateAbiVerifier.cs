@@ -266,6 +266,17 @@ internal static class AggregateAbiVerifier
                 type = storage;
             }
 
+            string? callbackSpelling = null;
+            if (forCall && type is NamedType callbackName &&
+                model.Find<CallbackDeclaration>(callbackName.Name) is { } callback)
+            {
+                callbackSpelling = GetCallbackSpelling(callback, model);
+                if (callbackSpelling is null)
+                    return null;
+
+                checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {callbackSpelling})");
+            }
+
             var size = type switch
             {
                 PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1L,
@@ -275,6 +286,7 @@ internal static class AggregateAbiVerifier
                 PrimitiveType { Kind: PrimitiveKind.Float } when forCall => 4L,
                 PrimitiveType { Kind: PrimitiveKind.Double } when forCall => 8L,
                 PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8L,
+                NamedType when callbackSpelling is not null => 8L,
                 _ => 0L
             };
             var alignment = (int)size;
@@ -329,8 +341,8 @@ internal static class AggregateAbiVerifier
 
     /// <summary>
     /// Resolves ordinary declared typedef chains for integer-class fields.
-    /// Retains declared struct and enum types for storage checking. Unions,
-    /// callbacks and unresolved external aliases remain excluded.
+    /// Retains declared struct, enum and callback types for storage checking.
+    /// Unions and unresolved external aliases remain excluded.
     /// Original field spelling is retained for source emission.
     /// </summary>
     private static BindingType? ResolveFieldAlias(BindingType type, BindingModel model)
@@ -339,12 +351,12 @@ internal static class AggregateAbiVerifier
         while (type is NamedType named)
         {
             if (model.Find<StructDeclaration>(named.Name) is not null ||
-                model.Find<EnumDeclaration>(named.Name) is not null)
+                model.Find<EnumDeclaration>(named.Name) is not null ||
+                model.Find<CallbackDeclaration>(named.Name) is not null)
                 return type;
 
             if (!visited.Add(named.Name) ||
                 model.Find<UnionDeclaration>(named.Name) is not null ||
-                model.Find<CallbackDeclaration>(named.Name) is not null ||
                 model.Find<AliasDeclaration>(named.Name) is not { } alias)
                 return null;
 
@@ -352,6 +364,66 @@ internal static class AggregateAbiVerifier
         }
 
         return type;
+    }
+
+    /// <summary>
+    /// Builds the exact C pointer type for a restricted native delegate
+    /// signature. Clang checks this type against the physical field, not
+    /// merely its size. The independent callback validator still applies.
+    /// Aggregate values, nested callbacks, unspecified prototypes and
+    /// non-default conventions cannot enter this verified subset.
+    /// </summary>
+    private static string? GetCallbackSpelling(CallbackDeclaration callback, BindingModel model)
+    {
+        if (!callback.HasPrototype || callback.IsVariadic || callback.CallingConvention != CallingConvention.C)
+            return null;
+
+        var returnType = GetCallbackValueSpelling(callback.ReturnType, model, allowVoid: true);
+        if (returnType is null)
+            return null;
+
+        var parameters = new List<string>();
+        foreach (var parameter in callback.Parameters)
+        {
+            var spelling = GetCallbackValueSpelling(parameter.Type, model, allowVoid: false);
+            if (spelling is null)
+                return null;
+
+            parameters.Add(spelling);
+        }
+
+        var parameterList = parameters.Count == 0 ? "void" : string.Join(", ", parameters);
+        return $"{returnType} (*)({parameterList})";
+    }
+
+    /// <summary>
+    /// Resolves simple scalar and immediate primitive-pointer positions.
+    /// Preserves pointee constness in the native compatibility expression.
+    /// Nominal enum, record, delegate and pointer-to-pointer positions are
+    /// intentionally excluded until their call paths are tested separately.
+    /// </summary>
+    private static string? GetCallbackValueSpelling(BindingType type, BindingModel model, bool allowVoid)
+    {
+        var resolved = ResolveFieldAlias(type, model);
+        if (resolved is PrimitiveType primitive)
+        {
+            return primitive.Kind switch
+            {
+                PrimitiveKind.Void when allowVoid => "void",
+                PrimitiveKind.Float => "float",
+                PrimitiveKind.Double => "double",
+                _ => EnumStorageResolver.GetStorageSpelling(primitive.Kind)
+            };
+        }
+
+        if (resolved is not PointerType { ElementType: PrimitiveType element } pointer)
+            return null;
+
+        var pointee = GetCallbackValueSpelling(element, model, allowVoid: true);
+        if (pointee is null)
+            return null;
+
+        return $"{(pointer.IsConst ? "const " : string.Empty)}{pointee}*";
     }
 
     /// <summary>

@@ -2761,13 +2761,13 @@ public sealed class CConversionTests
         AssertSuccessful(result);
         var model = result.Model!;
 
-        foreach (var name in new[] { "bump_pointer_large", "bump_opaque_pointer", "bump_void_pointer" })
+        foreach (var name in new[] { "bump_pointer_large", "bump_opaque_pointer", "bump_void_pointer", "bump_callback_field" })
         {
             Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
         }
 
-        foreach (var name in new[] { "bump_pointer_split", "bump_nested_pointer", "bump_array_pointer", "bump_callback_field" })
+        foreach (var name in new[] { "bump_pointer_split", "bump_nested_pointer", "bump_array_pointer" })
         {
             Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Null(model.Find<FunctionDeclaration>(name));
@@ -2944,6 +2944,52 @@ public sealed class CConversionTests
             var native = GetOutput(result, "Native");
             Assert.Contains("Mixed BumpMixed(Mixed value);", native);
             Assert.Contains("LargeDouble BumpLargeDouble(LargeDouble value);", native);
+        }
+    }
+
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task VerifiesNativeCallbackFieldsInAggregateCalls(string target, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_callbacks.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+
+        foreach (var name in new[] { "use_callback", "use_inline", "use_callback_alias", "use_callback_array", "use_callback_large", "use_pointer_callback" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "use_callback_split", "use_variadic", "use_legacy", "use_aggregate", "use_packed" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        if (verified)
+        {
+            var types = GetOutput(result, "Types");
+            Assert.Contains("delegate int Transform(int arg0);", types);
+            Assert.Contains("Transform Callback;", types);
+            Assert.Contains("Transform[3] Callbacks;", types);
+            Assert.Contains("CallbackBox UseCallback(CallbackBox value);", GetOutput(result, "Native"));
+        }
+    }
+
+    [Fact]
+    public async Task NativeCallbackAggregateCallsPassStrictValidation()
+    {
+        var result = await GenerateAsync("Records", "aggregate_callbacks.h",
+            symbols: "use_callback;use_inline;use_callback_alias;use_callback_array;use_callback_large;use_pointer_callback");
+        AssertSuccessful(result);
+        foreach (var name in new[] { "use_callback", "use_inline", "use_callback_alias", "use_callback_array", "use_callback_large", "use_pointer_callback" })
+        {
+            Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
         }
     }
 

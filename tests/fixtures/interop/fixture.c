@@ -192,3 +192,11 @@ fixture_large_double fixture_bump_large_double(fixture_large_double value)
     value.c -= 1.25;
     return value;
 }
+
+fixture_callback_box fixture_replace_callback(fixture_callback_box value, fixture_transform replacement)
+{
+    if (value.callback && value.callback(40) == 42)
+        value.callback = replacement;
+
+    return value;
+}
