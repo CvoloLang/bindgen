@@ -96,7 +96,7 @@ internal static class AggregateAbiVerifier
 
             for (var i = 0; i < candidates.Count; i++)
             {
-                var layout = string.Join(" && ", candidates[i].Checks);
+                var layout = CombineChecks(candidates[i].Checks, 0, candidates[i].Checks.Length);
                 source.AppendLine($"    {probeName}_{i} = (__builtin_types_compatible_p(void (*)(void), void (__attribute__((sysv_abi)) *)(void)) && {layout}),");
             }
 
@@ -210,41 +210,14 @@ internal static class AggregateAbiVerifier
                     if (field.IsBitField || field.BitWidth is not null)
                         return null;
 
-                    var type = forCall ? ResolveFieldAlias(field.Type, model) : field.Type;
-                    var size = type switch
-                    {
-                        PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1L,
-                        PrimitiveType { Kind: PrimitiveKind.Short or PrimitiveKind.UShort } => 2L,
-                        PrimitiveType { Kind: PrimitiveKind.Int or PrimitiveKind.UInt } => 4L,
-                        PrimitiveType { Kind: PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong } => 8L,
-                        PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8L,
-                        _ => 0L
-                    };
-                    var fieldAlignment = (int)size;
                     var access = $"(({nativeSpelling}*)0)->{field.Name}";
-                    if (forCall && type is NamedType named &&
-                        model.Find<StructDeclaration>(named.Name) is { } child)
-                    {
-                        if (!recordSpellings.TryGetValue(child.NativeName, out var childSpelling) ||
-                            CheckRecord(child, childSpelling) is not { } childLayout)
-                            return null;
-
-                        size = childLayout.Size;
-                        fieldAlignment = childLayout.Alignment;
-                        checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {childSpelling})");
-                    }
-
-                    if (size <= 0)
+                    if (CheckField(field.Type, access) is not { } fieldLayout)
                         return null;
 
-                    offset = AlignUp(offset, fieldAlignment);
+                    offset = AlignUp(offset, fieldLayout.Alignment);
                     checks.Add($"__builtin_offsetof({nativeSpelling}, {field.Name}) == {offset}");
-                    checks.Add($"sizeof({access}) == {size}");
-                    if (type is PointerType or NamedType)
-                        checks.Add($"_Alignof(__typeof__({access})) == {fieldAlignment}");
-
-                    offset += size;
-                    alignment = Math.Max(alignment, fieldAlignment);
+                    offset += fieldLayout.Size;
+                    alignment = Math.Max(alignment, fieldLayout.Alignment);
                     // The compiler's aggregate layout uses int sizes.
                     if (offset > int.MaxValue)
                         return null;
@@ -264,6 +237,60 @@ internal static class AggregateAbiVerifier
             {
                 active.Remove(current.NativeName);
             }
+        }
+
+        // Array elements have the same natural storage rules as embedded
+        // fields. Verify their width and alignment independently of the
+        // containing array's extent; never classify an element as a call.
+        (long Size, int Alignment)? CheckField(BindingType fieldType, string access, bool allowArray = true)
+        {
+            var type = forCall ? ResolveFieldAlias(fieldType, model) : fieldType;
+            var size = type switch
+            {
+                PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1L,
+                PrimitiveType { Kind: PrimitiveKind.Short or PrimitiveKind.UShort } => 2L,
+                PrimitiveType { Kind: PrimitiveKind.Int or PrimitiveKind.UInt } => 4L,
+                PrimitiveType { Kind: PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong } => 8L,
+                PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8L,
+                _ => 0L
+            };
+            var alignment = (int)size;
+            if (forCall && type is NamedType named &&
+                model.Find<StructDeclaration>(named.Name) is { } child)
+            {
+                if (!recordSpellings.TryGetValue(child.NativeName, out var childSpelling) ||
+                    CheckRecord(child, childSpelling) is not { } childLayout)
+                    return null;
+
+                size = childLayout.Size;
+                alignment = childLayout.Alignment;
+                checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {childSpelling})");
+            }
+            else if (forCall && allowArray && type is ArrayType array &&
+                array.Length is > 0 and <= int.MaxValue)
+            {
+                // Multidimensional and pointer-element arrays remain outside
+                // this initial subset, including through element typedefs.
+                if (ResolveFieldAlias(array.ElementType, model) is not (PrimitiveType or NamedType) ||
+                    CheckField(array.ElementType, $"({access})[0]", allowArray: false) is not { } element)
+                    return null;
+
+                var length = array.Length.Value;
+                if (element.Size > int.MaxValue / length)
+                    return null;
+
+                size = element.Size * length;
+                alignment = element.Alignment;
+            }
+
+            if (size <= 0)
+                return null;
+
+            checks.Add($"sizeof({access}) == {size}");
+            if (forCall)
+                checks.Add($"_Alignof(__typeof__({access})) == {alignment}");
+
+            return (size, alignment);
         }
     }
 
@@ -307,6 +334,25 @@ internal static class AggregateAbiVerifier
             pointer.ElementType is NamedType named &&
             (model.Find<StructDeclaration>(named.Name) is { IsOpaque: true } ||
                 model.Find<UnionDeclaration>(named.Name) is { IsOpaque: true });
+    }
+
+    /// <summary>
+    /// Builds a balanced conjunction so Clang's JSON AST depth grows
+    /// logarithmically rather than linearly with the number of layout facts.
+    /// All checks are still required to succeed.
+    /// </summary>
+    private static string CombineChecks(string[] checks, int start, int count)
+    {
+        if (count == 0)
+            return "1";
+
+        if (count == 1)
+            return $"({checks[start]})";
+
+        var leftCount = count / 2;
+        var left = CombineChecks(checks, start, leftCount);
+        var right = CombineChecks(checks, start + leftCount, count - leftCount);
+        return $"({left} && {right})";
     }
 
     private static long AlignUp(long offset, int alignment)

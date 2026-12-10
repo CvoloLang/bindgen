@@ -101,4 +101,17 @@ typedef struct
 fixture_nested_small fixture_bump_nested_small(fixture_nested_small value);
 fixture_nested_large fixture_bump_nested_large(fixture_nested_large value);
 
+typedef struct
+{
+    int values[2];
+} fixture_array_small;
+
+typedef struct
+{
+    fixture_pair values[3];
+} fixture_array_large;
+
+fixture_array_small fixture_bump_array_small(fixture_array_small value);
+fixture_array_large fixture_bump_array_large(fixture_array_large value);
+
 #endif

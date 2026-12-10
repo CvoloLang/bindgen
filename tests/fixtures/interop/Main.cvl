@@ -222,5 +222,27 @@ int Main()
         return 29;
     }
 
+    int[2] numbers = { -40, 37 };
+    ArraySmall arraySmall(Values: numbers);
+    val arraySmallOut = BumpArraySmall(arraySmall);
+    if (arraySmallOut.Values[0] != -43 || arraySmallOut.Values[1] != 42 ||
+        arraySmall.Values[0] != -40 || arraySmall.Values[1] != 37)
+    {
+        return 30;
+    }
+
+    Pair[3] pairs = { pair, pair, pair };
+    ArrayLarge arrayLarge(Values: pairs);
+    val arrayLargeOut = BumpArrayLarge(arrayLarge);
+    if (arrayLargeOut.Values[0].A != 11 || arrayLargeOut.Values[0].B != 19 ||
+        arrayLargeOut.Values[1].A != 12 || arrayLargeOut.Values[1].B != 18 ||
+        arrayLargeOut.Values[2].A != 13 || arrayLargeOut.Values[2].B != 17 ||
+        arrayLarge.Values[0].A != 10 || arrayLarge.Values[0].B != 20 ||
+        arrayLarge.Values[1].A != 10 || arrayLarge.Values[1].B != 20 ||
+        arrayLarge.Values[2].A != 10 || arrayLarge.Values[2].B != 20)
+    {
+        return 31;
+    }
+
     return 0;
 }

@@ -148,3 +148,21 @@ fixture_nested_large fixture_bump_nested_large(fixture_nested_large value)
     value.total += 4294967297LL;
     return value;
 }
+
+fixture_array_small fixture_bump_array_small(fixture_array_small value)
+{
+    value.values[0] -= 3;
+    value.values[1] += 5;
+    return value;
+}
+
+fixture_array_large fixture_bump_array_large(fixture_array_large value)
+{
+    for (int i = 0; i < 3; i++)
+    {
+        value.values[i].a += i + 1;
+        value.values[i].b -= i + 1;
+    }
+
+    return value;
+}
