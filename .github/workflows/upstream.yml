@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [glfw, stb_image, miniaudio, sqlite, zlib, libcurl, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        library: [glfw, stb_image, miniaudio, sqlite, zlib, libcurl, libcurl-multi-header, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -61,7 +61,7 @@ jobs:
               curl --fail --silent --show-error --location --retry 3 "$upstream/zconf.h" -o "$input/zconf.h"
               args=("$input/zlib.h" --api c --namespace Zlib --library z --strip-prefix z_ --target x86_64-unknown-linux-gnu)
               ;;
-            libcurl)
+            libcurl|libcurl-multi-header)
               source="$input/curl"
               mkdir -p "$source"
               git -C "$source" init
@@ -69,6 +69,9 @@ jobs:
               git -C "$source" checkout --detach FETCH_HEAD
               test "$(git -C "$source" rev-parse HEAD)" = 57495c64871d18905a0941db9196ef90bafe9a29
               args=("$source/include/curl/curl.h" --api c --namespace Curl --library curl --strip-prefix curl_ --target x86_64-unknown-linux-gnu)
+              if [ "$LIBRARY" = libcurl-multi-header ]; then
+                args+=(--include-headers 'easy.h;multi.h')
+              fi
               ;;
             opengl)
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
@@ -128,7 +131,7 @@ jobs:
               assert expected_fields <= fields, f"Missing z_stream fields: {expected_fields - fields}"
               assert all(item["NativeName"] not in {"deflateInit", "inflateInit"} for item in model["Functions"]), \
                   "Function-like initialization macros are not imported symbols"
-          if sys.argv[2] == "libcurl":
+          if sys.argv[2] in {"libcurl", "libcurl-multi-header"}:
               def require(collection, expected):
                   names = {item["NativeName"] for item in model[collection]}
                   assert expected <= names, f"Missing libcurl {collection}: {expected - names}"
@@ -150,7 +153,24 @@ jobs:
               require("Constants", {"CURL_GLOBAL_ALL", "CURL_GLOBAL_DEFAULT"})
               functions = {item["NativeName"]: item for item in model["Functions"]}
               assert functions["curl_share_setopt"]["IsVariadic"], "Variadic share API lost its ABI flag"
-              # curl.h includes additional public headers. The frontend does
-              # not import arbitrary included functions; exercise the symbols
-              # declared by this entry header rather than claiming full SDK coverage.
+              easy_multi = {
+                  "curl_easy_init", "curl_easy_setopt", "curl_easy_perform",
+                  "curl_easy_getinfo", "curl_easy_cleanup", "curl_easy_recv",
+                  "curl_easy_send", "curl_multi_init", "curl_multi_add_handle",
+                  "curl_multi_remove_handle", "curl_multi_perform",
+                  "curl_multi_poll", "curl_multi_info_read", "curl_multi_setopt",
+                  "curl_multi_cleanup",
+              }
+              if sys.argv[2] == "libcurl-multi-header":
+                  require("Functions", easy_multi)
+                  require("Callbacks", {"curl_socket_callback", "curl_multi_timer_callback", "curl_push_callback"})
+                  require("Structs", {"CURLMsg", "curl_waitfd", "curl_blob"})
+                  require("Enums", {"CURLMcode", "CURLMoption"})
+                  for name in ("curl_easy_setopt", "curl_easy_getinfo", "curl_multi_setopt"):
+                      assert functions[name]["IsVariadic"], f"Variadic flag lost for {name}"
+                  for name, header in (("curl_easy_init", "easy.h"), ("curl_multi_init", "multi.h")):
+                      assert functions[name]["Location"]["FilePath"] == header, f"Wrong source header for {name}"
+              else:
+                  assert not easy_multi.intersection(functions), "Included functions were imported without opt-in"
+              assert "printf" not in functions and "malloc" not in functions, "Unrelated system declarations were imported"
           PY
