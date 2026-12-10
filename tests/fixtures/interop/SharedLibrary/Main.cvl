@@ -3,7 +3,7 @@
 /// a deployed dynamic library, preserving calls, callbacks and native state.
 /// </summary>
 /// <remarks>
-/// Compiler Target: Windows x64, macOS ARM64.
+/// Compiler Target: Windows x64, macOS ARM64, Linux ARM64.
 /// The library is loaded beside the executable, not from its link-time path.
 /// </remarks>
 using SharedFixture;
@@ -25,6 +25,13 @@ unsafe int Main()
     if (Apply(transform, 20) != 42 || Add(40) != 42)
     {
         return 2;
+    }
+
+    var int value = 40;
+    val wide = AddWide(4294967297L, &value);
+    if (wide != 4294967337L || value != 42)
+    {
+        return 3;
     }
 
     return 0;

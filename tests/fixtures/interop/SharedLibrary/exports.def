@@ -3,3 +3,4 @@ EXPORTS
     shared_add
     shared_set_bias
     shared_apply
+    shared_add_wide

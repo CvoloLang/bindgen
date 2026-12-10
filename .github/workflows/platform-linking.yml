@@ -31,6 +31,15 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
             archive: native libs/macos/libarchive_fixture.a
+          - kind: static-archive
+            rid: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: native libs/linux/libarchive_fixture.a
+          - kind: shared-library
+            rid: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
           - kind: shared-library
             rid: win-x64
             runner: windows-latest
@@ -45,6 +54,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Install Linux ARM64 native toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 binutils
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
       - name: Ensure native toolchain
         shell: pwsh
         run: |
@@ -125,6 +140,12 @@ jobs:
           try {
             & $compiler build $app --configuration Release
             $program = Join-Path $app $(if ($IsWindows) { 'bin/Release/app.exe' } else { 'bin/Release/app' })
+            if ($IsLinux) {
+              $elf = (& readelf -h $program | Out-String)
+              if ($elf -notmatch 'Machine:\s+AArch64') {
+                throw 'Expected an AArch64 executable.'
+              }
+            }
             & $program
             Move-Item -LiteralPath $library -Destination $work
             & $program
@@ -144,20 +165,33 @@ jobs:
           New-Item -ItemType Directory -Force -Path $link | Out-Null
           $target = '${{ matrix.target }}'
           $source = Join-Path $fixture 'native.c'
-          $runtimeName = if ($IsWindows) { 'shared_fixture.dll' } else { 'libshared_fixture.dylib' }
+          $runtimeName = if ($IsWindows) { 'shared_fixture.dll' } elseif ($IsMacOS) { 'libshared_fixture.dylib' } else { 'libshared_fixture.so' }
           $runtime = Join-Path $link $runtimeName
           if ($IsWindows) {
             $library = Join-Path $link 'shared_fixture.lib'
             $definition = Join-Path $fixture 'exports.def'
             clang -target $target -std=c11 -Wall -Wextra -Werror -shared $source -Xlinker "/def:$definition" -Xlinker "/implib:$library" -o $runtime
-          } else {
+          } elseif ($IsMacOS) {
             $library = $runtime
             clang -target $target -std=c11 -Wall -Wextra -Werror -dynamiclib $source -Xlinker -install_name -Xlinker "@loader_path/$runtimeName" -o $runtime
+          } else {
+            $library = $runtime
+            clang -target $target -std=c11 -Wall -Wextra -Werror -fPIC -shared $source -Xlinker -soname -Xlinker $runtimeName -o $runtime
           }
           $baseline = Join-Path $work $(if ($IsWindows) { 'baseline.exe' } else { 'baseline' })
           clang -target $target -std=c11 -Wall -Wextra -Werror (Join-Path $fixture 'baseline.c') $library -o $baseline
           Copy-Item -LiteralPath $runtime -Destination $work
-          & $baseline
+          $previousLibraryPath = $env:LD_LIBRARY_PATH
+          try {
+            if ($IsLinux) {
+              $env:LD_LIBRARY_PATH = $work
+            }
+            & $baseline
+          } finally {
+            if ($IsLinux) {
+              $env:LD_LIBRARY_PATH = $previousLibraryPath
+            }
+          }
           $bindings = Join-Path $work 'bindings'
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate (Join-Path $fixture 'native.h') --api c --namespace SharedFixture --strip-prefix shared_ --library shared_fixture --library-win './native libs/shared_fixture.lib' --library-linux './native libs/libshared_fixture.so' --library-mac './native libs/libshared_fixture.dylib' --target $target --out $bindings
           Copy-Item (Join-Path $bindings '*.cvl') -Destination $app
@@ -173,16 +207,31 @@ jobs:
               if ($imports -notmatch '(?im)DLL Name:\s*shared_fixture\.dll\s*$') {
                 throw 'Expected DLL import not found in PE import table.'
               }
-            } else {
+            } elseif ($IsMacOS) {
               $imports = (& otool -L $program | Out-String)
               if ($imports -notmatch '(?m)^\s+@loader_path/libshared_fixture\.dylib\s') {
                 throw 'Expected loader-relative dylib dependency not found.'
+              }
+            } else {
+              $imports = (& readelf -d $program | Out-String)
+              if ($imports -notmatch 'NEEDED[^\r\n]*\[libshared_fixture\.so\]') {
+                throw 'Expected shared library dependency not found in ELF dynamic entries.'
+              }
+              $elf = (& readelf -h $program | Out-String)
+              if ($elf -notmatch 'Machine:\s+AArch64') {
+                throw 'Expected an AArch64 executable.'
               }
             }
             Copy-Item -LiteralPath $runtime -Destination (Split-Path -Parent $program)
             # Deployment is independent of the original link-time directory.
             Remove-Item -LiteralPath $link -Recurse
+            if ($IsLinux) {
+              $env:LD_LIBRARY_PATH = Split-Path -Parent $program
+            }
             & $program
           } finally {
+            if ($IsLinux) {
+              $env:LD_LIBRARY_PATH = $previousLibraryPath
+            }
             Pop-Location
           }

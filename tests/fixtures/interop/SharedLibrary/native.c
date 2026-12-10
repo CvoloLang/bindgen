@@ -16,3 +16,10 @@ int shared_apply(shared_transform transform, int value)
 {
     return transform(value) + bias;
 }
+
+long long shared_add_wide(long long value, int* increment)
+{
+    long long result = value + *increment;
+    *increment += bias;
+    return result;
+}
