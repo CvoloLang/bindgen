@@ -11,35 +11,27 @@ namespace Cvolo.Bindgen.Core.HighLevel;
 /// </summary>
 internal static class HighLevelApiStage
 {
+    // Explicit order: typed release adapters consume names allocated by the
+    // ownership slot step. All other shared state belongs to this run.
+    private static readonly IHighLevelStep[] Steps =
+    [
+        new OwnershipSlotEmitter(),
+        new BorrowedByteEmitter(),
+        new TypedHandleEmitter()
+    ];
+
     public static void Append(PreparedBinding prepared, BindingRequest request, DiagnosticBag diagnostics, OutputPackage output, NativeApiContract? contract)
     {
         if (!request.EmitWrappers || diagnostics.HasErrors)
             return;
 
-        var model = prepared.Model;
-        var profile = prepared.Profile;
-        var helperNames = HighLevelNames.Collect(model, profile);
-        var releaseSlots = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        if (contract is not null && (contract.OwnedOutputs.Count != 0 || contract.OwnedReturns.Count != 0))
+        var context = new HighLevelContext(prepared, request, diagnostics, output, contract);
+        foreach (var step in Steps)
         {
-            var ownership = OwnershipSlotEmitter.Emit(model, request, profile, diagnostics, contract, helperNames, releaseSlots);
-            if (ownership is not null)
-                output.Add("ownership-slots.cvl", ownership);
-        }
+            if (diagnostics.HasErrors)
+                break;
 
-        if (contract is not null && contract.BorrowedReturns.Count != 0)
-        {
-            var borrowedBytes = BorrowedByteEmitter.Emit(model, request, profile, diagnostics, contract, helperNames);
-            if (borrowedBytes is not null)
-                output.Add("borrowed-bytes.cvl", borrowedBytes);
-        }
-
-        if (request.TypedHandles && !diagnostics.HasErrors)
-        {
-            var handles = TypedHandleEmitter.Emit(model, request, profile, diagnostics, helperNames, contract, releaseSlots);
-            if (handles is not null)
-                output.Add("typed-handles.cvl", handles);
+            step.Append(context);
         }
     }
 }

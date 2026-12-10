@@ -11,14 +11,25 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static class TypedHandleEmitter
+internal sealed class TypedHandleEmitter : IHighLevelStep
 {
+    public void Append(HighLevelContext context)
+    {
+        if (!context.Request.TypedHandles)
+            return;
+
+        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, context.Names, context.Contract, context.ReleaseSlots);
+        if (source is not null)
+            context.Output.Add("typed-handles.cvl", source);
+    }
+
+
     /// <summary>
     /// Emits nominal Cvolo address values and adapters only for simple
     /// scalar/opaque-pointer signatures. The original public wrappers and
     /// native imports remain unchanged; no struct crosses the C ABI.
     /// </summary>
-    public static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
+    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
     {
         var stringInputs = CStringInputAdapter.Read(request, model, profile, diagnostics);
         var adapters = TypedAdapterPlanner.Build(model, profile, diagnostics, contract, stringInputs);

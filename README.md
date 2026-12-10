@@ -62,13 +62,15 @@ flowchart TD
     Source["C headers / Khronos XML"] --> Frontend["BindingSourceRegistry / frontend"]
     Frontend --> Selection["NativeSymbolSelection (optional)"]
     Selection --> Profile["Resolve profile / enrich documentation"]
-    Profile --> Validation["ABI and model validation"]
+    Profile --> ModelStages["Registered model stages (optional)"]
+    ModelStages --> Validation["ABI and model validation"]
     Validation --> Contract["NativeApiContract.Validate (optional)"]
     Contract --> Prepare["CvoloPackageEmitter.Prepare: PreparedBinding"]
     Prepare --> Native["EmitNativePackage: ABI + thin wrappers"]
     Native --> HighLevel["HighLevelApiStage.Append (optional)"]
     Prepare --> HighLevel
-    HighLevel --> Write["OutputPackage.WriteTo (only without errors)"]
+    HighLevel --> OutputStages["Registered output stages (optional)"]
+    OutputStages --> Write["OutputPackage.WriteTo (only without errors)"]
 ```
 
 The `HighLevel` module contains independent components rather than a partial monolithic emitter:
@@ -89,7 +91,21 @@ flowchart TD
     Release --> Result["Optional generated files"]
 ```
 
-The diagrams show the existing sequential orchestration, not parallel execution or a plugin framework. Contract-driven slot and byte emission is conditional; typed adapters require `--typed-handles`. The string and release emitters write into the same typed-handles file because private handle fields have file-level visibility in the pinned SDK. The planner selects supported signatures without emitting text; the emitters own source generation. Shared name allocation preserves deterministic collision handling. The high-level stage is skipped on errors or with `--no-wrappers`. It does not change native imports, the inspection model or ABI layout. All files are collected into one output package before writing. These are semantic adapters, not yet a complete safe high-level library. The module remains in the Core assembly, with no new project dependencies.
+The diagrams show sequential orchestration, not parallel execution. High-level steps implement the internal `IHighLevelStep` interface and are registered in the explicit ordered list in `HighLevelApiStage`; each owns its applicability check. A fresh `HighLevelContext` carries names and release slots for each generation. The slot step must precede typed handles because typed releases consume its allocated names. Contract-driven slot and byte emission is conditional; typed adapters require `--typed-handles`. The string and release emitters write into the same typed-handles file because private handle fields have file-level visibility in the pinned SDK. The planner selects supported signatures without emitting text; the emitters own source generation. Shared name allocation preserves deterministic collision handling. The high-level stage is skipped on errors or with `--no-wrappers`. It does not change native imports, the inspection model or ABI layout. All files are collected into one output package before writing. These are semantic adapters, not yet a complete safe high-level library. The module remains in the Core assembly, with no new project dependencies.
+
+### Registering pipeline extensions
+
+Applications embedding Core can implement `IBindingModelStage` (after symbol selection/profile resolution, before documentation and ABI/layout validation) and `IBindingOutputStage` (after native and optional high-level emission, before writing). For example, with application-defined `MyModelStage` and `MyOutputStage`:
+
+```csharp
+var extensions = new BindingPipelineExtensions()
+    .WithModelStage(new MyModelStage())
+    .WithOutputStage(new MyOutputStage());
+
+var pipeline = new BindingPipeline(sources, profiles, new CvoloPackageEmitter(), extensions);
+```
+
+The original three-argument constructor remains valid. Registrations are immutable and run in registration order within each phase. Extensions are trusted in-process components, not dynamically loaded plugins. Model stages must preserve the selected symbol scope and consistent native ABI metadata; output stages receive the prepared model and resolved profile and append uniquely named files to the existing package. They must not mutate the emitted model or independently write files. Custom output stages also run during inspection when there are no errors, so they must not perform external side effects. Output stages run even when `--no-wrappers` is selected; the built-in high-level stage still respects that option. An error prevents later extension steps and package writing. Required validation and output ownership checks remain part of the fixed pipeline. No DI container, reflection discovery or general-purpose dependency graph is required.
 
 ## Generated output
 

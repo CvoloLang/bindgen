@@ -16,6 +16,19 @@ public sealed class BindingPipeline(
     BindingProfileRegistry profiles,
     CvoloPackageEmitter emitter)
 {
+    private readonly BindingPipelineExtensions _extensions = new();
+
+    /// <summary>
+    /// Registers additional stages without replacing required ABI validation,
+    /// native emission or package writing. Registrations are immutable.
+    /// </summary>
+    public BindingPipeline(BindingSourceRegistry sources, BindingProfileRegistry profiles, CvoloPackageEmitter emitter, BindingPipelineExtensions extensions)
+        : this(sources, profiles, emitter)
+    {
+        ArgumentNullException.ThrowIfNull(extensions);
+        _extensions = extensions;
+    }
+
     public async Task<BindingResult> RunAsync(BindingRequest request, bool writeOutput = true, CancellationToken cancellationToken = default)
     {
         var diagnostics = new DiagnosticBag();
@@ -61,6 +74,15 @@ public sealed class BindingPipeline(
             var namespacePrefix = request.Namespace.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
             var effectivePrefix = request.StripPrefix ?? namespacePrefix;
             var profile = profiles.Resolve(api, model.SourceKind, effectivePrefix);
+            foreach (var stage in _extensions.ModelStages)
+            {
+                if (diagnostics.HasErrors)
+                    break;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                model = stage.Transform(model, request, profile, diagnostics);
+            }
+
             if (request.PreviewLayout && model.Metadata.ContainsKey("layout.preview"))
             {
                 if (profile.TypeMapper is CAbiTypeMapper cMapper)
@@ -93,6 +115,15 @@ public sealed class BindingPipeline(
             var prepared = CvoloPackageEmitter.Prepare(model, request, profile);
             var output = emitter.EmitNativePackage(prepared, request, diagnostics);
             HighLevelApiStage.Append(prepared, request, diagnostics, output, contract);
+
+            foreach (var stage in _extensions.OutputStages)
+            {
+                if (diagnostics.HasErrors)
+                    break;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                stage.Append(prepared.Model, request, prepared.Profile, diagnostics, output);
+            }
 
             if (writeOutput && !diagnostics.HasErrors)
                 output.WriteTo(request.OutputDirectory);

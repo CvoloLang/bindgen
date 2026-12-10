@@ -9,14 +9,26 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static class BorrowedByteEmitter
+internal sealed class BorrowedByteEmitter : IHighLevelStep
 {
+    public void Append(HighLevelContext context)
+    {
+        var contract = context.Contract;
+        if (contract is null || contract.BorrowedReturns.Count == 0)
+            return;
+
+        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, contract, context.Names);
+        if (source is not null)
+            context.Output.Add("borrowed-bytes.cvl", source);
+    }
+
+
     /// <summary>
     /// Emits one explicit-length byte copy helper when the validated contract
     /// exposes a borrowed byte-sized pointer. Neither C pointer qualifiers
     /// nor ownership metadata establish encoding, extent or null termination.
     /// </summary>
-    public static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
+    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
     {
         var hasByteReturn = false;
         foreach (var function in model.Functions)

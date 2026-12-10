@@ -10,14 +10,26 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static class OwnershipSlotEmitter
+internal sealed class OwnershipSlotEmitter : IHighLevelStep
 {
+    public void Append(HighLevelContext context)
+    {
+        var contract = context.Contract;
+        if (contract is null || (contract.OwnedOutputs.Count == 0 && contract.OwnedReturns.Count == 0))
+            return;
+
+        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, contract, context.Names, context.ReleaseSlots);
+        if (source is not null)
+            context.Output.Add("ownership-slots.cvl", source);
+    }
+
+
     /// <summary>
     /// Emits explicitly unsafe slot release helpers for the initial opaque
     /// pointer ABI subset with void or int-status releases. Clearing one caller-owned slot
     /// does not invalidate copies, children or borrowed pointers.
     /// </summary>
-    public static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names, Dictionary<string, string> releaseSlots)
+    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names, Dictionary<string, string> releaseSlots)
     {
         var writer = Header(request, "Optional owned resource slot release helpers.");
         writer.Line($"namespace {request.Namespace};");
