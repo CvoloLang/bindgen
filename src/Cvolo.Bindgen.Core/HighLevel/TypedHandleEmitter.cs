@@ -11,64 +11,17 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static partial class HighLevelApiStage
+internal static class TypedHandleEmitter
 {
     /// <summary>
     /// Emits nominal Cvolo address values and adapters only for simple
     /// scalar/opaque-pointer signatures. The original public wrappers and
     /// native imports remain unchanged; no struct crosses the C ABI.
     /// </summary>
-    private static string? EmitTypedHandles(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
+    public static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
     {
-        var stringInputs = ReadCStringInputs(request, model, profile, diagnostics);
-        var adapters = new List<(FunctionDeclaration Function, BindingDeclaration? Result, BindingDeclaration?[] Parameters, int? OutputIndex)>();
-        foreach (var function in DistinctByName(model.Functions))
-        {
-            if (!function.HasPrototype || function.IsVariadic || function.CallingConvention != CallingConvention.C)
-                continue;
-
-            stringInputs.TryGetValue(function.NativeName, out var stringParameters);
-            var result = GetOpaqueHandle(function.ReturnType, model);
-            var parameters = function.Parameters.Select(parameter => GetOpaqueHandle(parameter.Type, model)).ToArray();
-            int? outputIndex = null;
-            if (contract is not null && contract.OwnedOutputs.TryGetValue(function.NativeName, out var output))
-            {
-                // Only an explicitly declared write-only acquisition slot can
-                // be replaced by local zero-initialized storage. Ordinary T**
-                // parameters may be in/out or arrays and must remain raw.
-                if (function.ReturnType is not PrimitiveType { Kind: PrimitiveKind.Int } ||
-                    function.Parameters[output.Parameter].Type is not PointerType { IsConst: false } slot ||
-                    GetOpaqueHandle(slot.ElementType, model) is not { } outputHandle ||
-                    profile.TypeMapper.Map(slot, model, TypeUsage.Parameter, diagnostics).Text != "nint*")
-                    continue;
-
-                outputIndex = output.Parameter;
-                result = outputHandle;
-            }
-
-            if (result is null && parameters.All(parameter => parameter is null) && stringParameters is null)
-                continue;
-
-            if (outputIndex is null && !SupportsHandleAdapterPosition(function.ReturnType, result, model, profile, TypeUsage.Return, diagnostics))
-                continue;
-
-            if (function.Parameters.Where((parameter, index) => index != outputIndex &&
-                !SupportsHandleAdapterPosition(parameter.Type, parameters[index], model, profile, TypeUsage.Parameter, diagnostics) &&
-                !(outputIndex is not null && IsPrimitivePointerArgument(parameter.Type)) &&
-                !(stringParameters?.Contains(index) ?? false)).Any())
-                continue;
-
-            adapters.Add((function, result, parameters, outputIndex));
-        }
-
-        foreach (var (functionName, indices) in stringInputs)
-        {
-            var adapter = adapters.SingleOrDefault(adapter => adapter.Function.NativeName == functionName);
-            if (adapter.Function is null || adapter.Function.Parameters.Where((parameter, index) =>
-                index != adapter.OutputIndex && !indices.Contains(index) &&
-                adapter.Parameters[index] is null && parameter.Type is not PrimitiveType).Any())
-                throw new InvalidDataException($"C string input '{functionName}' requires a supported adapter without additional raw pointer arguments.");
-        }
+        var stringInputs = CStringInputAdapter.Read(request, model, profile, diagnostics);
+        var adapters = TypedAdapterPlanner.Build(model, profile, diagnostics, contract, stringInputs);
 
         if (adapters.Count == 0)
             return null;
@@ -190,63 +143,12 @@ internal static partial class HighLevelApiStage
             writer.Line();
 
             if (stringInputs.TryGetValue(function.NativeName, out var stringParameters))
-                EmitCStringAdapter(writer, request, profile, names, function, name, returnType, declarations, outputIndex, stringParameters);
+                CStringInputAdapter.Emit(writer, request, profile, names, function, name, returnType, declarations, outputIndex, stringParameters);
         }
 
         if (contract is not null)
-            EmitTypedRelease(writer, model, request, profile, names, handles, contract, releaseSlots);
+            TypedReleaseEmitter.Emit(writer, model, request, profile, names, handles, contract, releaseSlots);
 
         return writer.ToString();
-    }
-
-    /// <summary>
-    /// Recognizes only direct pointers to declared incomplete C records.
-    /// A void pointer, unknown system type or pointer-to-pointer cannot
-    /// establish nominal identity. Pointee aliases resolve to their tag.
-    /// </summary>
-    private static BindingDeclaration? GetOpaqueHandle(BindingType type, BindingModel model)
-    {
-        if (type is not PointerType { ElementType: NamedType named })
-            return null;
-
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        while (visited.Add(named.Name))
-        {
-            if (model.Find<StructDeclaration>(named.Name) is { } record)
-                return record.IsOpaque ? record : null;
-
-            if (model.Find<UnionDeclaration>(named.Name) is { } union)
-                return union.IsOpaque ? union : null;
-
-            if (model.Find<EnumDeclaration>(named.Name) is not null ||
-                model.Find<AliasDeclaration>(named.Name)?.TargetType is not NamedType target)
-                return null;
-
-            named = target;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Allows unchanged primitive pointers and primitive pointer slots in
-    /// owned-output adapters (for example SQL text and a tail pointer).
-    /// Additional opaque output slots, callbacks and aggregates stay raw.
-    /// </summary>
-    private static bool IsPrimitivePointerArgument(BindingType type)
-    {
-        return type is PointerType { ElementType: PrimitiveType or PointerType { ElementType: PrimitiveType } };
-    }
-
-    /// <summary>
-    /// Restricts adapters to ABI positions already emitted as void pointers
-    /// or primitive values. Nested pointers and callbacks stay on the raw API.
-    /// </summary>
-    private static bool SupportsHandleAdapterPosition(BindingType type, BindingDeclaration? handle, BindingModel model, BindingProfile profile, TypeUsage usage, DiagnosticBag diagnostics)
-    {
-        if (handle is not null)
-            return profile.TypeMapper.Map(type, model, usage, diagnostics).Text == "void*";
-
-        return type is PrimitiveType;
     }
 }

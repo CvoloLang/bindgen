@@ -10,14 +10,14 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static partial class HighLevelApiStage
+internal static class OwnershipSlotEmitter
 {
     /// <summary>
     /// Emits explicitly unsafe slot release helpers for the initial opaque
     /// pointer ABI subset with void or int-status releases. Clearing one caller-owned slot
     /// does not invalidate copies, children or borrowed pointers.
     /// </summary>
-    private static string? EmitOwnershipSlots(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names, Dictionary<string, string> releaseSlots)
+    public static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names, Dictionary<string, string> releaseSlots)
     {
         var writer = Header(request, "Optional owned resource slot release helpers.");
         writer.Line($"namespace {request.Namespace};");
@@ -110,34 +110,5 @@ internal static partial class HighLevelApiStage
         }
 
         return emitted ? writer.ToString() : null;
-    }
-
-    /// <summary>
-    /// Reserves existing declaration and target metadata names before
-    /// allocating optional resource helper identifiers.
-    /// </summary>
-    private static HashSet<string> CollectResourceHelperNames(BindingModel model, BindingProfile profile)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "TargetVersionMajor", "TargetVersionMinor", "NativePointerSize", "NativeLongSize"
-        };
-
-        foreach (var function in model.Functions)
-        {
-            names.Add(profile.Naming.Function(function));
-        }
-
-        foreach (var constant in model.Constants)
-        {
-            names.Add(profile.Naming.Constant(constant));
-        }
-
-        foreach (var declaration in NativeTypeEmissionOrder.CollectDeclarations(model))
-        {
-            names.Add(declaration is CallbackDeclaration callback ? profile.Naming.Callback(callback) : profile.Naming.Type(declaration));
-        }
-
-        return names;
     }
 }

@@ -7,7 +7,7 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static partial class HighLevelApiStage
+internal static class TypedReleaseEmitter
 {
     /// <summary>
     /// Adapts existing slot releases to mutable nominal handle references.
@@ -15,7 +15,7 @@ internal static partial class HighLevelApiStage
     /// rather than interpreting release status again. Only the supplied handle
     /// is updated; other copies and dependent resources remain caller-managed.
     /// </summary>
-    private static void EmitTypedRelease(CvoloCodeWriter writer, BindingModel model, BindingRequest request, BindingProfile profile, HashSet<string> names,
+    public static void Emit(CvoloCodeWriter writer, BindingModel model, BindingRequest request, BindingProfile profile, HashSet<string> names,
         IReadOnlyDictionary<BindingDeclaration, string> handles, NativeApiContract contract, IReadOnlyDictionary<string, string> releaseSlots)
     {
         foreach (var (acquire, slotName) in releaseSlots.OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -23,7 +23,7 @@ internal static partial class HighLevelApiStage
             var hasStatus = contract.OwnedOutputs.TryGetValue(acquire, out var output);
             var releaseName = hasStatus ? output!.Release : contract.OwnedReturns[acquire];
             var release = model.Find<FunctionDeclaration>(releaseName)!;
-            var declaration = GetOpaqueHandle(release.Parameters[0].Type, model);
+            var declaration = OpaqueHandleResolver.Resolve(release.Parameters[0].Type, model);
             if (declaration is null || !handles.TryGetValue(declaration, out var handleType))
                 continue;
 

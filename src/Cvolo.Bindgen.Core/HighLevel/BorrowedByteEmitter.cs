@@ -9,14 +9,14 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static partial class HighLevelApiStage
+internal static class BorrowedByteEmitter
 {
     /// <summary>
     /// Emits one explicit-length byte copy helper when the validated contract
     /// exposes a borrowed byte-sized pointer. Neither C pointer qualifiers
     /// nor ownership metadata establish encoding, extent or null termination.
     /// </summary>
-    private static string? EmitBorrowedBytes(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
+    public static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
     {
         var hasByteReturn = false;
         foreach (var function in model.Functions)

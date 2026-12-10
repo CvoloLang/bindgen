@@ -2555,6 +2555,23 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task CStringAdaptersWithoutHandlesAreDeterministic()
+    {
+        const string symbols = "text_length;text_compare";
+        var first = await GenerateAsync("Functions", "typed_handles.h", symbols: symbols, typedHandles: true, cStringInputs: "text_length:0;text_compare:0;text_compare:1");
+        var second = await GenerateAsync("Functions", "typed_handles.h", symbols: symbols, typedHandles: true, cStringInputs: "text_compare:1;text_length:0;text_compare:0");
+        AssertSuccessful(first);
+        AssertSuccessful(second);
+
+        var source = first.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+        Assert.Equal(source, second.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content);
+        Assert.Contains("public unsafe int TextLengthTypedString(string value)", source);
+        Assert.Contains("public unsafe int TextCompareTypedString(string left, string right)", source);
+        Assert.DoesNotContain("public struct ", source);
+        Assert.DoesNotContain(first.Output.Files, file => file.RelativePath is "ownership-slots.cvl" or "borrowed-bytes.cvl");
+    }
+
+    [Fact]
     public async Task CStringInputsRequireTypedHandles()
     {
         var result = await GenerateAsync("Functions", "typed_handles.h", cStringInputs: "text_length:0");

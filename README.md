@@ -55,7 +55,41 @@ Use `--target` to specify a Clang target triple, `--clang-args` for semicolon-se
 
 ## Generation pipeline
 
-The native frontend and ABI validation produce a normalized `BindingModel`. The shared emission preparation lowers inline callbacks and allocates collision-safe names once. `CvoloPackageEmitter` emits the native package and ordinary thin forwarding wrappers. The independent `HighLevelApiStage` in `Cvolo.Bindgen.Core/HighLevel` then appends optional resource-slot helpers, borrowed byte copies and typed handle adapters using the same prepared model and naming policy. The stage is skipped on errors or with `--no-wrappers`; it does not alter native imports, the inspection model, or ABI layout. The pipeline writes the combined package once. These semantic adapters are not yet a complete safe high-level library, and the stage currently lives in the Core assembly rather than a separate project.
+`BindingPipeline.RunAsync` is the top-level orchestrator. The source registry selects Clang or Khronos, the pipeline selects symbols and validates the native model and semantic contract, and the emission preparation lowers callbacks and resolves collision-safe names once. The native emitter and high-level stage use the same `PreparedBinding`.
+
+```mermaid
+flowchart TD
+    Source["C headers / Khronos XML"] --> Frontend["BindingSourceRegistry / frontend"]
+    Frontend --> Selection["NativeSymbolSelection (optional)"]
+    Selection --> Profile["Resolve profile / enrich documentation"]
+    Profile --> Validation["ABI and model validation"]
+    Validation --> Contract["NativeApiContract.Validate (optional)"]
+    Contract --> Prepare["CvoloPackageEmitter.Prepare: PreparedBinding"]
+    Prepare --> Native["EmitNativePackage: ABI + thin wrappers"]
+    Native --> HighLevel["HighLevelApiStage.Append (optional)"]
+    Prepare --> HighLevel
+    HighLevel --> Write["OutputPackage.WriteTo (only without errors)"]
+```
+
+The `HighLevel` module contains independent components rather than a partial monolithic emitter:
+
+```mermaid
+flowchart TD
+    Stage["HighLevelApiStage"] --> Names["HighLevelNames: shared name reservations"]
+    Names --> Slots["OwnershipSlotEmitter"]
+    Slots --> Bytes["BorrowedByteEmitter"]
+    Bytes --> Typed["TypedHandleEmitter"]
+    Typed --> Read["CStringInputAdapter.Read"]
+    Read --> Planner["TypedAdapterPlanner.Build"]
+    Planner --> Resolve["OpaqueHandleResolver"]
+    Planner --> Emit["Emit typed signatures / handle types"]
+    Emit --> Strings["CStringInputAdapter.Emit (per selected function)"]
+    Strings --> Release["TypedReleaseEmitter"]
+    Slots -. "allocated release names" .-> Release
+    Release --> Result["Optional generated files"]
+```
+
+The diagrams show the existing sequential orchestration, not parallel execution or a plugin framework. Contract-driven slot and byte emission is conditional; typed adapters require `--typed-handles`. The string and release emitters write into the same typed-handles file because private handle fields have file-level visibility in the pinned SDK. The planner selects supported signatures without emitting text; the emitters own source generation. Shared name allocation preserves deterministic collision handling. The high-level stage is skipped on errors or with `--no-wrappers`. It does not change native imports, the inspection model or ABI layout. All files are collected into one output package before writing. These are semantic adapters, not yet a complete safe high-level library. The module remains in the Core assembly, with no new project dependencies.
 
 ## Generated output
 
@@ -295,3 +329,5 @@ This is an explicit declaration of native semantics, not inference or runtime va
 ### Compiler slice input probe
 
 The independent `compiler-slice-input` interoperability case tests a handwritten candidate for a read-only C buffer adapter: `ref byte[]` is borrowed rather than passed by value, `Length` supplies the native signed int count, and `&values[0]` supplies a byte pointer only when nonempty. The native fixture verifies the exact count and bytes (including embedded NUL and 255), accepts only null for empty, and does not retain the address. The Cvolo caller reuses the allocation across calls and mutates it afterwards. This is a compiler capability gate, not generated slice support or a proof of all lifetime rules. The pinned compiler's own heap array tests distinguish ownership transfer on by-value calls; automatically generating that calling pattern would not preserve the caller's buffer. Slice adapters remain disabled until the borrowed lowering is verified. Any future pointer/count adaptation must explicitly declare the parameter pairing, length unit, empty-buffer policy and call-scoped lifetime; a C pointer's const qualification is not sufficient.
+
+The first `compiler-slice-input` run failed with CVL1078 at `NativeBytes(&values[0], length)` (the pinned SDK reported argument types `(int, int)` instead of `(byte*, int)`). The probe remains enabled and failing until this compiler behavior is resolved; no internal slice-layout casts are introduced into generated code.

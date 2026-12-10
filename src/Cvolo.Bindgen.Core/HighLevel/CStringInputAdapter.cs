@@ -11,14 +11,14 @@ using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
 namespace Cvolo.Bindgen.Core.HighLevel;
 
-internal static partial class HighLevelApiStage
+internal static class CStringInputAdapter
 {
     /// <summary>
     /// Resolves explicitly selected, call-scoped string arguments against the
     /// native model. Const qualification is necessary but is not proof of
     /// encoding, termination or lifetime; those are caller-declared semantics.
     /// </summary>
-    private static Dictionary<string, HashSet<int>> ReadCStringInputs(BindingRequest request, BindingModel model, BindingProfile profile, DiagnosticBag diagnostics)
+    public static Dictionary<string, HashSet<int>> Read(BindingRequest request, BindingModel model, BindingProfile profile, DiagnosticBag diagnostics)
     {
         var inputs = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         if (request.CStringInputs is null)
@@ -53,7 +53,7 @@ internal static partial class HighLevelApiStage
     /// Adds an unsafe string convenience adapter over the already emitted
     /// typed function. No raw ABI signature or ownership policy is changed.
     /// </summary>
-    private static void EmitCStringAdapter(CvoloCodeWriter writer, BindingRequest request, BindingProfile profile, HashSet<string> names,
+    public static void Emit(CvoloCodeWriter writer, BindingRequest request, BindingProfile profile, HashSet<string> names,
         FunctionDeclaration function, string typedName, string returnType, IReadOnlyList<string> typedDeclarations, int? outputIndex, HashSet<int> stringParameters)
     {
         var name = UniqueTypeName(typedName + "String", "Function", names);
