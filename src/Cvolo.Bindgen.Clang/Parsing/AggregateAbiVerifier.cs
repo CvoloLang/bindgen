@@ -43,7 +43,7 @@ internal static class AggregateAbiVerifier
             foreach (var record in records)
             {
                 if (!recordSpellings.TryGetValue(record.NativeName, out var spelling) ||
-                    !TryBuildLayoutChecks(record, spelling, model, checks))
+                    !TryBuildLayoutChecks(record, spelling, model, recordSpellings, checks))
                 {
                     supported = false;
                     break;
@@ -64,7 +64,7 @@ internal static class AggregateAbiVerifier
                 continue;
 
             var checks = new List<string>();
-            if (!TryBuildLayoutChecks(record, spelling, model, checks, forCall: false))
+            if (!TryBuildLayoutChecks(record, spelling, model, recordSpellings, checks, forCall: false))
                 continue;
 
             checks.Add($"__builtin_types_compatible_p(__typeof__({global.NativeName}), {spelling})");
@@ -174,75 +174,114 @@ internal static class AggregateAbiVerifier
     }
 
     /// <summary>
-    /// Computes the natural Cvolo layout for flat integer-class fields and asks
-    /// Clang to verify every field offset, field size, aggregate size and
-    /// alignment. The compiler's unimplemented split-register class (9..16
-    /// bytes) is excluded for function calls only; globals are storage,
-    /// not argument transport. Non-natural layouts are always excluded.
+    /// Checks natural storage recursively before classifying the actual
+    /// argument or result. An embedded record does not cross the call
+    /// boundary separately. Global storage keeps the flat integer policy.
     /// </summary>
-    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, BindingModel model, List<string> checks, bool forCall = true)
+    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, BindingModel model, IReadOnlyDictionary<string, string> recordSpellings, List<string> checks, bool forCall = true)
     {
-        if (record.IsOpaque || record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null ||
-            record.PreviewLayout is { Pack: not null } or { Align: not null } or { Size: not null } or { IsExplicit: true } ||
-            record.Fields.Any(field => field.HasLayoutAttributes) ||
-            record.Fields.Count == 0)
+        var active = new HashSet<string>(StringComparer.Ordinal);
+        var measured = new Dictionary<string, (long Size, int Alignment)>(StringComparer.Ordinal);
+        var layout = CheckRecord(record, spelling);
+        if (layout is not { } value)
             return false;
 
-        long offset = 0;
-        var alignment = 1;
+        return !forCall || value.Size is 1 or 2 or 4 or 8 || value.Size > 16;
 
-        foreach (var field in record.Fields)
+        // Check each nested record once per root and reject cycles by value.
+        // Pointer targets are never visited as embedded storage.
+        (long Size, int Alignment)? CheckRecord(StructDeclaration current, string nativeSpelling)
         {
-            if (field.IsBitField || field.BitWidth is not null)
-                return false;
+            if (measured.TryGetValue(current.NativeName, out var cached))
+                return cached;
 
-            // Only call transport is expanded here; foreign global admission
-            // retains its existing qualifier and field-shape policy.
-            var type = forCall ? ResolveFieldAlias(field.Type, model) : field.Type;
-            var size = type switch
+            if (current.IsOpaque || current.IsPacked || current.HasPragmaPacking || current.ExplicitAlignment is not null ||
+                current.PreviewLayout is { Pack: not null } or { Align: not null } or { Size: not null } or { IsExplicit: true } ||
+                current.Fields.Count == 0 || current.Fields.Any(field => field.HasLayoutAttributes || field.IsAnonymous) ||
+                !active.Add(current.NativeName))
+                return null;
+
+            try
             {
-                PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1,
-                PrimitiveType { Kind: PrimitiveKind.Short or PrimitiveKind.UShort } => 2,
-                PrimitiveType { Kind: PrimitiveKind.Int or PrimitiveKind.UInt } => 4,
-                PrimitiveType { Kind: PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong } => 8,
-                PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8,
-                _ => 0
-            };
+                long offset = 0;
+                var alignment = 1;
+                foreach (var field in current.Fields)
+                {
+                    if (field.IsBitField || field.BitWidth is not null)
+                        return null;
 
-            if (size == 0)
-                return false;
+                    var type = forCall ? ResolveFieldAlias(field.Type, model) : field.Type;
+                    var size = type switch
+                    {
+                        PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1L,
+                        PrimitiveType { Kind: PrimitiveKind.Short or PrimitiveKind.UShort } => 2L,
+                        PrimitiveType { Kind: PrimitiveKind.Int or PrimitiveKind.UInt } => 4L,
+                        PrimitiveType { Kind: PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong } => 8L,
+                        PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8L,
+                        _ => 0L
+                    };
+                    var fieldAlignment = (int)size;
+                    var access = $"(({nativeSpelling}*)0)->{field.Name}";
+                    if (forCall && type is NamedType named &&
+                        model.Find<StructDeclaration>(named.Name) is { } child)
+                    {
+                        if (!recordSpellings.TryGetValue(child.NativeName, out var childSpelling) ||
+                            CheckRecord(child, childSpelling) is not { } childLayout)
+                            return null;
 
-            offset = AlignUp(offset, size);
-            checks.Add($"__builtin_offsetof({spelling}, {field.Name}) == {offset}");
-            checks.Add($"sizeof((({spelling}*)0)->{field.Name}) == {size}");
-            if (type is PointerType)
-                checks.Add($"_Alignof(__typeof__((({spelling}*)0)->{field.Name})) == {size}");
+                        size = childLayout.Size;
+                        fieldAlignment = childLayout.Alignment;
+                        checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {childSpelling})");
+                    }
 
-            offset += size;
-            alignment = Math.Max(alignment, size);
+                    if (size <= 0)
+                        return null;
+
+                    offset = AlignUp(offset, fieldAlignment);
+                    checks.Add($"__builtin_offsetof({nativeSpelling}, {field.Name}) == {offset}");
+                    checks.Add($"sizeof({access}) == {size}");
+                    if (type is PointerType or NamedType)
+                        checks.Add($"_Alignof(__typeof__({access})) == {fieldAlignment}");
+
+                    offset += size;
+                    alignment = Math.Max(alignment, fieldAlignment);
+                    // The compiler's aggregate layout uses int sizes.
+                    if (offset > int.MaxValue)
+                        return null;
+                }
+
+                var totalSize = AlignUp(offset, alignment);
+                if (totalSize > int.MaxValue)
+                    return null;
+
+                checks.Add($"sizeof({nativeSpelling}) == {totalSize}");
+                checks.Add($"_Alignof({nativeSpelling}) == {alignment}");
+                var result = (totalSize, alignment);
+                measured.Add(current.NativeName, result);
+                return result;
+            }
+            finally
+            {
+                active.Remove(current.NativeName);
+            }
         }
-
-        var totalSize = AlignUp(offset, alignment);
-        if (forCall && totalSize is not (1 or 2 or 4 or 8) && totalSize <= 16)
-            return false;
-
-        checks.Add($"sizeof({spelling}) == {totalSize}");
-        checks.Add($"_Alignof({spelling}) == {alignment}");
-        return true;
     }
 
     /// <summary>
     /// Resolves ordinary declared typedef chains for integer-class fields.
-    /// Records, enums, callback types and unresolved external aliases are
-    /// excluded. The original field spelling is retained for source emission.
+    /// Retains declared struct types for recursive storage checking. Unions,
+    /// enums, callbacks and unresolved external aliases remain excluded.
+    /// Original field spelling is retained for source emission.
     /// </summary>
     private static BindingType? ResolveFieldAlias(BindingType type, BindingModel model)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
         while (type is NamedType named)
         {
+            if (model.Find<StructDeclaration>(named.Name) is not null)
+                return type;
+
             if (!visited.Add(named.Name) ||
-                model.Find<StructDeclaration>(named.Name) is not null ||
                 model.Find<UnionDeclaration>(named.Name) is not null ||
                 model.Find<EnumDeclaration>(named.Name) is not null ||
                 model.Find<CallbackDeclaration>(named.Name) is not null ||

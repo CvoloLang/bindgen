@@ -132,3 +132,19 @@ fixture_pointer_large fixture_update_pointer_large(fixture_pointer_large value, 
 
     return value;
 }
+
+fixture_nested_small fixture_bump_nested_small(fixture_nested_small value)
+{
+    value.pair.a -= 2;
+    value.pair.b += 3;
+    return value;
+}
+
+fixture_nested_large fixture_bump_nested_large(fixture_nested_large value)
+{
+    value.inner.a += 1;
+    value.inner.b += 2;
+    value.inner.c += 3;
+    value.total += 4294967297LL;
+    return value;
+}

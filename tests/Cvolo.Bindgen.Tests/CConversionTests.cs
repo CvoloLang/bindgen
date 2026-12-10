@@ -2788,6 +2788,59 @@ public sealed class CConversionTests
         }
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task VerifiesNestedStructStorageBeforeClassifyingNativeCalls(string target, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_nested.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+
+        foreach (var name in new[] { "bump_nested_small", "bump_nested_large", "bump_nested_deep", "bump_nested_pointer" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "bump_inner_twelve", "bump_nested_split", "bump_nested_float", "bump_nested_packed", "bump_nested_union", "bump_nested_array" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.False(model.Metadata.ContainsKey("abi.global.verified.nested_global"));
+        Assert.Null(model.Find<GlobalDeclaration>("nested_global"));
+
+        if (verified)
+        {
+            var native = GetOutput(result, "Native");
+            Assert.Contains("NestedSmall BumpNestedSmall(NestedSmall value);", native);
+            Assert.Contains("NestedLarge BumpNestedLarge(NestedLarge value);", native);
+            Assert.Contains("NestedDeep BumpNestedDeep(NestedDeep value);", native);
+            var types = GetOutput(result, "Types");
+            Assert.Contains("InnerAlias First;", types);
+            Assert.Contains("InnerAlias Second;", types);
+            Assert.Contains("InnerTwelve Inner;", types);
+            Assert.Contains("NestedLarge Value;", types);
+        }
+    }
+
+    [Fact]
+    public async Task NestedAggregateCallsPassStrictValidation()
+    {
+        var result = await GenerateAsync("Records", "aggregate_nested.h",
+            symbols: "bump_nested_small;bump_nested_large;bump_nested_deep;bump_nested_pointer");
+        AssertSuccessful(result);
+        foreach (var name in new[] { "bump_nested_small", "bump_nested_large", "bump_nested_deep", "bump_nested_pointer" })
+        {
+            Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
+        }
+    }
+
     [Fact]
     public async Task DataPointerAggregateCallsPassStrictValidation()
     {

@@ -87,4 +87,18 @@ typedef struct
 fixture_pointer_box fixture_replace_pointer(fixture_pointer_box value, int* replacement);
 fixture_pointer_large fixture_update_pointer_large(fixture_pointer_large value, int* replacement);
 
+typedef struct
+{
+    fixture_pair pair;
+} fixture_nested_small;
+
+typedef struct
+{
+    struct fixture_state inner;
+    long long total;
+} fixture_nested_large;
+
+fixture_nested_small fixture_bump_nested_small(fixture_nested_small value);
+fixture_nested_large fixture_bump_nested_large(fixture_nested_large value);
+
 #endif
