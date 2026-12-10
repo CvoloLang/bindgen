@@ -700,6 +700,99 @@ public sealed class CConversionTests
             diagnostic.Message.Contains("'included_aligned_array'"));
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    [InlineData("i686-unknown-linux-gnu")]
+    public async Task ResolvesIncludedCallbackArraysWithInlineStorage(string target)
+    {
+        const string symbols = "use_storage;consume_entries;consume_matrix;consume_table;consume_inline_table";
+        var result = await GenerateAsync("Functions", "included_callback_arrays.h", target, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.Single(model.Callbacks);
+        Assert.NotNull(model.Find<CallbackDeclaration>("external_entry"));
+        Assert.Equal(new NamedType("external_entry"), model.Find<AliasDeclaration>("external_entry_alias")!.TargetType);
+
+        var entries = new ArrayType(new NamedType("external_entry_alias"), 3);
+        Assert.Equal(entries, model.Find<AliasDeclaration>("external_entries")!.TargetType);
+        Assert.Equal(new ArrayType(entries, 2), model.Find<AliasDeclaration>("external_matrix")!.TargetType);
+        var slots = Assert.IsType<ArrayType>(model.Find<AliasDeclaration>("external_slots")!.TargetType);
+        Assert.Equal(4L, slots.Length);
+        Assert.IsType<FunctionPointerType>(Assert.IsType<PointerType>(slots.ElementType).ElementType);
+
+        var inline = Assert.IsType<ArrayType>(model.Find<AliasDeclaration>("external_inline_entries")!.TargetType);
+        Assert.Equal(2L, inline.Length);
+        var callback = Assert.IsType<FunctionPointerType>(inline.ElementType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), callback.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Int), Assert.Single(callback.Parameters).Type);
+
+        Assert.Equal(new PointerType(new NamedType("external_entries")), model.Find<AliasDeclaration>("external_table")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("external_inline_entries")), model.Find<AliasDeclaration>("external_inline_table")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("external_entry_alias")),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_entries")!.Parameters).Type);
+        Assert.Equal(new PointerType(new NamedType("external_entries")),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_matrix")!.Parameters).Type);
+        Assert.False(model.Find<StructDeclaration>("callback_storage")!.IsOpaque);
+        Assert.Null(model.Find<AliasDeclaration>("unused_entries"));
+        Assert.Null(model.Find<CallbackDeclaration>("unused_entry"));
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate int ExternalEntry(int arg0);", types);
+        Assert.Contains("alias ExternalEntryAlias = ExternalEntry;", types);
+        Assert.Contains("alias ExternalEntries = ExternalEntryAlias[3];", types);
+        Assert.Contains("alias ExternalMatrix = ExternalEntryAlias[3][2];", types);
+        Assert.Contains("alias ExternalSlots = nint*[4];", types);
+        Assert.Contains("delegate int ExternalInlineEntriesProc(int arg0);", types);
+        Assert.Contains("alias ExternalInlineEntries = ExternalInlineEntriesProc[2];", types);
+        Assert.Contains("alias ExternalTable = ExternalEntries*;", types);
+        Assert.Contains("alias ExternalInlineTable = ExternalInlineEntries*;", types);
+        Assert.Contains("ExternalEntries Entries;", types);
+        Assert.Contains("ExternalMatrix Matrix;", types);
+        Assert.Contains("ExternalSlots Slots;", types);
+        Assert.Contains("ExternalInlineEntries InlineEntries;", types);
+        Assert.DoesNotContain("fn*(", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ConsumeEntries(nint* value)", native);
+        Assert.Contains("ConsumeMatrix(ExternalEntries* value)", native);
+        Assert.Contains("ConsumeTable(ExternalTable value)", native);
+        Assert.Contains("ConsumeInlineTable(ExternalInlineTable value)", native);
+    }
+
+    [Theory]
+    [InlineData("use_bad", "bad_entry")]
+    [InlineData("use_bad_inline", "bad_inline_entries")]
+    [InlineData("use_legacy", "legacy_entries")]
+    public async Task RejectsInvalidIncludedCallbackArrayElements(string symbol, string declaration)
+    {
+        var result = await GenerateAsync("Functions", "included_callback_arrays.h", symbols: symbol);
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{declaration}'"));
+    }
+
+    [Fact]
+    public async Task PartialSelectionOmitsInvalidIncludedCallbackArrayDependencies()
+    {
+        var result = await GenerateAsync("Functions", "included_callback_arrays.h", allowPartial: true,
+            symbols: "use_bad;use_bad_inline;use_legacy;independent");
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        foreach (var name in new[] { "bad_entry", "bad_entries", "bad_inline_entries", "legacy_entries", "bad_storage", "bad_inline_storage", "legacy_storage" })
+        {
+            Assert.DoesNotContain(result.Model.Declarations, declaration => declaration.NativeName == name);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        var function = Assert.Single(result.Model.Functions);
+        Assert.Equal("independent", function.NativeName);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.MissingSymbol);
+    }
+
     [Fact]
     public async Task PreservesPointerTypedefNamesAndSafety()
     {

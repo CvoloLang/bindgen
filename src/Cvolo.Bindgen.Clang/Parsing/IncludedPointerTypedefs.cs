@@ -45,6 +45,7 @@ internal static class IncludedPointerTypedefs
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var imported = new List<BindingDeclaration>();
         var callbacks = new HashSet<string>(StringComparer.Ordinal);
+        var arrays = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in model.Declarations)
         {
             foreach (var type in GetTypes(declaration))
@@ -74,20 +75,24 @@ internal static class IncludedPointerTypedefs
                     if (parsed is null || parsed.IsFunction)
                         break;
 
-                    // Resolve named callable positions only after the entire
-                    // candidate has been parsed. Unsupported names must not
-                    // turn into invented anonymous delegates.
+                    // Resolve named callable and callable-array dependencies
+                    // only after the entire candidate has been parsed.
+                    // Unsupported names must not invent anonymous delegates.
                     foreach (var reference in references)
                     {
                         Visit(new NamedType(reference));
                     }
 
-                    if (references.Any(reference => !callbacks.Contains(reference) && model.Find<CallbackDeclaration>(reference) is null))
+                    if (references.Any(reference => !callbacks.Contains(reference) && !arrays.Contains(reference) &&
+                        model.Find<CallbackDeclaration>(reference) is null &&
+                        model.Find<AliasDeclaration>(reference)?.TargetType is not ArrayType))
                         break;
 
                     if (parsed.Type is PointerType or ArrayType)
                     {
                         imported.Add(new AliasDeclaration(named.Name, parsed.Type));
+                        if (parsed.Type is ArrayType)
+                            arrays.Add(named.Name);
                     }
                     else if (parsed.Type is FunctionPointerType callbackType)
                     {
@@ -172,7 +177,14 @@ internal static class IncludedPointerTypedefs
             // In C an array's qualification follows its element. Keep it
             // until an enclosing pointer consumes the qualifier; an inline
             // ArrayType itself has no const flag in the native model.
-            return new QualifiedType(new ArrayType(item.Type, length), item.IsConst);
+            var elementType = item.Type;
+            if (elementType is FunctionPointerType && GetReferencedTypedef(element) is { } callbackName)
+            {
+                references.Add(callbackName);
+                elementType = new NamedType(callbackName);
+            }
+
+            return new QualifiedType(new ArrayType(elementType, length), item.IsConst);
         }
 
         if (kind is "FunctionProtoType" or "FunctionNoProtoType")
@@ -219,6 +231,19 @@ internal static class IncludedPointerTypedefs
             // function typedef alone is not a stored function pointer.
             if (inner.IsFunction)
                 return new QualifiedType(inner.Type, false);
+
+            // A pointer to a callable array must refer to the same
+            // array alias, particularly when that alias owns an anonymous
+            // delegate created during inline callback lowering. The emitter
+            // does not lower anonymous callbacks under raw array pointers.
+            if (inner.Type is ArrayType array && HasCallableElements(array))
+            {
+                if (GetReferencedTypedef(child) is not { } arrayName)
+                    return null;
+
+                references.Add(arrayName);
+                return new QualifiedType(new PointerType(new NamedType(arrayName), inner.IsConst), false);
+            }
 
             return new QualifiedType(new PointerType(inner.Type, inner.IsConst), false);
         }
@@ -285,28 +310,32 @@ internal static class IncludedPointerTypedefs
     }
 
     /// <summary>
-    /// Admits scalar and address elements, including nested fixed or
-    /// incomplete arrays. Do not materialize inline unverified records
-    /// or callable arrays as a side effect of resolving data typedefs.
+    /// Admits scalar and address elements, including function pointers
+    /// and nested fixed or incomplete arrays. Inline record storage still
+    /// requires separate layout verification.
     /// </summary>
     private static bool IsSupportedArrayElement(BindingType type)
     {
         return type switch
         {
             PrimitiveType { Kind: not PrimitiveKind.Void } => true,
-            PointerType pointer => !ContainsCallable(pointer),
+            PointerType or FunctionPointerType => true,
             ArrayType array => IsSupportedArrayElement(array.ElementType),
             _ => false
         };
     }
 
-    private static bool ContainsCallable(BindingType type)
+    /// <summary>
+    /// Identifies inline delegate elements (including named callback
+    /// references) in an array. An array of address slots does not need
+    /// its element signature materialized.
+    /// </summary>
+    private static bool HasCallableElements(ArrayType array)
     {
-        return type switch
+        return array.ElementType switch
         {
-            FunctionPointerType => true,
-            PointerType pointer => ContainsCallable(pointer.ElementType),
-            ArrayType array => ContainsCallable(array.ElementType),
+            FunctionPointerType or NamedType => true,
+            ArrayType nested => HasCallableElements(nested),
             _ => false
         };
     }
