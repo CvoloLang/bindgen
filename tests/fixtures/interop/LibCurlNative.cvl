@@ -1,0 +1,81 @@
+/// <summary>
+/// Feature: generated libcurl bindings initialize native state and round-trip
+/// URL-escaped text, preserving output length and releasing native allocations.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. libcurl 8.12.1.
+/// Raw generated imports are exercised without forwarding wrappers.
+/// No network access or handwritten libcurl imports are required.
+/// </remarks>
+using Curl;
+using Curl.Native;
+
+[LibraryImport("c")]
+extern "C"
+{
+    int memcmp(void* left, void* right, nuint count);
+}
+
+unsafe int CheckRoundTrip(void* handle)
+{
+    char* input = (char*)"a b+c/%";
+    char* expected = (char*)"a%20b%2Bc%2F%25";
+    char* encoded = EasyEscape(handle, input, 7);
+    if (encoded == null)
+    {
+        return 3;
+    }
+
+    var int result = 0;
+    if (memcmp((void*)encoded, (void*)expected, (nuint)16) != 0)
+    {
+        result = 4;
+    }
+    else
+    {
+        var int length = 0;
+        char* decoded = EasyUnescape(handle, encoded, 0, &length);
+        if (decoded == null)
+        {
+            result = 5;
+        }
+        else
+        {
+            if (length != 7 || memcmp((void*)decoded, (void*)input, (nuint)8) != 0)
+            {
+                result = 6;
+            }
+
+            Free((void*)decoded);
+        }
+    }
+
+    Free((void*)encoded);
+    return result;
+}
+
+unsafe int Main()
+{
+    char* version = Version();
+    char* expectedVersion = (char*)"libcurl/8.12.1";
+    if (version == null || memcmp((void*)version, (void*)expectedVersion, (nuint)14) != 0)
+    {
+        return 1;
+    }
+
+    if (GlobalInit(GlobalDefault) != 0)
+    {
+        return 2;
+    }
+
+    void* handle = EasyInit();
+    var int result = 7;
+    if (handle != null)
+    {
+        result = CheckRoundTrip(handle);
+        EasyCleanup(handle);
+    }
+
+    GlobalCleanup();
+    return result;
+}

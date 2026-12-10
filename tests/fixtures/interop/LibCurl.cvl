@@ -61,7 +61,7 @@ unsafe int Main()
         return 1;
     }
 
-    if (GlobalInit(GlobalDefault) != (Curlcode)0)
+    if (GlobalInit(GlobalDefault) != (CurlCode)0)
     {
         return 2;
     }
