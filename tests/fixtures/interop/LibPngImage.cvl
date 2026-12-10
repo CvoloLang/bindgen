@@ -19,7 +19,8 @@ unsafe int Main()
     byte[4] pixels = { (byte)0, (byte)0, (byte)0, (byte)0 };
     byte[4] expected = { (byte)65, (byte)66, (byte)67, (byte)255 };
     char[64] message = { (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0 };
-    var Image image(Opaque: null, Version: (uint)ImageVersion, Width: 0U, Height: 0U, Format: 0U, Flags: 0U, ColormapEntries: 0U, WarningOrError: 0U, Message: message);
+    void* opaque = null;
+    var Image image(Opaque: opaque, Version: (uint)ImageVersion, Width: 0U, Height: 0U, Format: 0U, Flags: 0U, ColormapEntries: 0U, WarningOrError: 0U, Message: message);
 
     if (ImageBeginReadFromMemory(&image, (void*)&encoded[0], (nuint)73) == 0)
     {
