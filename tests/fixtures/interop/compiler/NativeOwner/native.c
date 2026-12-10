@@ -1,11 +1,17 @@
 #include <stdlib.h>
+#include "native.h"
+
+struct probe_owner
+{
+    unsigned char value;
+};
 
 static int created;
 static int destroyed;
-static unsigned char storage;
+static probe_owner storage;
 static int live;
 
-void* probe_create(int available)
+probe_owner* probe_create(int available)
 {
     if (!available)
         return NULL;
@@ -18,7 +24,7 @@ void* probe_create(int available)
     return &storage;
 }
 
-void probe_destroy(void* value)
+void probe_destroy(probe_owner* value)
 {
     if (value != &storage || !live)
         abort();

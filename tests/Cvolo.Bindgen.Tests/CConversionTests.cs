@@ -2388,6 +2388,7 @@ public sealed class CConversionTests
         Assert.DoesNotContain("RawTyped", helper);
         Assert.DoesNotContain("VariadicTyped", helper);
         Assert.DoesNotContain("~DatabaseHandle", helper);
+        Assert.DoesNotContain("ReleaseCreateDatabaseHandle(", helper);
 
         Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "typed-handles.cvl");
         foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
@@ -2406,7 +2407,7 @@ public sealed class CConversionTests
             await File.WriteAllTextAsync(path, """
                 {
                     "version": 3,
-                    "symbols": ["open_database", "close_database_status", "prepare_query", "finalize_statement", "prepare"],
+                    "symbols": ["open_database", "close_database_status", "prepare_query", "finalize_statement", "prepare", "release_open_database_slot"],
                     "ownedOutputs": {
                         "open_database": { "parameter": 1, "successCode": 0, "release": "close_database_status", "releaseSuccessCode": 0, "releaseConsumes": "onSuccess" },
                         "prepare_query": { "parameter": 3, "successCode": 0, "release": "finalize_statement", "releaseSuccessCode": 0, "releaseConsumes": "always" }
@@ -2431,6 +2432,12 @@ public sealed class CConversionTests
             Assert.Contains("val statusValue = Fixture.PrepareQuery((void*)value.Address, query, status, &address, tail);", helper);
             Assert.Contains("return PrepareQueryTypedResult { Status: statusValue, Handle: handle };", helper);
             Assert.DoesNotContain("PrepareTyped(", helper);
+            Assert.Contains("public unsafe int ReleaseOpenDatabaseHandle(refvar DatabaseHandle handle)", helper);
+            Assert.Contains("public unsafe int ReleasePrepareQueryHandle(refvar StatementHandle handle)", helper);
+            Assert.Contains("val status = Fixture.ReleaseOpenDatabaseSlotFunction(&address);", helper);
+            Assert.Contains("val status = Fixture.ReleasePrepareQuerySlot(&address);", helper);
+            Assert.Contains("handle.Address = address;", helper);
+            Assert.DoesNotContain("ReleaseCreateDatabaseHandle(", helper);
             Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "typed-handles.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
@@ -2469,6 +2476,11 @@ public sealed class CConversionTests
             var disabled = await GenerateAsync("Functions", "borrowed_returns.h", contractPath: path, emitWrappers: false);
             AssertSuccessful(enabled);
             AssertSuccessful(disabled);
+
+            var typed = enabled.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+            Assert.Contains("public unsafe void ReleaseCreateOwnerHandle(refvar OwnerHandle handle)", typed);
+            Assert.Contains("Fixture.ReleaseCreateOwnerSlot(&address);", typed);
+            Assert.Contains("handle.Address = address;", typed);
 
             var optionalFiles = new[] { "ownership-slots.cvl", "borrowed-bytes.cvl", "typed-handles.cvl" };
             foreach (var file in optionalFiles)

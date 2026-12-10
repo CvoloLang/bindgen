@@ -19,10 +19,11 @@ internal static partial class HighLevelApiStage
         var model = prepared.Model;
         var profile = prepared.Profile;
         var helperNames = CollectResourceHelperNames(model, profile);
+        var releaseSlots = new Dictionary<string, string>(StringComparer.Ordinal);
 
         if (contract is not null && (contract.OwnedOutputs.Count != 0 || contract.OwnedReturns.Count != 0))
         {
-            var ownership = EmitOwnershipSlots(model, request, profile, diagnostics, contract, helperNames);
+            var ownership = EmitOwnershipSlots(model, request, profile, diagnostics, contract, helperNames, releaseSlots);
             if (ownership is not null)
                 output.Add("ownership-slots.cvl", ownership);
         }
@@ -36,7 +37,7 @@ internal static partial class HighLevelApiStage
 
         if (request.TypedHandles && !diagnostics.HasErrors)
         {
-            var handles = EmitTypedHandles(model, request, profile, diagnostics, helperNames, contract);
+            var handles = EmitTypedHandles(model, request, profile, diagnostics, helperNames, contract, releaseSlots);
             if (handles is not null)
                 output.Add("typed-handles.cvl", handles);
         }

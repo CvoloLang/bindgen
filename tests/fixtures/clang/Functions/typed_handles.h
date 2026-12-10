@@ -18,3 +18,4 @@ int open_database(const char* filename, database** result);
 int close_database_status(database* value);
 int prepare_query(database* value, const char* query, int status, statement** result, const char** tail);
 int finalize_statement(statement* value);
+int release_open_database_slot(void);

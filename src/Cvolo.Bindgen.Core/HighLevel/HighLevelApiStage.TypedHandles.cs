@@ -18,7 +18,7 @@ internal static partial class HighLevelApiStage
     /// scalar/opaque-pointer signatures. The original public wrappers and
     /// native imports remain unchanged; no struct crosses the C ABI.
     /// </summary>
-    private static string? EmitTypedHandles(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract)
+    private static string? EmitTypedHandles(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
     {
         var adapters = new List<(FunctionDeclaration Function, BindingDeclaration? Result, BindingDeclaration?[] Parameters, int? OutputIndex)>();
         foreach (var function in DistinctByName(model.Functions))
@@ -177,6 +177,9 @@ internal static partial class HighLevelApiStage
             writer.Line("}");
             writer.Line();
         }
+
+        if (contract is not null)
+            EmitTypedRelease(writer, model, request, profile, names, handles, contract, releaseSlots);
 
         return writer.ToString();
     }

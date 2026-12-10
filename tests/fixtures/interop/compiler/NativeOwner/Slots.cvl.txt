@@ -38,5 +38,23 @@ unsafe int Main()
         return 5;
     }
 
+    var handle = CreateTyped(1);
+    if (OwnerHandleAddress(handle) == 0 || Created() != 3 || Destroyed() != 2)
+    {
+        return 6;
+    }
+
+    ReleaseCreateHandle(ref handle);
+    if (OwnerHandleAddress(handle) != 0 || Destroyed() != 3)
+    {
+        return 7;
+    }
+
+    ReleaseCreateHandle(ref handle);
+    if (Created() != 3 || Destroyed() != 3)
+    {
+        return 8;
+    }
+
     return 0;
 }

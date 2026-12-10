@@ -1,0 +1,62 @@
+/// <summary>
+/// Feature: typed release updates the supplied handle according to the
+/// native consumption policy, including failed close and failed finalize.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
+/// Handles are non-owning copies; only the passed variable is cleared.
+/// </remarks>
+using SQLite;
+
+unsafe int Main()
+{
+    val opened = OpenTyped((char*)":memory:");
+    var database = opened.Handle;
+    if (opened.Status != SqliteOk || Sqlite3HandleAddress(database) == 0)
+    {
+        ReleaseOpenHandle(ref database);
+        return 1;
+    }
+
+    val prepared = PrepareV2Typed(database, (char*)"SELECT abs(-9223372036854775808)", -1, null);
+    var statement = prepared.Handle;
+    if (prepared.Status != SqliteOk || StmtHandleAddress(statement) == 0)
+    {
+        ReleasePrepareV2Handle(ref statement);
+        ReleaseOpenHandle(ref database);
+        return 2;
+    }
+
+    val original = Sqlite3HandleAddress(database);
+    if (ReleaseOpenHandle(ref database) != 5 || Sqlite3HandleAddress(database) != original)
+    {
+        return 3;
+    }
+
+    if (StepTyped(statement) == SqliteRow)
+    {
+        return 4;
+    }
+
+    if (ReleasePrepareV2Handle(ref statement) == SqliteOk || StmtHandleAddress(statement) != 0)
+    {
+        return 5;
+    }
+
+    if (ReleasePrepareV2Handle(ref statement) != SqliteOk || StmtHandleAddress(statement) != 0)
+    {
+        return 6;
+    }
+
+    if (ReleaseOpenHandle(ref database) != SqliteOk || Sqlite3HandleAddress(database) != 0)
+    {
+        return 7;
+    }
+
+    if (ReleaseOpenHandle(ref database) != SqliteOk || Sqlite3HandleAddress(database) != 0)
+    {
+        return 8;
+    }
+
+    return 0;
+}

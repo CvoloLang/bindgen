@@ -17,7 +17,7 @@ internal static partial class HighLevelApiStage
     /// pointer ABI subset with void or int-status releases. Clearing one caller-owned slot
     /// does not invalidate copies, children or borrowed pointers.
     /// </summary>
-    private static string? EmitOwnershipSlots(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
+    private static string? EmitOwnershipSlots(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names, Dictionary<string, string> releaseSlots)
     {
         var writer = Header(request, "Optional owned resource slot release helpers.");
         writer.Line($"namespace {request.Namespace};");
@@ -34,6 +34,7 @@ internal static partial class HighLevelApiStage
                 continue;
 
             var name = UniqueTypeName("Release" + profile.Naming.Function(factory) + "Slot", "Function", names);
+            releaseSlots.Add(acquire, name);
             var success = definition.ReleaseSuccessCode == int.MinValue
                 ? "(-2147483647 - 1)"
                 : definition.ReleaseSuccessCode.ToString(CultureInfo.InvariantCulture);
@@ -84,6 +85,7 @@ internal static partial class HighLevelApiStage
                 continue;
 
             var name = UniqueTypeName("Release" + profile.Naming.Function(factory) + "Slot", "Function", names);
+            releaseSlots.Add(acquire, name);
             writer.Line("/// <summary>");
             writer.Line($"/// Releases a resource acquired by {acquire} and clears the address slot.");
             writer.Line("/// An empty slot is a no-op.");
