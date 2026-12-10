@@ -15,6 +15,45 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class CConversionTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "64")]
+    [InlineData("x86_64-pc-windows-msvc", "32")]
+    [InlineData("i686-unknown-linux-gnu", "32")]
+    public async Task EvaluatesIntegerComparisonAndConditionalMacros(string target, string nativeWidth)
+    {
+        var result = await GenerateAsync("Constants", "conditional_macros.h", target);
+        AssertSuccessful(result);
+
+        var expected = new (string NativeName, string PublicName, PrimitiveKind Kind, string Value, string Literal)[]
+        {
+            ("CHECK_EQ", "CheckEq", PrimitiveKind.Int, "1", "1"),
+            ("CHECK_NE", "CheckNe", PrimitiveKind.Int, "0", "0"),
+            ("CHECK_LE", "CheckLe", PrimitiveKind.Int, "1", "1"),
+            ("CHECK_GE", "CheckGe", PrimitiveKind.Int, "1", "1"),
+            ("CHECK_LOGICAL", "CheckLogical", PrimitiveKind.Int, "1", "1"),
+            ("NATIVE_WIDTH", "NativeWidth", PrimitiveKind.UInt, nativeWidth, nativeWidth + "U"),
+            ("WIDTH_ALIAS", "WidthAlias", PrimitiveKind.UInt, nativeWidth, nativeWidth + "U"),
+            ("MIXED_SIGN", "MixedSign", PrimitiveKind.UInt, "4294967295", "4294967295U")
+        };
+
+        var source = GetOutput(result, "Constants");
+        foreach (var (nativeName, publicName, kind, value, literal) in expected)
+        {
+            var constant = Assert.Single(result.Model!.Constants, constant => constant.NativeName == nativeName);
+            Assert.Equal(kind, Assert.IsType<PrimitiveType>(constant.Type).Kind);
+            Assert.Equal(value, constant.EvaluatedValue);
+            var type = kind == PrimitiveKind.UInt ? "uint" : "int";
+            Assert.Contains($"public global {type} {publicName} = {literal};", source);
+        }
+
+        Assert.Contains("?", result.Model!.Constants.Single(constant => constant.NativeName == "NATIVE_WIDTH").Value);
+        foreach (var invalid in new[] { "BAD_ASSIGNMENT", "BAD_CONDITIONAL", "BAD_CALL" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, constant => constant.NativeName == invalid);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro && diagnostic.Message.Contains($"'{invalid}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", "long", "ulong")]
     [InlineData("x86_64-pc-windows-msvc", "int", "uint")]
     [InlineData("i686-unknown-linux-gnu", "int", "uint")]

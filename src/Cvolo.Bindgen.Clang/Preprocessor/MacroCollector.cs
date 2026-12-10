@@ -263,7 +263,8 @@ internal static partial class MacroCollector
         // Reject declaration fragments and compiler attributes. C type
         // names and enumerators are allowed only when known to the model.
         if (value.StartsWith('"') && value.EndsWith('"')) return true;
-        if (!AllowedExpressionRegex().IsMatch(value)) return false;
+        var allowed = isCpp ? AllowedExpressionRegex() : CObjectExpressionRegex();
+        if (!allowed.IsMatch(value)) return false;
         if (isCpp ? value.Contains("sizeof", StringComparison.Ordinal) || value.Contains("defined", StringComparison.Ordinal)
             : MacroIdentifiers(value, isCpp: false).Contains("defined", StringComparer.Ordinal))
             return false;
@@ -408,6 +409,12 @@ internal static partial class MacroCollector
 
     [GeneratedRegex(@"^[A-Za-z0-9_\s\(\)\+\-\*\/\|&~<>!^%.,]+$")]
     private static partial Regex AllowedExpressionRegex();
+
+    // Accept C conditional and comparison operators without admitting a
+    // standalone assignment token. Clang still validates constantness,
+    // operand types, precedence and the selected branch.
+    [GeneratedRegex(@"^(?:[A-Za-z0-9_\s\(\)\+\-\*\/\|&~<>!^%.,?:]|==|!=|<=|>=)+$", RegexOptions.NonBacktracking)]
+    private static partial Regex CObjectExpressionRegex();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*")]
     private static partial Regex IdentifierTokenRegex();
