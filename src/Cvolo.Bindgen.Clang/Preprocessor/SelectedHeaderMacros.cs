@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Cvolo.Bindgen.Clang.Parsing;
 using Cvolo.Bindgen.Core.Pipeline;
 
 namespace Cvolo.Bindgen.Clang.Preprocessor;
