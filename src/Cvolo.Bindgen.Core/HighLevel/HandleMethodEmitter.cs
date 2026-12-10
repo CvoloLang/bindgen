@@ -43,7 +43,9 @@ internal sealed class HandleMethodEmitter : IHighLevelStep
         }
 
         var releaseMethods = context.TypedReleases.ToLookup(release => release.Handle);
-        var receivers = methods.Keys.Concat(releaseMethods.Select(group => group.Key)).Distinct()
+        var acquisitions = HandleAcquisitionMethodEmitter.Collect(context);
+        var receivers = methods.Keys.Concat(releaseMethods.Select(group => group.Key))
+            .Concat(acquisitions.Select(group => group.Key)).Distinct()
             .OrderBy(receiver => receiver.NativeName, StringComparer.Ordinal).ToArray();
         if (receivers.Length == 0)
             return;
@@ -81,6 +83,7 @@ internal sealed class HandleMethodEmitter : IHighLevelStep
             }
 
             HandleReleaseMethodEmitter.Emit(writer, context, names, releaseMethods[receiver].ToArray());
+            HandleAcquisitionMethodEmitter.Emit(writer, context, names, acquisitions[receiver]);
             writer.Line("}");
             writer.Line();
         }

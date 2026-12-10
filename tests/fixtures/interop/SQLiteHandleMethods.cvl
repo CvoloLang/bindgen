@@ -1,6 +1,7 @@
 /// <summary>
 /// Feature: generated handle methods forward to existing typed adapters
 /// and borrow the receiver without modifying or transferring its address.
+/// Explicit child acquisitions preserve native status and empty results.
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
@@ -18,7 +19,27 @@ unsafe int Main()
         return 1;
     }
 
-    val prepared = PrepareV2Typed(database, (char*)"SELECT ?1 + 2", -1, null);
+    val readOnlyDatabase = database;
+    val empty = readOnlyDatabase.PrepareV2((char*)"", -1, null);
+    if (empty.Status != SqliteOk || StmtHandleAddress(empty.Handle) != 0)
+    {
+        var unexpected = empty.Handle;
+        unexpected.Release();
+        database.Release();
+        return 8;
+    }
+
+    val invalid = readOnlyDatabase.PrepareV2((char*)"SELECT FROM", -1, null);
+    if (invalid.Status == SqliteOk || StmtHandleAddress(invalid.Handle) != 0)
+    {
+        var unexpected = invalid.Handle;
+        unexpected.Release();
+        database.Release();
+        return 9;
+    }
+
+    val originalDatabase = Sqlite3HandleAddress(database);
+    val prepared = database.PrepareV2((char*)"SELECT ?1 + 2", -1, null);
     var statement = prepared.Handle;
     if (prepared.Status != SqliteOk || StmtHandleAddress(statement) == 0)
     {
@@ -38,7 +59,7 @@ unsafe int Main()
     {
         result = 4;
     }
-    else if (statement.Step() != SqliteDone || StmtHandleAddress(statement) != original)
+    else if (statement.Step() != SqliteDone || StmtHandleAddress(statement) != original || Sqlite3HandleAddress(database) != originalDatabase)
     {
         result = 5;
     }

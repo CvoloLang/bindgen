@@ -2711,6 +2711,57 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task ChildAcquisitionMethodsUseExplicitParentAndPreserveTypedSignature()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-child-methods-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 4,
+                    "symbols": ["create_parent", "destroy_parent", "create_child", "destroy_child", "open_child", "close_child", "address", "unlinked_child", "open_child_typed"],
+                    "ownedReturns": {
+                        "create_parent": "destroy_parent",
+                        "create_child": "destroy_child",
+                        "address": "destroy_child",
+                        "unlinked_child": "destroy_child"
+                    },
+                    "ownedOutputs": {
+                        "open_child": { "parameter": 0, "successCode": 0, "release": "close_child", "releaseSuccessCode": 0, "releaseConsumes": "always" }
+                    },
+                    "resourceParents": {
+                        "create_child": { "acquire": "create_parent", "parameter": 1 },
+                        "open_child": { "acquire": "create_parent", "parameter": 2 },
+                        "address": { "acquire": "create_parent", "parameter": 0 }
+                    }
+                }
+                """);
+
+            var result = await GenerateAsync("Functions", "child_methods.h", contractPath: path, typedHandles: true, handleMethods: true);
+            var ordinary = await GenerateAsync("Functions", "child_methods.h", contractPath: path, typedHandles: true);
+            AssertSuccessful(result);
+            AssertSuccessful(ordinary);
+
+            var methods = result.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
+            Assert.Contains("public extension ParentHandle", methods);
+            Assert.Contains("public unsafe ChildHandle CreateChild(ref this, int flags)", methods);
+            Assert.Contains("return Fixture.CreateChildTyped(flags, this);", methods);
+            Assert.Contains("public unsafe OpenChildTypedFunctionResult OpenChild(ref this, int flags, char* text)", methods);
+            Assert.Contains("return Fixture.OpenChildTypedFunction(flags, this, text);", methods);
+            Assert.Contains("public unsafe ChildHandle AddressMethod(ref this)", methods);
+            Assert.Contains("return Fixture.AddressTyped(this);", methods);
+            Assert.DoesNotContain(" UnlinkedChild(", methods);
+            Assert.DoesNotContain("nint* result", methods);
+            Assert.Equal(ordinary.Output!.Files, result.Output.Files.Where(file => file.RelativePath != "handle-methods.cvl"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task HandleMethodsRequireTypedHandles()
     {
         var result = await GenerateAsync("Functions", "typed_handles.h", handleMethods: true);
