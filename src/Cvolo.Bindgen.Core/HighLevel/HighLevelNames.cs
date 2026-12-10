@@ -9,14 +9,17 @@ internal static class HighLevelNames
 {
     /// <summary>
     /// Reserves existing declaration and target metadata names before
-    /// allocating optional resource helper identifiers.
+    /// allocating optional resource helper identifiers. Namespace segments
+    /// must remain available for qualified calls emitted by adapters.
     /// </summary>
-    public static HashSet<string> Collect(BindingModel model, BindingProfile profile)
+    public static HashSet<string> Collect(BindingModel model, BindingProfile profile, string namespaceName)
     {
         var names = new HashSet<string>(StringComparer.Ordinal)
         {
-            "TargetVersionMajor", "TargetVersionMinor", "NativePointerSize", "NativeLongSize"
+            "TargetVersionMajor", "TargetVersionMinor", "NativePointerSize", "NativeLongSize", "Native"
         };
+
+        names.UnionWith(namespaceName.Split('.'));
 
         foreach (var function in model.Functions)
         {

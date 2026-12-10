@@ -3115,6 +3115,35 @@ public sealed class CConversionTests
         }
     }
 
+    [Theory]
+    [InlineData("DatabaseHandle", "DatabaseHandleType", "CreateDatabaseTyped")]
+    [InlineData("Vendor.DatabaseHandle", "DatabaseHandleType", "CreateDatabaseTyped")]
+    [InlineData("CreateDatabaseTyped", "DatabaseHandle", "CreateDatabaseTypedFunction")]
+    public async Task TypedHandlesReserveNamespaceNames(string namespaceName, string handleName, string adapterName)
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, handleMethods: true, namespaceName: namespaceName);
+        var ordinary = await GenerateAsync("Functions", "typed_handles.h", namespaceName: namespaceName);
+        AssertSuccessful(result);
+        AssertSuccessful(ordinary);
+
+        var helper = result.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+        Assert.Contains($"namespace {namespaceName};", helper);
+        Assert.Contains($"public struct {handleName}", helper);
+        Assert.Contains($"public unsafe {handleName} {adapterName}()", helper);
+        Assert.Contains($"return {handleName} {{ Address: (nint){namespaceName}.CreateDatabase() }};", helper);
+        Assert.Contains($"public unsafe void CloseDatabaseTyped({handleName} value)", helper);
+        Assert.Contains($"{namespaceName}.CloseDatabase((void*)value.Address);", helper);
+
+        var methods = result.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
+        Assert.Contains($"public extension {handleName}", methods);
+        Assert.Contains($"{namespaceName}.CloseDatabaseTyped(this);", methods);
+
+        foreach (var file in ordinary.Output!.Files)
+        {
+            Assert.Equal(file.Content, result.Output!.Files.Single(candidate => candidate.RelativePath == file.RelativePath).Content);
+        }
+    }
+
     [Fact]
     public async Task TypedOwnedOutputsPreserveStatusAndAddressWithoutChangingAbi()
     {
@@ -3504,10 +3533,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false, string? includeHeaders = null)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false, string? includeHeaders = null, string namespaceName = "Fixture")
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods, IncludeHeaders = includeHeaders };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = namespaceName, Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods, IncludeHeaders = includeHeaders };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

@@ -20,7 +20,7 @@ internal sealed class HighLevelContext(PreparedBinding prepared, BindingRequest 
     public DiagnosticBag Diagnostics { get; } = diagnostics;
     public OutputPackage Output { get; } = output;
     public NativeApiContract? Contract { get; } = contract;
-    public HashSet<string> Names { get; } = HighLevelNames.Collect(prepared.Model, prepared.Profile);
+    public HashSet<string> Names { get; } = HighLevelNames.Collect(prepared.Model, prepared.Profile, request.Namespace);
     public Dictionary<string, string> ReleaseSlots { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
