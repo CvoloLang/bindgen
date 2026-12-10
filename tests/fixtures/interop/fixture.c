@@ -200,3 +200,16 @@ fixture_callback_box fixture_replace_callback(fixture_callback_box value, fixtur
 
     return value;
 }
+
+fixture_number fixture_bump_number(fixture_number value)
+{
+    value.integer += 5;
+    return value;
+}
+
+fixture_large_union fixture_bump_large_union(fixture_large_union value)
+{
+    value.info.a += 1;
+    value.info.g += 7;
+    return value;
+}

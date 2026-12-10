@@ -157,4 +157,19 @@ typedef struct
 
 fixture_callback_box fixture_replace_callback(fixture_callback_box value, fixture_transform replacement);
 
+typedef union
+{
+    long long integer;
+    double real;
+} fixture_number;
+
+typedef union
+{
+    fixture_info info;
+    long long integer;
+} fixture_large_union;
+
+fixture_number fixture_bump_number(fixture_number value);
+fixture_large_union fixture_bump_large_union(fixture_large_union value);
+
 #endif

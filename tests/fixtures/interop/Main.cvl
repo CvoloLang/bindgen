@@ -281,5 +281,20 @@ int Main()
         return 35;
     }
 
+    Number number = Number { Integer: 37L };
+    val numberOut = BumpNumber(number);
+    if (sizeof<Number>() != 8 || numberOut.Integer != 42L || number.Integer != 37L)
+    {
+        return 36;
+    }
+
+    LargeUnion largeUnion = LargeUnion { Info: info };
+    val largeUnionOut = BumpLargeUnion(largeUnion);
+    if (sizeof<LargeUnion>() != 32 || largeUnionOut.Info.A != 2 || largeUnionOut.Info.G != 14 ||
+        largeUnionOut.Info.B != 2 || largeUnion.Info.A != 1 || largeUnion.Info.G != 7)
+    {
+        return 37;
+    }
+
     return 0;
 }

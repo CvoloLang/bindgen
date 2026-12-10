@@ -32,7 +32,7 @@ internal static class AggregateAbiVerifier
                 nonDefaultFunctions.Contains(function.NativeName))
                 continue;
 
-            var records = new HashSet<StructDeclaration>();
+            var records = new HashSet<BindingDeclaration>();
             var types = function.Parameters.Select(parameter => parameter.Type).Prepend(function.ReturnType);
             if (!types.All(type => CollectRecords(type, model, records, new HashSet<string>(StringComparer.Ordinal))) || records.Count == 0)
                 continue;
@@ -145,9 +145,9 @@ internal static class AggregateAbiVerifier
 
     /// <summary>
     /// Resolves direct record positions through typedefs. Pointer targets are
-    /// not passed by value; unions, arrays and cyclic aliases are excluded.
+    /// not passed by value; direct arrays and cyclic aliases are excluded.
     /// </summary>
-    private static bool CollectRecords(BindingType type, BindingModel model, HashSet<StructDeclaration> records, HashSet<string> visited)
+    private static bool CollectRecords(BindingType type, BindingModel model, HashSet<BindingDeclaration> records, HashSet<string> visited)
     {
         if (type is ArrayType)
             return false;
@@ -164,8 +164,11 @@ internal static class AggregateAbiVerifier
             return true;
         }
 
-        if (model.Find<UnionDeclaration>(named.Name) is not null)
-            return false;
+        if (model.Find<UnionDeclaration>(named.Name) is { } union)
+        {
+            records.Add(union);
+            return true;
+        }
 
         if (model.Find<AliasDeclaration>(named.Name) is { } alias)
             return CollectRecords(alias.TargetType, model, records, visited);
@@ -180,7 +183,7 @@ internal static class AggregateAbiVerifier
     /// INTEGER-class member; larger supported records use MEMORY transport.
     /// Global storage keeps the flat integer policy.
     /// </summary>
-    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, BindingModel model, IReadOnlyDictionary<string, string> recordSpellings, List<string> checks, bool forCall = true)
+    private static bool TryBuildLayoutChecks(BindingDeclaration record, string spelling, BindingModel model, IReadOnlyDictionary<string, string> recordSpellings, List<string> checks, bool forCall = true)
     {
         var active = new HashSet<string>(StringComparer.Ordinal);
         var measured = new Dictionary<string, (long Size, int Alignment, bool HasIntegerClass)>(StringComparer.Ordinal);
@@ -195,23 +198,25 @@ internal static class AggregateAbiVerifier
 
         // Check each nested record once per root and reject cycles by value.
         // Pointer targets are never visited as embedded storage.
-        (long Size, int Alignment, bool HasIntegerClass)? CheckRecord(StructDeclaration current, string nativeSpelling)
+        (long Size, int Alignment, bool HasIntegerClass)? CheckRecord(BindingDeclaration current, string nativeSpelling)
         {
             if (measured.TryGetValue(current.NativeName, out var cached))
                 return cached;
 
-            if (current.IsOpaque || current.IsPacked || current.HasPragmaPacking || current.ExplicitAlignment is not null ||
-                current.PreviewLayout is { Pack: not null } or { Align: not null } or { Size: not null } or { IsExplicit: true } ||
-                current.Fields.Count == 0 || current.Fields.Any(field => field.HasLayoutAttributes || field.IsAnonymous) ||
+            var fields = GetNaturalFields(current, forCall);
+            if (fields is null || fields.Count == 0 ||
+                fields.Any(field => field.HasLayoutAttributes || field.IsAnonymous) ||
                 !active.Add(current.NativeName))
                 return null;
+
+            var isUnion = current is UnionDeclaration;
 
             try
             {
                 long offset = 0;
                 var alignment = 1;
                 var hasIntegerClass = false;
-                foreach (var field in current.Fields)
+                foreach (var field in fields)
                 {
                     if (field.IsBitField || field.BitWidth is not null)
                         return null;
@@ -220,9 +225,18 @@ internal static class AggregateAbiVerifier
                     if (CheckField(field.Type, access) is not { } fieldLayout)
                         return null;
 
-                    offset = AlignUp(offset, fieldLayout.Alignment);
-                    checks.Add($"__builtin_offsetof({nativeSpelling}, {field.Name}) == {offset}");
-                    offset += fieldLayout.Size;
+                    if (isUnion)
+                    {
+                        checks.Add($"__builtin_offsetof({nativeSpelling}, {field.Name}) == 0");
+                        offset = Math.Max(offset, fieldLayout.Size);
+                    }
+                    else
+                    {
+                        offset = AlignUp(offset, fieldLayout.Alignment);
+                        checks.Add($"__builtin_offsetof({nativeSpelling}, {field.Name}) == {offset}");
+                        offset += fieldLayout.Size;
+                    }
+
                     alignment = Math.Max(alignment, fieldLayout.Alignment);
                     hasIntegerClass |= fieldLayout.HasIntegerClass;
                     // The compiler's aggregate layout uses int sizes.
@@ -299,7 +313,8 @@ internal static class AggregateAbiVerifier
             }
 
             if (forCall && type is NamedType named &&
-                model.Find<StructDeclaration>(named.Name) is { } child)
+                (model.Find<StructDeclaration>(named.Name) as BindingDeclaration ??
+                    model.Find<UnionDeclaration>(named.Name)) is { } child)
             {
                 if (!recordSpellings.TryGetValue(child.NativeName, out var childSpelling) ||
                     CheckRecord(child, childSpelling) is not { } childLayout)
@@ -340,9 +355,34 @@ internal static class AggregateAbiVerifier
     }
 
     /// <summary>
+    /// Returns fields only for naturally laid out, complete records.
+    /// Raw union layout is supported for calls, not imported global storage.
+    /// </summary>
+    private static IReadOnlyList<Field>? GetNaturalFields(BindingDeclaration declaration, bool forCall)
+    {
+        return declaration switch
+        {
+            StructDeclaration { IsOpaque: false, IsPacked: false, HasPragmaPacking: false, ExplicitAlignment: null } record
+                when IsNaturalLayout(record.PreviewLayout) => record.Fields,
+            UnionDeclaration { IsOpaque: false, IsPacked: false, HasPragmaPacking: false, ExplicitAlignment: null } union
+                when forCall && IsNaturalLayout(union.PreviewLayout) => union.Fields,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// A preview directive cannot provide native transport evidence for a
+    /// custom layout, even if its measured total size happens to match.
+    /// </summary>
+    private static bool IsNaturalLayout(NativeLayoutDirective? layout)
+    {
+        return layout is not ({ Pack: not null } or { Align: not null } or { Size: not null } or { IsExplicit: true });
+    }
+
+    /// <summary>
     /// Resolves ordinary declared typedef chains for integer-class fields.
-    /// Retains declared struct, enum and callback types for storage checking.
-    /// Unions and unresolved external aliases remain excluded.
+    /// Retains declared record, enum and callback types for storage checking.
+    /// Unresolved external aliases remain excluded.
     /// Original field spelling is retained for source emission.
     /// </summary>
     private static BindingType? ResolveFieldAlias(BindingType type, BindingModel model)
@@ -351,12 +391,12 @@ internal static class AggregateAbiVerifier
         while (type is NamedType named)
         {
             if (model.Find<StructDeclaration>(named.Name) is not null ||
+                model.Find<UnionDeclaration>(named.Name) is not null ||
                 model.Find<EnumDeclaration>(named.Name) is not null ||
                 model.Find<CallbackDeclaration>(named.Name) is not null)
                 return type;
 
             if (!visited.Add(named.Name) ||
-                model.Find<UnionDeclaration>(named.Name) is not null ||
                 model.Find<AliasDeclaration>(named.Name) is not { } alias)
                 return null;
 

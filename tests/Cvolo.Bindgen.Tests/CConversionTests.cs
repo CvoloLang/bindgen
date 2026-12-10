@@ -2798,13 +2798,13 @@ public sealed class CConversionTests
         AssertSuccessful(result);
         var model = result.Model!;
 
-        foreach (var name in new[] { "bump_nested_small", "bump_nested_large", "bump_nested_deep", "bump_nested_pointer", "bump_nested_array" })
+        foreach (var name in new[] { "bump_nested_small", "bump_nested_large", "bump_nested_deep", "bump_nested_pointer", "bump_nested_array", "bump_nested_union" })
         {
             Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
         }
 
-        foreach (var name in new[] { "bump_inner_twelve", "bump_nested_split", "bump_nested_float", "bump_nested_packed", "bump_nested_union" })
+        foreach (var name in new[] { "bump_inner_twelve", "bump_nested_split", "bump_nested_float", "bump_nested_packed" })
         {
             Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Null(model.Find<FunctionDeclaration>(name));
@@ -2981,6 +2981,58 @@ public sealed class CConversionTests
         }
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task VerifiesOverlappingUnionStorageInAggregateCalls(string target, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_unions.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+
+        foreach (var name in new[] { "bump_number", "bump_large", "bump_nested", "bump_alias" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "bump_sse", "bump_split", "bump_packed", "bump_aligned", "bump_bits" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.False(model.Metadata.ContainsKey("abi.global.verified.number_global"));
+        Assert.Null(model.Find<GlobalDeclaration>("number_global"));
+
+        if (verified)
+        {
+            var types = GetOutput(result, "Types");
+            Assert.Contains("public unsafe union Number", types);
+            Assert.Contains("long Integer;", types);
+            Assert.Contains("double Real;", types);
+            Assert.Contains("Number Payload;", types);
+            var native = GetOutput(result, "Native");
+            Assert.Contains("Number BumpNumber(Number value);", native);
+            Assert.Contains("Large BumpLarge(Large value);", native);
+        }
+    }
+
+    [Fact]
+    public async Task UnionAggregateCallsPassStrictValidation()
+    {
+        var result = await GenerateAsync("Records", "aggregate_unions.h",
+            symbols: "bump_number;bump_large;bump_nested;bump_alias");
+        AssertSuccessful(result);
+        foreach (var name in new[] { "bump_number", "bump_large", "bump_nested", "bump_alias" })
+        {
+            Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
+        }
+    }
+
     [Fact]
     public async Task NativeCallbackAggregateCallsPassStrictValidation()
     {
@@ -3035,9 +3087,9 @@ public sealed class CConversionTests
     public async Task NestedAggregateCallsPassStrictValidation()
     {
         var result = await GenerateAsync("Records", "aggregate_nested.h",
-            symbols: "bump_nested_small;bump_nested_large;bump_nested_deep;bump_nested_pointer;bump_nested_array");
+            symbols: "bump_nested_small;bump_nested_large;bump_nested_deep;bump_nested_pointer;bump_nested_array;bump_nested_union");
         AssertSuccessful(result);
-        foreach (var name in new[] { "bump_nested_small", "bump_nested_large", "bump_nested_deep", "bump_nested_pointer", "bump_nested_array" })
+        foreach (var name in new[] { "bump_nested_small", "bump_nested_large", "bump_nested_deep", "bump_nested_pointer", "bump_nested_array", "bump_nested_union" })
         {
             Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
         }
