@@ -164,7 +164,7 @@ Example contract:
 }
 ```
 
-The real SQLite core integration job now uses the checked-in [sqlite-core.json](tests/fixtures/interop/sqlite-core.json) contract (eleven symbols), with the same native baseline and runtime smoke test. Full SQLite generation and the full-header interoperability case are unchanged. This separates a port's intended API surface from the native header and is an initial declarative building block for future semantic wrapper generation, not a high-level wrapper generator yet.
+The real SQLite core integration job uses the checked-in [sqlite-core.json](tests/fixtures/interop/sqlite-core.json) contract (eleven symbols), with the same native baseline and runtime smoke test. Full SQLite generation and the full-header interoperability case are unchanged. This separates a port's intended API surface from the native header and is an initial declarative building block for future semantic wrapper generation, not a high-level wrapper generator yet.
 
 ### Ownership contracts (version 2)
 
@@ -183,3 +183,27 @@ Version 2 adds explicit owned pointer returns while retaining exact symbol selec
 Both functions must be explicitly selected and retained after ABI validation. The acquisition function must return a mutable, single-level native object pointer; the release function must return void and take exactly one parameter of the same native pointer type. Both require nonvariadic C prototypes. Typedef chains are resolved before comparing pointer identities, so two distinct opaque records cannot match simply because Cvolo lowers both to void*. The contract is recorded as `ownership.return.<native acquisition name>` in model metadata. Version 1 remains selection-only.
 
 This is a signature validation step, not automatic lifetime management: it does not establish the library's actual ownership behavior, nullability, failure handling, thread restrictions or release ordering, and does not emit high-level wrappers. Out-parameter acquisitions, status-returning releases, multi-argument releases and differing pointer types (including generic void* releases for typed pointers) are outside this first subset. Raw generated signatures are unchanged.
+
+### Status-returning ownership contracts (version 3)
+
+Version 3 adds `ownedOutputs` for native int-status functions that write a single owned pointer through a writable `T**` parameter. Every non-null pointer written to the output slot is declared owned, even when acquisition returns an error. A successful acquisition is not a guarantee of a non-null pointer. Output slots are intended to be initialized to null before the call; functions with different output ownership semantics are outside this subset.
+
+```json
+{
+    "version": 3,
+    "symbols": ["sqlite3_open", "sqlite3_close"],
+    "ownedOutputs": {
+        "sqlite3_open": {
+            "parameter": 1,
+            "successCode": 0,
+            "release": "sqlite3_close",
+            "releaseSuccessCode": 0,
+            "releaseConsumes": "onSuccess"
+        }
+    }
+}
+```
+
+The zero-based parameter index and both signed int success codes are mandatory. The selected release must accept one matching native pointer and return int. The mandatory release consumption policy is `always` (ownership ends regardless of status) or `onSuccess` (ownership ends only when the release returns its success code). Both functions must have nonvariadic C prototypes. The validated fields are retained in model metadata under `ownership.output.<acquisition>.<field>`. Version 3 can also carry version 2 owned returns; versions 1 and 2 remain compatible. No wrappers or resource state transitions are generated yet.
+
+The SQLite core integration contract now describes sqlite3_open/close and sqlite3_prepare_v2/finalize. See the SQLite native API documentation for [open](https://www.sqlite.org/c3ref/open.html), [close](https://www.sqlite.org/c3ref/close.html), [prepare](https://www.sqlite.org/c3ref/prepare.html) and [finalize](https://www.sqlite.org/c3ref/finalize.html). In particular, an unsuccessful open can produce an owned handle, close can fail without consuming the handle, and finalize consumes a statement even on evaluation error. This contract does not describe connection/statement parent lifetime, error messages, text encoding or actual runtime release behavior verification. The existing integration job still tests the raw native API, not a generated owner.

@@ -1962,7 +1962,16 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":3,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":4,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":3,"symbols":["read_item"]}""", "requires at least one owned output")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"ownedOutputs":{}}""", "ownedOutputs requires version 3")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":[]}""", "ownedOutputs must be an object")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":{"read_item":{"parameter":0,"parameter":1}}}""", "Duplicate owned output property")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":{"read_item":{"unknown":0}}}""", "Unknown owned output property")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":{"read_item":{"parameter":-1,"successCode":0,"releaseSuccessCode":0,"release":"release","releaseConsumes":"always"}}}""", "nonnegative parameter index")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":{"read_item":{"parameter":0,"successCode":0,"release":"release","releaseConsumes":"always"}}}""", "explicit integer status codes")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":{"read_item":{"parameter":0,"successCode":0,"releaseSuccessCode":0,"release":"release","releaseConsumes":"unknown"}}}""", "releaseConsumes to be always or onSuccess")]
+    [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":{"read_item":{"parameter":0,"successCode":0,"releaseSuccessCode":0,"release":"release","releaseConsumes":"always"}}}""", "must both be selected")]
     [InlineData("""{"version":2,"symbols":["read_item"]}""", "requires at least one owned return")]
     [InlineData("""{"version":1,"symbols":["read_item"],"ownedReturns":{}}""", "ownedReturns requires version 2")]
     [InlineData("""{"version":2,"symbols":["read_item"],"ownedReturns":{"read_item":"release"}}""", "must both be selected")]
@@ -2054,6 +2063,69 @@ public sealed class CConversionTests
             Assert.Equal("2", result.Model!.Metadata["selection.contract.version"]);
             Assert.Equal(release, result.Model.Metadata["ownership.return." + acquire]);
             var ordinary = await GenerateAsync("Functions", "owned_returns.h", symbols: acquire + ";" + release);
+            AssertSuccessful(ordinary);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("open_item", "close_item", 1, "onSuccess", null)]
+    [InlineData("open_alias", "close_item", 0, "always", null)]
+    [InlineData("open_item", "close_item", 0, "always", "writable pointer-to-pointer")]
+    [InlineData("open_item", "close_item", 2, "always", "out of range")]
+    [InlineData("open_const_item", "close_item", 0, "always", "writable pointer-to-pointer")]
+    [InlineData("open_const_slot", "close_item", 0, "always", "writable pointer-to-pointer")]
+    [InlineData("open_triple", "close_item", 0, "always", "writable pointer-to-pointer")]
+    [InlineData("open_item", "close_other", 1, "always", "exactly the owned pointer type")]
+    [InlineData("open_item", "close_void", 1, "always", "native int status codes")]
+    [InlineData("open_void", "close_item", 0, "always", "native int status codes")]
+    [InlineData("open_item", "close_extra", 1, "always", "exactly the owned pointer type")]
+    [InlineData("open_item", "close_variadic", 1, "always", "nonvariadic C prototypes")]
+    public async Task ValidatesOwnedOutputContractAgainstNativeTypes(string acquire, string release, int parameter, string consumes, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-owned-output-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 3,
+                symbols = new[] { acquire, release },
+                ownedOutputs = new Dictionary<string, object>
+                {
+                    [acquire] = new { parameter, successCode = -1, release, releaseSuccessCode = 2, releaseConsumes = consumes }
+                }
+            });
+            await File.WriteAllTextAsync(path, json);
+
+            var result = await GenerateAsync("Functions", "owned_outputs.h", contractPath: path);
+            if (message is not null)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                    diagnostic.Message.Contains(message));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var metadata = result.Model!.Metadata;
+            var prefix = "ownership.output." + acquire + ".";
+            Assert.Equal("3", metadata["selection.contract.version"]);
+            Assert.Equal(parameter.ToString(System.Globalization.CultureInfo.InvariantCulture), metadata[prefix + "parameter"]);
+            Assert.Equal("-1", metadata[prefix + "successCode"]);
+            Assert.Equal(release, metadata[prefix + "release"]);
+            Assert.Equal("2", metadata[prefix + "releaseSuccessCode"]);
+            Assert.Equal(consumes, metadata[prefix + "releaseConsumes"]);
+
+            var ordinary = await GenerateAsync("Functions", "owned_outputs.h", symbols: acquire + ";" + release);
             AssertSuccessful(ordinary);
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {

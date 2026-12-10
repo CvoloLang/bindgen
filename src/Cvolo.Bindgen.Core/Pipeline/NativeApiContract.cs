@@ -12,7 +12,7 @@ namespace Cvolo.Bindgen.Core.Pipeline;
 /// Reads explicit native API selection and bounded ownership declarations.
 /// Unknown properties and unsupported semantics are rejected rather than ignored.
 /// </summary>
-internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns)
+internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs)
 {
     public static async Task<NativeApiContract> ReadAsync(string path, CancellationToken cancellationToken)
     {
@@ -26,6 +26,7 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         var version = 0;
         var symbols = new List<string>();
         var ownedReturns = new Dictionary<string, string>(StringComparer.Ordinal);
+        var ownedOutputs = new Dictionary<string, NativeOwnedOutput>(StringComparer.Ordinal);
         foreach (var property in root.EnumerateObject())
         {
             if (!properties.Add(property.Name))
@@ -34,8 +35,8 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             switch (property.Name)
             {
                 case "version":
-                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2))
-                        throw new InvalidDataException("Unsupported native API contract version; expected 1 or 2.");
+                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3))
+                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2 or 3.");
 
                     break;
 
@@ -69,13 +70,17 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
 
                     break;
 
+                case "ownedOutputs":
+                    ReadOwnedOutputs(property.Value, ownedOutputs);
+                    break;
+
                 default:
                     throw new InvalidDataException($"Unknown native API contract property '{property.Name}'.");
             }
         }
 
         if (version == 0)
-            throw new InvalidDataException("Native API contract requires version 1 or 2.");
+            throw new InvalidDataException("Native API contract requires version 1, 2 or 3.");
 
         if (symbols.Count == 0)
             throw new InvalidDataException("Native API contract requires at least one symbol.");
@@ -86,6 +91,12 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         if (version == 2 && ownedReturns.Count == 0)
             throw new InvalidDataException("Native API contract version 2 requires at least one owned return.");
 
+        if (version < 3 && properties.Contains("ownedOutputs"))
+            throw new InvalidDataException("Native API contract ownedOutputs requires version 3.");
+
+        if (version == 3 && ownedOutputs.Count == 0)
+            throw new InvalidDataException("Native API contract version 3 requires at least one owned output.");
+
         var selected = symbols.ToHashSet(StringComparer.Ordinal);
         foreach (var (acquire, release) in ownedReturns)
         {
@@ -93,14 +104,22 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
                 throw new InvalidDataException($"Owned return '{acquire}' and its distinct release '{release}' must both be selected.");
         }
 
-        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns);
+        foreach (var (acquire, output) in ownedOutputs)
+        {
+            if (acquire == output.Release || !selected.Contains(acquire) || !selected.Contains(output.Release))
+                throw new InvalidDataException($"Owned output '{acquire}' and its distinct release '{output.Release}' must both be selected.");
+
+            if (ownedReturns.ContainsKey(acquire))
+                throw new InvalidDataException($"Function '{acquire}' cannot declare both an owned return and an owned output.");
+        }
+
+        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs);
     }
 
     /// <summary>
-    /// Validates the selected functions after partial ABI filtering. This
-    /// initial contract admits only direct, mutable object pointer returns
-    /// paired with a void release of exactly the same native pointer type.
-    /// It does not establish runtime ownership, nullability or release behavior.
+    /// Validates explicit ownership declarations after partial ABI filtering.
+    /// Signature checks cannot establish the library's runtime ownership,
+    /// nullability or release behavior.
     /// </summary>
     public void Validate(BindingModel model)
     {
@@ -124,10 +143,25 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
                 throw new InvalidDataException($"Release '{release}' must return void and accept exactly the owned pointer type of '{acquire}'.");
         }
 
+        foreach (var (acquire, output) in OwnedOutputs)
+        {
+            ValidateOwnedOutput(model, acquire, output);
+        }
+
         model.Metadata["selection.contract.version"] = Version.ToString(CultureInfo.InvariantCulture);
         foreach (var (acquire, release) in OwnedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             model.Metadata["ownership.return." + acquire] = release;
+        }
+
+        foreach (var (acquire, output) in OwnedOutputs.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            var prefix = "ownership.output." + acquire + ".";
+            model.Metadata[prefix + "parameter"] = output.Parameter.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "successCode"] = output.SuccessCode.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "release"] = output.Release;
+            model.Metadata[prefix + "releaseSuccessCode"] = output.ReleaseSuccessCode.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "releaseConsumes"] = output.ReleaseConsumes;
         }
     }
 

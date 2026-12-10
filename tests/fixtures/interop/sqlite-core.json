@@ -1,5 +1,5 @@
 {
-    "version": 1,
+    "version": 3,
     "symbols": [
         "sqlite3_open",
         "sqlite3_close",
@@ -12,5 +12,21 @@
         "SQLITE_OK",
         "SQLITE_ROW",
         "SQLITE_DONE"
-    ]
+    ],
+    "ownedOutputs": {
+        "sqlite3_open": {
+            "parameter": 1,
+            "successCode": 0,
+            "release": "sqlite3_close",
+            "releaseSuccessCode": 0,
+            "releaseConsumes": "onSuccess"
+        },
+        "sqlite3_prepare_v2": {
+            "parameter": 3,
+            "successCode": 0,
+            "release": "sqlite3_finalize",
+            "releaseSuccessCode": 0,
+            "releaseConsumes": "always"
+        }
+    }
 }
