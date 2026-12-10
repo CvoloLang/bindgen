@@ -22,6 +22,11 @@ public sealed partial class CvoloPackageEmitter
         var prepared = Prepare(model, request, profile);
         var output = EmitNativePackage(prepared, request, diagnostics);
         HighLevelApiStage.Append(prepared, request, diagnostics, output, null);
+        if (!diagnostics.HasErrors)
+        {
+            new NativeLinkPlanStage().Append(prepared.Model, request, prepared.Profile, diagnostics, output);
+        }
+
         return output;
     }
 
@@ -408,13 +413,11 @@ public sealed partial class CvoloPackageEmitter
         }
         else
         {
-            var library = request.LibraryName;
-            if (string.IsNullOrWhiteSpace(library))
-                library = profile.Id == "vulkan" ? "vulkan" : Path.GetFileNameWithoutExtension(request.InputPath);
+            var library = NativeLibraryImport.Resolve(request, profile);
 
             foreach (var group in functions.GroupBy(x => x.CallingConvention))
             {
-                writer.Line(LibraryImportAttribute(library!, request));
+                writer.Line(LibraryImportAttribute(library));
                 writer.Line($"extern \"{Convention(group.Key)}\"");
                 writer.Line("{");
                 foreach (var function in group)
@@ -443,7 +446,7 @@ public sealed partial class CvoloPackageEmitter
 
             if (globals.Length != 0)
             {
-                writer.Line(LibraryImportAttribute(library!, request));
+                writer.Line(LibraryImportAttribute(library));
                 writer.Line("extern \"C\"");
                 writer.Line("{");
                 foreach (var global in globals)
@@ -763,15 +766,15 @@ public sealed partial class CvoloPackageEmitter
     /// executable project directory, not relative to the generated package.
     /// A bare library name alone would become -l&lt;name&gt; (glfw3.lib on Windows).
     /// </summary>
-    private static string LibraryImportAttribute(string library, BindingRequest request)
+    private static string LibraryImportAttribute(NativeLibraryImport library)
     {
-        var arguments = new List<string> { $"\"{EscapeString(library)}\"" };
-        if (!string.IsNullOrWhiteSpace(request.LibraryWinPath))
-            arguments.Add($"win: \"{EscapeString(request.LibraryWinPath)}\"");
-        if (!string.IsNullOrWhiteSpace(request.LibraryLinuxPath))
-            arguments.Add($"linux: \"{EscapeString(request.LibraryLinuxPath)}\"");
-        if (!string.IsNullOrWhiteSpace(request.LibraryMacPath))
-            arguments.Add($"mac: \"{EscapeString(request.LibraryMacPath)}\"");
+        var arguments = new List<string> { $"\"{EscapeString(library.Name)}\"" };
+        if (library.WinPath is not null)
+            arguments.Add($"win: \"{EscapeString(library.WinPath)}\"");
+        if (library.LinuxPath is not null)
+            arguments.Add($"linux: \"{EscapeString(library.LinuxPath)}\"");
+        if (library.MacPath is not null)
+            arguments.Add($"mac: \"{EscapeString(library.MacPath)}\"");
         return $"[LibraryImport({string.Join(", ", arguments)})]";
     }
 

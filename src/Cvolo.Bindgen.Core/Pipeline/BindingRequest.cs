@@ -71,6 +71,12 @@ public sealed record BindingRequest
     /// layout, opacity or verified native calling conventions.
     /// </summary>
     public bool MeasureLayout { get; init; }
+    /// <summary>
+    /// Emits the direct native link inputs as an optional machine-readable plan.
+    /// Does not build, copy, resolve or verify native binary artifacts.
+    /// </summary>
+    public bool EmitNativeLinkPlan { get; init; }
+
     public bool EmitModelJson { get; init; } = false;
     public bool Verbose { get; init; }
 

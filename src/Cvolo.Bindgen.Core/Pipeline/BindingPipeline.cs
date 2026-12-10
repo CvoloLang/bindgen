@@ -133,7 +133,7 @@ public sealed class BindingPipeline(
             var output = emitter.EmitNativePackage(prepared, request, diagnostics);
             HighLevelApiStage.Append(prepared, request, diagnostics, output, contract);
 
-            foreach (var stage in _extensions.OutputStages)
+            foreach (var stage in _extensions.OutputStages.Prepend(new NativeLinkPlanStage()))
             {
                 if (diagnostics.HasErrors)
                     break;

@@ -15,9 +15,9 @@ internal sealed class BindgenOptions
     public Option<string> Namespace { get; } = new("--namespace") { Description = "Generated Cvolo namespace." };
     public Option<string> PackageId { get; } = new("--package-id") { Description = "Generated Cvolo package id." };
     public Option<string> Library { get; } = new("--library") { Description = "Native library logical name used in [LibraryImport] for C headers." };
-    public Option<string> LibraryWin { get; } = new("--library-win") { Description = "Windows .lib path for [LibraryImport] win:, relative to the consuming executable project." };
-    public Option<string> LibraryLinux { get; } = new("--library-linux") { Description = "Linux .so path for [LibraryImport] linux:, relative to the consuming executable project." };
-    public Option<string> LibraryMac { get; } = new("--library-mac") { Description = "macOS .dylib path for [LibraryImport] mac:, relative to the consuming executable project." };
+    public Option<string> LibraryWin { get; } = new("--library-win") { Description = "Windows library name or explicit local .lib path for [LibraryImport] win:." };
+    public Option<string> LibraryLinux { get; } = new("--library-linux") { Description = "Linux library name or explicit local .so/.a/.o path for [LibraryImport] linux:." };
+    public Option<string> LibraryMac { get; } = new("--library-mac") { Description = "macOS library name or explicit local .dylib/.a/.o path for [LibraryImport] mac:." };
     public Option<string> StripPrefix { get; } = new("--strip-prefix") { Description = "Override the native prefix removed from public C-header names; defaults to the generated namespace." };
     public Option<string> RefPages { get; } = new("--refpages") { Description = "Optional Khronos OpenGL-Refpages checkout for documentation." };
     public Option<string> Clang { get; } = new("--clang") { Description = "clang executable. Default: clang." };
@@ -33,6 +33,7 @@ internal sealed class BindgenOptions
     public Option<bool> HandleMethods { get; } = new("--handle-methods") { Description = "Emit optional instance methods for typed handles; requires --typed-handles." };
     public Option<string> CStringInputs { get; } = new("--cstring-inputs") { Description = "Explicit call-scoped const char* inputs (nativeFunction:index;...), requires --typed-handles." };
     public Option<bool> NoWrappers { get; } = new("--no-wrappers") { Description = "Do not emit public thin wrappers." };
+    public Option<bool> EmitNativeLinkPlan { get; } = new("--emit-native-link-plan") { Description = "Include native-link-plan.json describing direct native linker inputs, without copying or building binaries." };
     public Option<bool> EmitModelJson { get; } = new("--emit-model-json") { Description = "Include a diagnostic binding-model.json with relative source paths." };
     public Option<bool> NoModel { get; } = new("--no-model") { Description = "Deprecated: JSON output is off by default." };
     public Option<bool> Verbose { get; } = new("--verbose") { Description = "Print generation details." };
@@ -67,6 +68,7 @@ internal sealed class BindgenOptions
         command.Add(AllowPartial);
         command.Add(PreviewLayout);
         command.Add(MeasureLayout);
+        command.Add(EmitNativeLinkPlan);
         command.Add(EmitModelJson);
         command.Add(NoModel);
         command.Add(Verbose);
@@ -109,6 +111,7 @@ internal sealed class BindgenOptions
             AllowPartial = parseResult.GetValue(AllowPartial),
             PreviewLayout = parseResult.GetValue(PreviewLayout),
             MeasureLayout = parseResult.GetValue(MeasureLayout),
+            EmitNativeLinkPlan = parseResult.GetValue(EmitNativeLinkPlan),
             EmitModelJson = parseResult.GetValue(EmitModelJson) && !parseResult.GetValue(NoModel),
             Verbose = parseResult.GetValue(Verbose)
         };
