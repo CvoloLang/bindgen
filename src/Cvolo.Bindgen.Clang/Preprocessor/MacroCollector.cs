@@ -96,12 +96,7 @@ internal static partial class MacroCollector
             StringComparer.Ordinal);
         var integerNames = kinds.Where(pair => pair.Value == ExpressionKind.Integer).Select(pair => pair.Key).ToArray();
         var floatingNames = kinds.Where(pair => pair.Value == ExpressionKind.Floating).Select(pair => pair.Key).ToArray();
-        var evaluated = await NumericMacroProbe.EvaluateAsync(integerNames, request, diagnostics, cancellationToken);
-        var floating = await NumericMacroProbe.EvaluateAsync(floatingNames, request, diagnostics, cancellationToken, floating: true);
-        foreach (var (name, value) in floating)
-        {
-            evaluated.Add(name, value);
-        }
+        var evaluated = await NumericMacroProbe.EvaluateAsync(integerNames, floatingNames, request, diagnostics, cancellationToken);
         var stringNames = kinds.Where(pair => pair.Value == ExpressionKind.Other).Select(pair => pair.Key).ToArray();
         var strings = await StringMacroProbe.EvaluateAsync(stringNames, request, diagnostics, cancellationToken);
 
@@ -327,9 +322,9 @@ internal static partial class MacroCollector
 
     /// <summary>
     /// Classifies the source tokens, following aliases without evaluating
-    /// them. Clang determines the actual result type. Expressions involving
-    /// floating operands are probed separately from integer expressions;
-    /// strings are verified separately as narrow character arrays.
+    /// them. Numeric classification determines probe order, not result
+    /// type: Clang verifies the actual type, including explicit casts.
+    /// Strings are verified separately as narrow character arrays.
     /// </summary>
     private static ExpressionKind ClassifyExpression(string name, IReadOnlyDictionary<string, string> values, HashSet<string> active)
     {

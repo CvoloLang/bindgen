@@ -13,6 +13,56 @@ namespace Cvolo.Bindgen.Tests;
 public sealed class MacroTests
 {
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", PrimitiveKind.ULong, "ulong", "UL")]
+    [InlineData("x86_64-pc-windows-msvc", PrimitiveKind.ULongLong, "ulong", "UL")]
+    [InlineData("aarch64-unknown-linux-gnu", PrimitiveKind.ULong, "ulong", "UL")]
+    [InlineData("i686-unknown-linux-gnu", PrimitiveKind.UInt, "uint", "U")]
+    public async Task NumericMacroResultTypesCanDifferFromOperandCategories(string target, PrimitiveKind sizeKind, string sizeType, string sizeSuffix)
+    {
+        var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", "Macros", "mixed_numeric_values.h");
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target };
+        var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
+            new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
+        var result = await pipeline.RunAsync(request, writeOutput: false);
+
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Output);
+
+        var expected = new (string NativeName, string Name, PrimitiveKind Kind, string Type, string Value, string Literal)[]
+        {
+            ("FLOAT_CAST", "FloatCast", PrimitiveKind.Float, "float", "2.0", "2.0f"),
+            ("DOUBLE_CAST", "DoubleCast", PrimitiveKind.Double, "double", "3.0", "3.0"),
+            ("TYPEDEF_CAST", "TypedefCast", PrimitiveKind.Float, "float", "5.0", "5.0f"),
+            ("FLOAT_CAST_ALIAS", "FloatCastAlias", PrimitiveKind.Float, "float", "2.0", "2.0f"),
+            ("INTEGER_CAST", "IntegerCast", PrimitiveKind.Int, "int", "3", "3"),
+            ("INTEGER_CAST_ALIAS", "IntegerCastAlias", PrimitiveKind.Int, "int", "3", "3"),
+            ("FLOAT_SIZE", "FloatSize", sizeKind, sizeType, "4", "4" + sizeSuffix),
+            ("FLOAT_CONDITIONAL", "FloatConditional", PrimitiveKind.Float, "float", "0.25", "0.25f"),
+            ("MIXED_CONDITIONAL", "MixedConditional", PrimitiveKind.Double, "double", "2.0", "2.0"),
+            ("AFTER_INVALID", "AfterInvalid", PrimitiveKind.Float, "float", "7.0", "7.0f")
+        };
+
+        var constants = result.Output.Files.Single(file => file.RelativePath == "FixtureConstants.cvl").Content;
+        foreach (var (nativeName, name, kind, type, value, literal) in expected)
+        {
+            var constant = Assert.Single(result.Model.Constants, item => item.NativeName == nativeName);
+            Assert.Equal(new PrimitiveType(kind), constant.Type);
+            Assert.Equal(value, constant.EvaluatedValue);
+            Assert.Contains($"public global {type} {name} = {literal};", constants);
+            Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{nativeName}'"));
+        }
+
+        foreach (var name in new[] { "BAD_FLOAT_CAST", "BAD_LITERAL_CAST", "FLOAT_COMPARISON", "LONG_DOUBLE_VALUE", "NONFINITE_VALUE" })
+        {
+            Assert.DoesNotContain(result.Model.Constants, item => item.NativeName == name);
+            Assert.Single(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedMacro &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", PrimitiveKind.ULong, PrimitiveKind.Long, PrimitiveKind.ULong, "18446744073709551615", "ulong", "UL", 8)]
     [InlineData("x86_64-pc-windows-msvc", PrimitiveKind.ULongLong, PrimitiveKind.LongLong, PrimitiveKind.ULongLong, "18446744073709551615", "ulong", "UL", 8)]
     [InlineData("aarch64-unknown-linux-gnu", PrimitiveKind.ULong, PrimitiveKind.Long, PrimitiveKind.ULong, "18446744073709551615", "ulong", "UL", 8)]

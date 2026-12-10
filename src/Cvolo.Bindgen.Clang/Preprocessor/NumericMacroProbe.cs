@@ -21,7 +21,39 @@ internal static class NumericMacroProbe
 
     internal sealed record EvaluatedNumber(PrimitiveType Type, string Value);
 
-    public static async Task<Dictionary<string, EvaluatedNumber>> EvaluateAsync(string[] names, BindingRequest request, DiagnosticBag diagnostics, CancellationToken cancellationToken, bool floating = false)
+    /// <summary>
+    /// Uses token classification only to choose the first probe. A cast or
+    /// size query can change the result category. Retry missing results in
+    /// the other numeric probe without reporting a premature diagnostic.
+    /// </summary>
+    public static async Task<Dictionary<string, EvaluatedNumber>> EvaluateAsync(string[] integerNames, string[] floatingNames, BindingRequest request, DiagnosticBag diagnostics, CancellationToken cancellationToken)
+    {
+        var evaluated = await EvaluateKindAsync(integerNames, request, cancellationToken, floating: false);
+        var floating = await EvaluateKindAsync(floatingNames, request, cancellationToken, floating: true);
+        var integerFallback = await EvaluateKindAsync(floatingNames.Where(name => !floating.ContainsKey(name)).ToArray(),
+            request, cancellationToken, floating: false, strictInteger: true);
+        var floatingFallback = await EvaluateKindAsync(integerNames.Where(name => !evaluated.ContainsKey(name)).ToArray(),
+            request, cancellationToken, floating: true);
+
+        foreach (var (name, value) in floating.Concat(integerFallback).Concat(floatingFallback))
+        {
+            evaluated.Add(name, value);
+        }
+
+        foreach (var name in integerNames.Concat(floatingNames).Where(name => !evaluated.ContainsKey(name)))
+        {
+            diagnostics.Warning(DiagnosticIds.UnsupportedMacro,
+                $"Macro '{name}' skipped (Clang could not verify a supported integer or finite float/double constant expression).");
+        }
+
+        return evaluated;
+    }
+
+    /// <summary>
+    /// Evaluates one numeric category in bounded batches, isolating failed
+    /// declarations. Diagnostics are deferred until both categories fail.
+    /// </summary>
+    private static async Task<Dictionary<string, EvaluatedNumber>> EvaluateKindAsync(string[] names, BindingRequest request, CancellationToken cancellationToken, bool floating, bool strictInteger = false)
     {
         var evaluated = new Dictionary<string, EvaluatedNumber>(StringComparer.Ordinal);
         if (names.Length == 0)
@@ -48,11 +80,15 @@ internal static class NumericMacroProbe
                     "-Werror=integer-overflow", "-Werror=implicitly-unsigned-literal",
                     "-Werror=multichar", "-Werror=four-char-constants", "-Werror=unknown-escape-sequence",
                     "-Werror=pointer-arith", "-Werror=shift-count-overflow", "-Werror=shift-count-negative",
-                    "-Werror=shift-negative-value", "-Werror=shift-sign-overflow", "-Werror=division-by-zero",
+                    "-Werror=shift-negative-value", "-Werror=shift-sign-overflow", "-Werror=division-by-zero", "-Werror=literal-range",
                     "-Xclang", "-ast-dump=json", "-Xclang", "-ast-dump-filter", "-Xclang", prefix,
                     "-fsyntax-only", path]);
-                if (floating)
-                    args.Add("-Werror=literal-range");
+                // A floating-origin expression may otherwise be folded to
+                // an integer by Clang's GNU extension even when its cast is
+                // undefined (for example (int)1e100). Require a real C ICE
+                // for the integer retry rather than accepting that recovery.
+                if (strictInteger)
+                    args.Add("-Werror=gnu-folding-constant");
 
                 var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
                 if (result.ExitCode != 0)
@@ -60,10 +96,7 @@ internal static class NumericMacroProbe
                     // An unsupported macro must not invalidate unrelated
                     // constants. Split only failed batches, not every macro.
                     if (batch.Length == 1)
-                    {
-                        ReportSkipped(batch[0], diagnostics, floating);
                         return;
-                    }
 
                     var middle = batch.Length / 2;
                     await EvaluateBatchAsync(batch[..middle]);
@@ -84,8 +117,6 @@ internal static class NumericMacroProbe
                         : constants.TryGetValue(member, out var constant) ? ReadInteger(constant) : null;
                     if (value is not null)
                         evaluated.Add(batch[i], value);
-                    else
-                        ReportSkipped(batch[i], diagnostics, floating);
                 }
             }
         }
@@ -232,12 +263,5 @@ internal static class NumericMacroProbe
     private static string FormatFloating(string text)
     {
         return text.IndexOfAny(['.', 'e', 'E']) >= 0 ? text : text + ".0";
-    }
-
-    private static void ReportSkipped(string name, DiagnosticBag diagnostics, bool floating)
-    {
-        var kind = floating ? "finite float/double" : "integer";
-        diagnostics.Warning(DiagnosticIds.UnsupportedMacro,
-            $"Macro '{name}' skipped (Clang could not verify a supported {kind} constant expression).");
     }
 }
