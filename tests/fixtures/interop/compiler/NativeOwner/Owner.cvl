@@ -43,7 +43,7 @@ public extension Owner
 [UnsafeBody]
 public Owner Acquire(int available)
 {
-    return Owner { Address = (nint)NativeCreate(available) };
+    return Owner { Address: (nint)NativeCreate(available) };
 }
 
 public bool IsValid(ref Owner owner)
