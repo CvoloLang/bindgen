@@ -909,6 +909,20 @@ public sealed class CConversionTests
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("--include-headers cannot yet be combined with --preview-layout"));
     }
 
+    [Theory]
+    [InlineData("scalar_add", "public unsafe int ScalarAdd(int left, int right)", "return Fixture.Native.ScalarAdd(left, right);")]
+    [InlineData("scalar_reset", "public unsafe void ScalarReset()", "Fixture.Native.ScalarReset();")]
+    [InlineData("scalar_get", "public unsafe int ScalarGet()", "return Fixture.Native.ScalarGet();")]
+    public async Task NativeScalarWrappersRequireExplicitUnsafe(string symbol, string signature, string forwarding)
+    {
+        var result = await GenerateAsync("Functions", "scalar_safety.h", symbols: symbol);
+        AssertSuccessful(result);
+        var api = GetOutput(result, "Api");
+        Assert.Contains(signature, api);
+        Assert.Contains(forwarding, api);
+        Assert.DoesNotContain("[UnsafeBody]", api);
+    }
+
     [Fact]
     public async Task PreservesPointerTypedefNamesAndSafety()
     {
@@ -942,7 +956,8 @@ public sealed class CConversionTests
         Assert.Contains("public unsafe void UseSlot(PointerSlot slot)", api);
         Assert.Contains("public unsafe void OutputPointer(nint* value)", api);
         Assert.Contains("public unsafe void OutputConstPointer(nint* value)", api);
-        Assert.Contains("public ItemId NextId(ItemId value)", api);
+        Assert.Contains("public unsafe ItemId NextId(ItemId value)", api);
+        Assert.DoesNotContain("[UnsafeBody]", api);
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&
             diagnostic.Message.Contains("'output_pointer'"));
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased &&

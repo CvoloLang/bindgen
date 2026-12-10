@@ -487,18 +487,12 @@ public sealed partial class CvoloPackageEmitter
             // Integer <-> enum casts are explicit in Cvolo. The direct integer-to-enum
             // cast must be emitted in an unsafe context (safe casts return Option<Enum>).
             var hasEnumReturn = NativeAbiTypeLowering.IsByValueEnum(function.ReturnType, model);
-            var hasEnumArguments = function.Parameters.Any(p => NativeAbiTypeLowering.IsByValueEnum(p.Type, model));
-            var requiresUnsafe = hasEnumReturn || hasEnumArguments ||
-                profile.Safety.RequiresUnsafe(function, ret, mappedParameters.Select(x => x.Type).ToArray());
-
-            // Native calls require the existing unsafe-body contract even
-            // for scalar signatures. The alpha's syntax-only scanner can
-            // report CVL1001 because it does not recognize native calls.
-            if (!requiresUnsafe)
-                writer.Line("[UnsafeBody]");
-
+            // A foreign call is unsafe even when its signature contains only
+            // scalar values. A C prototype cannot establish memory safety.
+            // Use an explicit caller-side unsafe contract rather than relying
+            // on UnsafeBody's syntax-only operation detection in the alpha SDK.
             var declarationParameters = mappedParameters.Select(x => $"{x.Type.Text} {profile.Naming.Parameter(x.Parameter)}");
-            writer.Line($"public {(requiresUnsafe ? "unsafe " : string.Empty)}{ret.Text} {profile.Naming.Function(function)}({string.Join(", ", declarationParameters)})");
+            writer.Line($"public unsafe {ret.Text} {profile.Naming.Function(function)}({string.Join(", ", declarationParameters)})");
             writer.Line("{");
             var callParameters = string.Join(", ", function.Parameters.Select(p =>
             {
