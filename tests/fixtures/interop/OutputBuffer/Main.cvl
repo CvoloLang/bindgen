@@ -1,0 +1,58 @@
+/// <summary>
+/// Feature: generated output buffer adapters preserve native status, validate
+/// reported counts and skip invalid arguments without transferring ownership.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64.
+/// Memory Layout: native fixture owns four writable bytes for the entire test.
+/// </remarks>
+using OutputProbe;
+
+unsafe int Main()
+{
+    byte* data = Storage();
+    if (data == null)
+    {
+        return 1;
+    }
+
+    val negative = FillBuffer(data, -1);
+    val missing = FillBuffer((byte*)null, 1);
+    if (negative.Called || negative.Valid || negative.Written != 0 ||
+        missing.Called || missing.Valid || missing.Written != 0 || *data != (byte)0)
+    {
+        return 2;
+    }
+
+    val empty = FillBuffer(data, 0);
+    if (!empty.Called || !empty.Valid || empty.Status != 0 || empty.Written != 0)
+    {
+        return 3;
+    }
+
+    val filled = FillBuffer(data, 1);
+    if (!filled.Called || !filled.Valid || filled.Status != 0 || filled.Written != 1 || *data != (byte)42)
+    {
+        return 4;
+    }
+
+    val failed = FillBuffer(data, 2);
+    if (!failed.Called || failed.Valid || failed.Status != -7 || failed.Written != 0)
+    {
+        return 5;
+    }
+
+    val overflow = FillBuffer(data, 3);
+    if (!overflow.Called || overflow.Valid || overflow.Status != 0 || overflow.Written != 0)
+    {
+        return 6;
+    }
+
+    val unwritten = FillBuffer(data, 4);
+    if (!unwritten.Called || unwritten.Valid || unwritten.Status != 0 || unwritten.Written != 0)
+    {
+        return 7;
+    }
+
+    return 0;
+}

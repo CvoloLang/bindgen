@@ -1,0 +1,19 @@
+{
+  "version": 7,
+  "symbols": [
+    "probe_storage",
+    "probe_fill"
+  ],
+  "outputBuffers": {
+    "probe_fill": {
+      "pointer": 0,
+      "capacity": 1,
+      "written": 2,
+      "successCode": 0,
+      "unit": "bytes",
+      "lifetime": "call",
+      "empty": "null",
+      "writtenOn": "success"
+    }
+  }
+}

@@ -3216,6 +3216,26 @@ public sealed class CConversionTests
             Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
             Assert.Equal("null", result.Model.Metadata[prefix + "empty"]);
             Assert.Equal("success", result.Model.Metadata[prefix + "writtenOn"]);
+            if (function is "fill_bytes" or "fill_reversed")
+            {
+                var helper = result.Output!.Files.Single(file => file.RelativePath == "output-buffers.cvl").Content;
+                var name = function == "fill_bytes" ? "FillBytes" : "FillReversed";
+                var type = function == "fill_bytes" ? "byte*" : "char*";
+                var arguments = function == "fill_bytes" ? "destination, capacity, &written" : "&written, capacity, destination";
+                Assert.Contains($"public unsafe {name}BufferResult {name}Buffer({type} data, int capacity)", helper);
+                Assert.Contains("if (capacity < 0 || (capacity > 0 && data == null))", helper);
+                Assert.Contains("var int written = -1;", helper);
+                Assert.Contains($"val status = Fixture.Native.{name}({arguments});", helper);
+                Assert.Contains("if (status != -1 || written < 0 || written > capacity)", helper);
+                Assert.Contains("Called: false, Status: 0, Valid: false, Written: 0", helper);
+                Assert.Contains("Called: true, Status: status, Valid: false, Written: 0", helper);
+                Assert.Contains("Called: true, Status: status, Valid: true, Written: written", helper);
+            }
+
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "output-buffers.cvl");
+            var disabled = await GenerateAsync("Functions", "output_buffers.h", contractPath: path, emitWrappers: false);
+            AssertSuccessful(disabled);
+            Assert.DoesNotContain(disabled.Output!.Files, file => file.RelativePath == "output-buffers.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
