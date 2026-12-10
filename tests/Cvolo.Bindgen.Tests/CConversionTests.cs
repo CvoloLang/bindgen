@@ -1962,7 +1962,14 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":4,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":5,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":4,"symbols":["read_item"]}""", "requires at least one resource parent")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"resourceParents":{}}""", "resourceParents requires version 4")]
+    [InlineData("""{"version":4,"symbols":["read_item"],"resourceParents":[]}""", "resourceParents must be an object")]
+    [InlineData("""{"version":4,"symbols":["read_item"],"resourceParents":{"read_item":{"acquire":"open","parameter":0,"parameter":1}}}""", "Duplicate resource parent property")]
+    [InlineData("""{"version":4,"symbols":["read_item"],"resourceParents":{"read_item":{"unknown":0}}}""", "Unknown resource parent property")]
+    [InlineData("""{"version":4,"symbols":["read_item"],"resourceParents":{"read_item":{"acquire":"open","parameter":-1}}}""", "nonnegative parameter index")]
+    [InlineData("""{"version":4,"symbols":["read_item"],"resourceParents":{"read_item":{"acquire":"open","parameter":0}}}""", "both be owned acquisitions")]
     [InlineData("""{"version":3,"symbols":["read_item"]}""", "requires at least one owned output")]
     [InlineData("""{"version":1,"symbols":["read_item"],"ownedOutputs":{}}""", "ownedOutputs requires version 3")]
     [InlineData("""{"version":3,"symbols":["read_item"],"ownedOutputs":[]}""", "ownedOutputs must be an object")]
@@ -2131,6 +2138,109 @@ public sealed class CConversionTests
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
             }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("open_child", "open_parent", 0, null)]
+    [InlineData("open_child", "create_parent", 0, null)]
+    [InlineData("create_child", "open_parent", 0, null)]
+    [InlineData("create_child", "create_parent", 0, null)]
+    [InlineData("open_child", "open_parent", 1, "cannot be its owned output slot")]
+    [InlineData("open_child", "open_parent", 2, "out of range")]
+    [InlineData("create_child", "create_other", 0, "must match the typed native parent pointer")]
+    [InlineData("create_child", "create_child", 0, "cycle")]
+    [InlineData("create_child", "not_owned", 0, "both be owned acquisitions")]
+    public async Task ValidatesResourceParentsAgainstNativeTypes(string child, string parent, int parameter, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-resource-parent-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var symbols = new[] { "open_parent", "close_parent", "open_child", "close_child", "create_parent",
+                "destroy_parent", "create_child", "destroy_child", "create_other", "destroy_other" };
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 4,
+                symbols,
+                ownedReturns = new Dictionary<string, string>
+                {
+                    ["create_parent"] = "destroy_parent",
+                    ["create_child"] = "destroy_child",
+                    ["create_other"] = "destroy_other"
+                },
+                ownedOutputs = new Dictionary<string, object>
+                {
+                    ["open_parent"] = new { parameter = 0, successCode = 0, release = "close_parent", releaseSuccessCode = 0, releaseConsumes = "onSuccess" },
+                    ["open_child"] = new { parameter = 1, successCode = 0, release = "close_child", releaseSuccessCode = 0, releaseConsumes = "always" }
+                },
+                resourceParents = new Dictionary<string, object>
+                {
+                    [child] = new { acquire = parent, parameter }
+                }
+            });
+            await File.WriteAllTextAsync(path, json);
+
+            var result = await GenerateAsync("Functions", "resource_parents.h", contractPath: path);
+            if (message is not null)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                    diagnostic.Message.Contains(message));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var metadata = result.Model!.Metadata;
+            var prefix = "ownership.parent." + child + ".";
+            Assert.Equal("4", metadata["selection.contract.version"]);
+            Assert.Equal(parent, metadata[prefix + "acquire"]);
+            Assert.Equal(parameter.ToString(System.Globalization.CultureInfo.InvariantCulture), metadata[prefix + "parameter"]);
+
+            var ordinary = await GenerateAsync("Functions", "resource_parents.h", symbols: string.Join(";", symbols));
+            AssertSuccessful(ordinary);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RejectsTransitiveResourceParentCycle()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-resource-cycle-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 4,
+                    "symbols": ["create_parent", "destroy_parent", "create_child", "destroy_child"],
+                    "ownedReturns": {
+                        "create_parent": "destroy_parent",
+                        "create_child": "destroy_child"
+                    },
+                    "resourceParents": {
+                        "create_parent": { "acquire": "create_child", "parameter": 0 },
+                        "create_child": { "acquire": "create_parent", "parameter": 0 }
+                    }
+                }
+                """);
+            var result = await GenerateAsync("Functions", "resource_parents.h", contractPath: path);
+            Assert.False(result.Success);
+            Assert.Null(result.Output);
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                diagnostic.Message.Contains("Resource parent cycle"));
         }
         finally
         {

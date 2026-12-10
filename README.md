@@ -207,3 +207,20 @@ Version 3 adds `ownedOutputs` for native int-status functions that write a singl
 The zero-based parameter index and both signed int success codes are mandatory. The selected release must accept one matching native pointer and return int. The mandatory release consumption policy is `always` (ownership ends regardless of status) or `onSuccess` (ownership ends only when the release returns its success code). Both functions must have nonvariadic C prototypes. The validated fields are retained in model metadata under `ownership.output.<acquisition>.<field>`. Version 3 can also carry version 2 owned returns; versions 1 and 2 remain compatible. No wrappers or resource state transitions are generated yet.
 
 The SQLite core integration contract now describes sqlite3_open/close and sqlite3_prepare_v2/finalize. See the SQLite native API documentation for [open](https://www.sqlite.org/c3ref/open.html), [close](https://www.sqlite.org/c3ref/close.html), [prepare](https://www.sqlite.org/c3ref/prepare.html) and [finalize](https://www.sqlite.org/c3ref/finalize.html). In particular, an unsuccessful open can produce an owned handle, close can fail without consuming the handle, and finalize consumes a statement even on evaluation error. This contract does not describe connection/statement parent lifetime, error messages, text encoding or actual runtime release behavior verification. The existing integration job still tests the raw native API, not a generated owner.
+
+### Owned resource dependencies (version 4)
+
+Version 4 adds `resourceParents`, describing a single owned parent per child acquisition. For example, extend the SQLite ownership contract with:
+
+```json
+"resourceParents": {
+    "sqlite3_prepare_v2": {
+        "acquire": "sqlite3_open",
+        "parameter": 0
+    }
+}
+```
+
+The child and parent must both have explicit ownership declarations (owned return or owned output). The zero-based child input parameter must match the parent's native pointer type before Cvolo ABI lowering; distinct opaque types and untyped void pointers cannot establish identity. The input cannot be the child's output slot. Self-dependencies and indirect cycles are rejected. The declared policy is that the parent must remain alive until all owned children have been released, including children acquired on an error if the output is non-null. The model retains the acquisition and parameter under `ownership.parent.<child>.acquire` and `ownership.parent.<child>.parameter`.
+
+The SQLite core integration contract now declares that a prepared statement depends on its connection. Versions 1–3 remain compatible. This metadata does not enforce release order at runtime, count children, or prevent aliasing and does not generate wrappers. Borrowed pointers, invalidation by other operations, multiple parents and alternative acquisition families are not described by this schema.

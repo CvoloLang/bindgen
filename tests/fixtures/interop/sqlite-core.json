@@ -1,5 +1,5 @@
 {
-    "version": 3,
+    "version": 4,
     "symbols": [
         "sqlite3_open",
         "sqlite3_close",
@@ -27,6 +27,12 @@
             "release": "sqlite3_finalize",
             "releaseSuccessCode": 0,
             "releaseConsumes": "always"
+        }
+    },
+    "resourceParents": {
+        "sqlite3_prepare_v2": {
+            "acquire": "sqlite3_open",
+            "parameter": 0
         }
     }
 }

@@ -12,7 +12,7 @@ namespace Cvolo.Bindgen.Core.Pipeline;
 /// Reads explicit native API selection and bounded ownership declarations.
 /// Unknown properties and unsupported semantics are rejected rather than ignored.
 /// </summary>
-internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs)
+internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs, IReadOnlyDictionary<string, NativeResourceParent> ResourceParents)
 {
     public static async Task<NativeApiContract> ReadAsync(string path, CancellationToken cancellationToken)
     {
@@ -27,6 +27,7 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         var symbols = new List<string>();
         var ownedReturns = new Dictionary<string, string>(StringComparer.Ordinal);
         var ownedOutputs = new Dictionary<string, NativeOwnedOutput>(StringComparer.Ordinal);
+        var resourceParents = new Dictionary<string, NativeResourceParent>(StringComparer.Ordinal);
         foreach (var property in root.EnumerateObject())
         {
             if (!properties.Add(property.Name))
@@ -35,8 +36,8 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             switch (property.Name)
             {
                 case "version":
-                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3))
-                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2 or 3.");
+                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3 or 4))
+                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2, 3 or 4.");
 
                     break;
 
@@ -74,13 +75,17 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
                     ReadOwnedOutputs(property.Value, ownedOutputs);
                     break;
 
+                case "resourceParents":
+                    ReadResourceParents(property.Value, resourceParents);
+                    break;
+
                 default:
                     throw new InvalidDataException($"Unknown native API contract property '{property.Name}'.");
             }
         }
 
         if (version == 0)
-            throw new InvalidDataException("Native API contract requires version 1, 2 or 3.");
+            throw new InvalidDataException("Native API contract requires version 1, 2, 3 or 4.");
 
         if (symbols.Count == 0)
             throw new InvalidDataException("Native API contract requires at least one symbol.");
@@ -96,6 +101,12 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
 
         if (version == 3 && ownedOutputs.Count == 0)
             throw new InvalidDataException("Native API contract version 3 requires at least one owned output.");
+
+        if (version < 4 && properties.Contains("resourceParents"))
+            throw new InvalidDataException("Native API contract resourceParents requires version 4.");
+
+        if (version == 4 && resourceParents.Count == 0)
+            throw new InvalidDataException("Native API contract version 4 requires at least one resource parent.");
 
         var selected = symbols.ToHashSet(StringComparer.Ordinal);
         foreach (var (acquire, release) in ownedReturns)
@@ -113,7 +124,8 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
                 throw new InvalidDataException($"Function '{acquire}' cannot declare both an owned return and an owned output.");
         }
 
-        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs);
+        CheckResourceParentGraph(resourceParents, ownedReturns, ownedOutputs);
+        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs, resourceParents);
     }
 
     /// <summary>
@@ -148,6 +160,11 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             ValidateOwnedOutput(model, acquire, output);
         }
 
+        foreach (var (child, parent) in ResourceParents)
+        {
+            ValidateResourceParent(model, child, parent);
+        }
+
         model.Metadata["selection.contract.version"] = Version.ToString(CultureInfo.InvariantCulture);
         foreach (var (acquire, release) in OwnedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
@@ -162,6 +179,13 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             model.Metadata[prefix + "release"] = output.Release;
             model.Metadata[prefix + "releaseSuccessCode"] = output.ReleaseSuccessCode.ToString(CultureInfo.InvariantCulture);
             model.Metadata[prefix + "releaseConsumes"] = output.ReleaseConsumes;
+        }
+
+        foreach (var (child, parent) in ResourceParents.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            var prefix = "ownership.parent." + child + ".";
+            model.Metadata[prefix + "acquire"] = parent.Acquire;
+            model.Metadata[prefix + "parameter"] = parent.Parameter.ToString(CultureInfo.InvariantCulture);
         }
     }
 
