@@ -2614,6 +2614,35 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("visitor", "public unsafe \"C\" delegate int Visitor(Child* arg0);", "public struct Child")]
+    [InlineData("item", "public struct Item", "public struct Child")]
+    [InlineData("status", "public enum Status", null)]
+    public async Task ExplicitlySelectedTypesArePublicApiRoots(string symbol, string declaration, string? dependency)
+    {
+        var result = await GenerateAsync("Functions", "symbol_selection.h", symbols: symbol);
+        AssertSuccessful(result);
+        Assert.Empty(result.Model!.Functions);
+        var types = GetOutput(result, "Types");
+        Assert.Contains(declaration, types);
+        if (dependency is not null)
+            Assert.Contains(dependency, types);
+
+        Assert.DoesNotContain("Unrelated", types);
+    }
+
+    [Fact]
+    public async Task ExplicitCallbackSelectionDoesNotRequireFixedParameterUse()
+    {
+        var result = await GenerateAsync("Functions", "persistent_callbacks.h",
+            symbols: "event_callback;unsubscribe_variadic", emitWrappers: false);
+        AssertSuccessful(result);
+
+        Assert.Contains("public unsafe \"C\" delegate int EventCallback(int arg0, void* arg1);", GetOutput(result, "Types"));
+        Assert.Contains("internal int UnsubscribeVariadic(void* token, ...);", GetOutput(result, "Native"));
+        Assert.Null(result.Model!.Find<CallbackDeclaration>("reverse_callback"));
+    }
+
+    [Theory]
     [InlineData("not_present", false)]
     [InlineData("READ_ITEM", false)]
     [InlineData(" ; ", false)]

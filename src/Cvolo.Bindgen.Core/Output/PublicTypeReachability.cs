@@ -7,7 +7,8 @@ namespace Cvolo.Bindgen.Core.Output;
 
 /// <summary>
 /// Finds native types that must be public because a public API signature (or a
-/// transitively-public aggregate / alias / callback) exposes them.
+/// transitively-public aggregate / alias / callback) exposes them, or because
+/// the user explicitly selected a native type as an API root.
 /// </summary>
 internal sealed class PublicTypeReachability
 {
@@ -17,6 +18,24 @@ internal sealed class PublicTypeReachability
     public PublicTypeReachability(BindingModel model)
     {
         _model = model;
+
+        // Explicit type selections are API roots, even when no fixed function
+        // signature mentions them (for example a callback passed via varargs).
+        if (model.Metadata.TryGetValue("selection.symbols", out var selection))
+        {
+            foreach (var name in selection.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (model.Find<AliasDeclaration>(name) is not null ||
+                    model.Find<StructDeclaration>(name) is not null ||
+                    model.Find<UnionDeclaration>(name) is not null ||
+                    model.Find<EnumDeclaration>(name) is not null ||
+                    model.Find<CallbackDeclaration>(name) is not null)
+                {
+                    VisitNamed(name);
+                }
+            }
+        }
+
         foreach (var function in model.Functions)
         {
             Visit(function.ReturnType);
