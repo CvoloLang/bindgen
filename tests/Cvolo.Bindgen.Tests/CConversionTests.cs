@@ -338,7 +338,6 @@ public sealed class CConversionTests
     }
 
     [Theory]
-    [InlineData("unsupported_callback", "included_callback")]
     [InlineData("unsupported_aligned", "included_aligned_chain")]
     public async Task DoesNotInventUnsupportedIncludedTypedefs(string symbol, string alias)
     {
@@ -414,6 +413,83 @@ public sealed class CConversionTests
         Assert.Null(unnamed.Model.Find<AliasDeclaration>("anonymous_pointer"));
         Assert.Contains(unnamed.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedType &&
             diagnostic.Message.Contains("'anonymous_pointer'"));
+    }
+
+    [Fact]
+    public async Task ImportsPreviouslyUnsupportedIncludedCallback()
+    {
+        var result = await GenerateAsync("Types", "included_pointer_types.h", symbols: "use_included_callback");
+        AssertSuccessful(result);
+        Assert.NotNull(result.Model!.Find<CallbackDeclaration>("included_callback"));
+        Assert.Contains("delegate int IncludedCallback(int arg0);", GetOutput(result, "Types"));
+        Assert.Contains("UseIncludedCallback(IncludedCallback callback)", GetOutput(result, "Native"));
+    }
+
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task ResolvesIncludedCallbackTypedefsAndPreservesAliases(string target)
+    {
+        const string symbols = "register_handler;get_handler;register_slot;register_function_pointer;use_table";
+        var result = await GenerateAsync("Functions", "included_callbacks.h", target, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var handler = model.Find<CallbackDeclaration>("external_handler")!;
+        Assert.Equal(integer, handler.ReturnType);
+        Assert.Equal(new PointerType(integer, IsConst: true), handler.Parameters[0].Type);
+        Assert.Equal(new PointerType(new NamedType("callback_context")), handler.Parameters[1].Type);
+        Assert.Equal(CallingConvention.C, handler.CallingConvention);
+        Assert.True(handler.HasPrototype);
+        Assert.False(handler.IsVariadic);
+        Assert.Equal(new NamedType("external_handler"), model.Find<AliasDeclaration>("external_handler_alias")!.TargetType);
+        Assert.Equal(new NamedType("external_handler_alias"), model.Find<AliasDeclaration>("external_handler_chain")!.TargetType);
+        var slot = Assert.IsType<PointerType>(model.Find<AliasDeclaration>("external_handler_slot")!.TargetType);
+        Assert.IsType<FunctionPointerType>(slot.ElementType);
+        Assert.NotNull(model.Find<CallbackDeclaration>("external_function_pointer"));
+        Assert.Null(model.Find<CallbackDeclaration>("external_function"));
+        Assert.Null(model.Find<CallbackDeclaration>("external_unused"));
+        Assert.Null(model.Find<StructDeclaration>("callback_context"));
+        Assert.Equal(2, model.Callbacks.Count());
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("public unsafe \"C\" delegate int ExternalHandler(int* arg0, void* arg1);", types);
+        Assert.Contains("alias ExternalHandlerAlias = ExternalHandler;", types);
+        Assert.Contains("alias ExternalHandlerChain = ExternalHandlerAlias;", types);
+        Assert.Contains("alias ExternalHandlerSlot = nint*;", types);
+        Assert.Contains("delegate int ExternalFunctionPointer(int arg0);", types);
+        Assert.Contains("ExternalHandlerAlias Callback;", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("RegisterHandler(ExternalHandlerChain value)", native);
+        Assert.Contains("ExternalHandler GetHandler()", native);
+        Assert.Contains("RegisterSlot(ExternalHandlerSlot value)", native);
+        Assert.Contains("RegisterFunctionPointer(ExternalFunctionPointer value)", native);
+    }
+
+    [Theory]
+    [InlineData("register_legacy", "external_legacy", DiagnosticIds.UnsupportedDeclaration)]
+    [InlineData("register_variadic", "external_variadic", DiagnosticIds.UnsupportedDeclaration)]
+    [InlineData("register_aggregate", "external_aggregate", DiagnosticIds.UnsupportedLayout)]
+    [InlineData("register_fastcall", "external_fastcall", DiagnosticIds.UnsupportedDeclaration)]
+    public async Task RejectsUnsupportedIncludedCallbacksThroughSharedValidator(string symbol, string callbackName, string diagnosticId)
+    {
+        var result = await GenerateAsync("Functions", "included_callbacks.h", "i686-pc-windows-msvc", symbols: symbol + ";independent");
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Model.Find<CallbackDeclaration>(callbackName));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == diagnosticId &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{callbackName}'"));
+    }
+
+    [Fact]
+    public async Task ResolvesIncludedStdcallFromEffectiveClangType()
+    {
+        var result = await GenerateAsync("Functions", "included_callbacks.h", "i686-pc-windows-msvc", symbols: "register_stdcall");
+        AssertSuccessful(result);
+        Assert.Equal(CallingConvention.System, result.Model!.Find<CallbackDeclaration>("external_stdcall")!.CallingConvention);
+        Assert.Contains("public unsafe \"system\" delegate int ExternalStdcall(int arg0);", GetOutput(result, "Types"));
     }
 
     [Fact]

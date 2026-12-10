@@ -17,5 +17,5 @@ void use_const_slot(included_const_slot value);
 void use_fields(struct included_fields* value);
 typedef included_chain local_chain;
 void use_local(local_chain value);
-void unsupported_callback(included_callback callback);
+void use_included_callback(included_callback callback);
 void unsupported_aligned(included_aligned_chain value);

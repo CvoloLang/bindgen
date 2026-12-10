@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Models.Types;
 
 namespace Cvolo.Bindgen.Clang.Parsing;
@@ -8,8 +9,9 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 /// <summary>
 /// Materializes referenced C pointer typedefs from included headers without
 /// importing unrelated declarations. Ordinary pointers to supported
-/// primitives and named external opaque records are admitted; Clang's
-/// type tree supplies pointer depth and qualifiers hidden behind typedefs.
+/// primitives and named external opaque records are admitted, as well as
+/// function pointers with ordinary scalar/address signatures. Clang's type
+/// tree supplies pointer depth, calling conventions and hidden qualifiers.
 /// </summary>
 internal static class IncludedPointerTypedefs
 {
@@ -42,7 +44,8 @@ internal static class IncludedPointerTypedefs
                 group => (Name: ReadString(group.First(), "name")!, Tag: ReadString(group.First(), "tagUsed")!), StringComparer.Ordinal);
 
         var visited = new HashSet<string>(StringComparer.Ordinal);
-        var aliases = new List<AliasDeclaration>();
+        var imported = new List<BindingDeclaration>();
+        var callbacks = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in model.Declarations)
         {
             foreach (var type in GetTypes(declaration))
@@ -51,7 +54,7 @@ internal static class IncludedPointerTypedefs
             }
         }
 
-        model.AddRange(aliases);
+        model.AddRange(imported);
 
         void Visit(BindingType type)
         {
@@ -68,8 +71,34 @@ internal static class IncludedPointerTypedefs
                         break;
 
                     var parsed = ReadType(child, attributed, opaqueTags);
-                    if (parsed?.Type is PointerType resolvedPointer)
-                        aliases.Add(new AliasDeclaration(named.Name, resolvedPointer));
+                    if (parsed is { IsFunction: false, Type: PointerType resolvedPointer })
+                    {
+                        imported.Add(new AliasDeclaration(named.Name, resolvedPointer));
+                    }
+                    else if (parsed is { IsFunction: false, Type: FunctionPointerType callbackType })
+                    {
+                        // Preserve nominal identity for aliases of an existing
+                        // callback typedef instead of declaring another delegate.
+                        var target = GetReferencedTypedef(child);
+                        if (target is not null)
+                        {
+                            Visit(new NamedType(target));
+                            if (!callbacks.Contains(target) && model.Find<CallbackDeclaration>(target) is null)
+                                break;
+
+                            imported.Add(new AliasDeclaration(named.Name, new NamedType(target)));
+                        }
+                        else
+                        {
+                            imported.Add(new CallbackDeclaration(named.Name, callbackType.ReturnType, callbackType.Parameters, callbackType.CallingConvention)
+                            {
+                                IsVariadic = callbackType.IsVariadic,
+                                HasPrototype = callbackType.HasPrototype
+                            });
+                        }
+
+                        callbacks.Add(named.Name);
+                    }
 
                     break;
                 case PointerType pointer:
@@ -109,6 +138,24 @@ internal static class IncludedPointerTypedefs
             return CTypeSpellingParser.Parse(text) is PrimitiveType primitive ? new QualifiedType(primitive, false) : null;
         }
 
+        if (kind is "FunctionProtoType" or "FunctionNoProtoType")
+            return ReadFunction(node, attributed, opaqueTags);
+
+        if (kind == "AttributedType")
+        {
+            // For these callable attributes Clang stores original and
+            // effective type trees. Use the latter only for a recognized
+            // convention spelling; do not strip general type attributes.
+            if (!node.TryGetProperty("type", out var spelling) || ReadString(spelling, "qualType") is not { } text ||
+                !IsCallingConventionAttribute(text) ||
+                !node.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array ||
+                children.GetArrayLength() != 2)
+                return null;
+
+            var effective = ReadType(children[1], attributed, opaqueTags);
+            return effective is { IsFunction: true } ? effective : null;
+        }
+
         if (kind == "RecordType")
         {
             if (!node.TryGetProperty("decl", out var record) ||
@@ -130,7 +177,14 @@ internal static class IncludedPointerTypedefs
             return null;
 
         if (kind == "PointerType")
+        {
+            // FunctionPointerType represents the first star itself. A
+            // function typedef alone is not a stored function pointer.
+            if (inner.IsFunction)
+                return new QualifiedType(inner.Type, false);
+
             return new QualifiedType(new PointerType(inner.Type, inner.IsConst), false);
+        }
 
         if (kind == "QualType")
         {
@@ -144,6 +198,85 @@ internal static class IncludedPointerTypedefs
         }
 
         return inner;
+    }
+
+    /// <summary>
+    /// Constructs a function signature from Clang's effective type nodes.
+    /// Keep prototype and variadic flags for the shared ABI validator.
+    /// A bare function type is temporary until its pointer is encountered.
+    /// Nested callable signatures are not imported in this initial subset.
+    /// </summary>
+    private static QualifiedType? ReadFunction(JsonElement node, HashSet<string> attributed,
+        IReadOnlyDictionary<string, (string Name, string Tag)> opaqueTags)
+    {
+        if (!node.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array ||
+            children.GetArrayLength() == 0)
+            return null;
+
+        var types = new List<BindingType>();
+        foreach (var child in children.EnumerateArray())
+        {
+            var value = ReadType(child, attributed, opaqueTags);
+            if (value is not { IsFunction: false } || ContainsCallable(value.Type))
+                return null;
+
+            types.Add(value.Type);
+        }
+
+        var convention = ReadString(node, "cc") switch
+        {
+            "cdecl" => CallingConvention.C,
+            "stdcall" => CallingConvention.System,
+            _ => CallingConvention.Unsupported
+        };
+        var parameters = types.Skip(1).Select((type, index) => new Parameter($"arg{index}", type)).ToArray();
+        var callback = new FunctionPointerType(types[0], parameters, convention)
+        {
+            HasPrototype = ReadString(node, "kind") == "FunctionProtoType",
+            IsVariadic = node.TryGetProperty("variadic", out var variadic) && variadic.ValueKind == JsonValueKind.True
+        };
+        return new QualifiedType(callback, false, IsFunction: true);
+    }
+
+    private static bool ContainsCallable(BindingType type)
+    {
+        return type switch
+        {
+            FunctionPointerType => true,
+            PointerType pointer => ContainsCallable(pointer.ElementType),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Recognizes only explicit convention attributes whose effective
+    /// callable type Clang exposes. Other attributes remain unsupported.
+    /// </summary>
+    private static bool IsCallingConventionAttribute(string spelling)
+    {
+        return new[] { "cdecl", "stdcall", "fastcall", "thiscall", "vectorcall", "regcall", "ms_abi", "sysv_abi" }
+            .Any(name => spelling.EndsWith($" __attribute__(({name}))", StringComparison.Ordinal) &&
+                spelling.IndexOf("__attribute__", StringComparison.Ordinal) == spelling.LastIndexOf("__attribute__", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Finds a direct typedef reference through non-storage wrappers only.
+    /// The caller has already validated the resolved function pointer type.
+    /// </summary>
+    private static string? GetReferencedTypedef(JsonElement node)
+    {
+        while (ReadString(node, "kind") is "ElaboratedType" or "ParenType" or "QualType")
+        {
+            if (!TryGetTypeChild(node, out var child))
+                return null;
+
+            node = child;
+        }
+
+        if (ReadString(node, "kind") != "TypedefType" || !node.TryGetProperty("decl", out var declaration))
+            return null;
+
+        return ReadString(declaration, "name");
     }
 
     private static IEnumerable<BindingType> GetTypes(BindingDeclaration declaration)
@@ -189,5 +322,5 @@ internal static class IncludedPointerTypedefs
     /// Temporary const qualification of a type node. Top-level const is
     /// not part of the existing BindingType representation.
     /// </summary>
-    private sealed record QualifiedType(BindingType Type, bool IsConst);
+    private sealed record QualifiedType(BindingType Type, bool IsConst, bool IsFunction = false);
 }
