@@ -211,7 +211,7 @@ jobs:
           echo "Native SQLite baseline passed"
           selection=()
           if [[ "${{ matrix.case }}" == "sqlite-core" ]]; then
-            selection=(--contract tests/fixtures/interop/sqlite-core.json)
+            selection=(--contract tests/fixtures/interop/sqlite-core.json --typed-handles)
           fi
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/sqlite3.h" --api c --namespace SQLite --library sqlite3 --library-linux ./libsqlite3.so --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"
@@ -226,6 +226,16 @@ jobs:
             cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteBorrowedBytes.cvl" "$work/app/Main.cvl"
             "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
             LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+            cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteTypedHandles.cvl" "$work/app/Main.cvl"
+            "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+            cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteWrongHandle.cvl.txt" "$work/app/Main.cvl"
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release > "$work/wrong-handle.log" 2>&1; then
+              echo "Expected mismatched native handle types to be rejected."
+              exit 1
+            fi
+            cat "$work/wrong-handle.log"
+            grep -q CVL4084 "$work/wrong-handle.log"
           fi
       - name: Compile and run real miniaudio bindings
         if: matrix.case == 'miniaudio'

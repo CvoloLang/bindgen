@@ -43,19 +43,27 @@ public sealed partial class CvoloPackageEmitter
         if (request.EmitWrappers)
         {
             output.Add(layout.ApiFile(request), EmitApi(model, request, profile, diagnostics));
+            var helperNames = CollectResourceHelperNames(model, profile);
 
             if (contract is not null && (contract.OwnedOutputs.Count != 0 || contract.OwnedReturns.Count != 0))
             {
-                var ownership = EmitOwnershipSlots(model, request, profile, diagnostics, contract);
+                var ownership = EmitOwnershipSlots(model, request, profile, diagnostics, contract, helperNames);
                 if (ownership is not null)
                     output.Add("ownership-slots.cvl", ownership);
             }
 
             if (contract is not null && contract.BorrowedReturns.Count != 0)
             {
-                var borrowedBytes = EmitBorrowedBytes(model, request, profile, diagnostics, contract);
+                var borrowedBytes = EmitBorrowedBytes(model, request, profile, diagnostics, contract, helperNames);
                 if (borrowedBytes is not null)
                     output.Add("borrowed-bytes.cvl", borrowedBytes);
+            }
+
+            if (request.TypedHandles && !diagnostics.HasErrors)
+            {
+                var handles = EmitTypedHandles(model, request, profile, diagnostics, helperNames);
+                if (handles is not null)
+                    output.Add("typed-handles.cvl", handles);
             }
         }
 

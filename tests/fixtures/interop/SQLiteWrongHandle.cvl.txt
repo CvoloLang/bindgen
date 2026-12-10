@@ -1,0 +1,11 @@
+/// <summary>
+/// Feature: a database handle cannot be passed as a statement handle.
+/// Expected diagnostic: CVL4084.
+/// </summary>
+using SQLite;
+
+unsafe int Main()
+{
+    val database = Sqlite3HandleFromAddress(0);
+    return StepTyped(database);
+}

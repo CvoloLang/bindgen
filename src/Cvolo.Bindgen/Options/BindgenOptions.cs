@@ -27,6 +27,7 @@ internal sealed class BindgenOptions
     public Option<string> Contract { get; } = new("--contract") { Description = "Versioned JSON native API contract for C headers; cannot be combined with --symbols." };
     public Option<bool> AllowPartial { get; } = new("--allow-partial") { Description = "Generate supported functions, skipping unverified by-value native aggregates and opaque ABI signatures (default: fail)." };
     public Option<bool> PreviewLayout { get; } = new("--preview-layout") { Description = "Preview INC 11.9 C record layout syntax; output is not verified for compilation or native storage." };
+    public Option<bool> TypedHandles { get; } = new("--typed-handles") { Description = "Emit optional non-owning nominal handle adapters for C headers." };
     public Option<bool> NoWrappers { get; } = new("--no-wrappers") { Description = "Do not emit public thin wrappers." };
     public Option<bool> EmitModelJson { get; } = new("--emit-model-json") { Description = "Include a diagnostic binding-model.json with relative source paths." };
     public Option<bool> NoModel { get; } = new("--no-model") { Description = "Deprecated: JSON output is off by default." };
@@ -55,6 +56,7 @@ internal sealed class BindgenOptions
         command.Add(Symbols);
         command.Add(Contract);
         command.Add(NoWrappers);
+        command.Add(TypedHandles);
         command.Add(AllowPartial);
         command.Add(PreviewLayout);
         command.Add(EmitModelJson);
@@ -92,6 +94,7 @@ internal sealed class BindgenOptions
             Symbols = parseResult.GetValue(Symbols),
             ContractPath = parseResult.GetValue(Contract),
             EmitWrappers = !parseResult.GetValue(NoWrappers),
+            TypedHandles = parseResult.GetValue(TypedHandles),
             AllowPartial = parseResult.GetValue(AllowPartial),
             PreviewLayout = parseResult.GetValue(PreviewLayout),
             EmitModelJson = parseResult.GetValue(EmitModelJson) && !parseResult.GetValue(NoModel),

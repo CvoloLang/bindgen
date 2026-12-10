@@ -2367,14 +2367,53 @@ public sealed class CConversionTests
         }
     }
 
+    [Fact]
+    public async Task TypedHandlesPreserveDistinctNativeTypesWithoutChangingAbi()
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true);
+        var ordinary = await GenerateAsync("Functions", "typed_handles.h");
+        AssertSuccessful(result);
+        AssertSuccessful(ordinary);
+
+        var helper = result.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+        Assert.Contains("public struct DatabaseHandle", helper);
+        Assert.Contains("public struct StatementHandleType", helper);
+        Assert.Contains("private nint Address;", helper);
+        Assert.Contains("public unsafe DatabaseHandle CreateDatabaseTyped()", helper);
+        Assert.Contains("public unsafe int ReadStatementTyped(StatementHandleType value, int index)", helper);
+        Assert.Contains("public unsafe int CompareTyped(DatabaseHandle database, StatementHandleType statement)", helper);
+        Assert.Contains("Fixture.Compare((void*)database.Address, (void*)statement.Address)", helper);
+        Assert.Contains("public unsafe void CloseDatabaseTyped(DatabaseHandle value)", helper);
+        Assert.DoesNotContain("PrepareTyped", helper);
+        Assert.DoesNotContain("RawTyped", helper);
+        Assert.DoesNotContain("VariadicTyped", helper);
+        Assert.DoesNotContain("~DatabaseHandle", helper);
+
+        Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "typed-handles.cvl");
+        foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+        {
+            Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+        }
+    }
+
+    [Fact]
+    public async Task TypedHandlesRequirePublicWrappers()
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, emitWrappers: false);
+        Assert.False(result.Success);
+        Assert.Null(result.Output);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+            diagnostic.Message.Contains("--typed-handles requires wrappers"));
+    }
+
     /// <summary>
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

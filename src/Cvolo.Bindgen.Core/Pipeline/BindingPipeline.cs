@@ -20,6 +20,9 @@ public sealed class BindingPipeline(
         var diagnostics = new DiagnosticBag();
         try
         {
+            if (request.TypedHandles && !request.EmitWrappers)
+                throw new InvalidOperationException("--typed-handles requires wrappers; it cannot be combined with --no-wrappers.");
+
             var symbols = request.Symbols;
             NativeApiContract? contract = null;
             if (request.ContractPath is not null)
@@ -33,6 +36,9 @@ public sealed class BindingPipeline(
 
             var source = sources.Resolve(request);
             var model = await source.ReadAsync(request, diagnostics, cancellationToken);
+            if (request.TypedHandles && (model.SourceKind != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase)))
+                throw new NotSupportedException("--typed-handles currently supports C headers (.h) only.");
+
             if (symbols is not null)
             {
                 if (model.SourceKind != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase))

@@ -33,6 +33,12 @@ public sealed record BindingRequest
     /// </summary>
     public string? ContractPath { get; init; }
     public bool EmitWrappers { get; init; } = true;
+
+    /// <summary>
+    /// Emits optional nominal opaque handle adapters without changing the raw ABI.
+    /// These are non-owning values, not lifetime-managed resources.
+    /// </summary>
+    public bool TypedHandles { get; init; }
     public bool AllowPartial { get; init; } = false;
 
     /// <summary>

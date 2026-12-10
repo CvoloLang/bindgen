@@ -14,7 +14,7 @@ public sealed partial class CvoloPackageEmitter
     /// exposes a borrowed byte-sized pointer. Neither C pointer qualifiers
     /// nor ownership metadata establish encoding, extent or null termination.
     /// </summary>
-    private static string? EmitBorrowedBytes(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract)
+    private static string? EmitBorrowedBytes(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
     {
         var hasByteReturn = false;
         foreach (var function in model.Functions)
@@ -33,7 +33,7 @@ public sealed partial class CvoloPackageEmitter
         if (!hasByteReturn)
             return null;
 
-        var name = UniqueTypeName("TryCopyBorrowedBytes", "Function", CollectResourceHelperNames(model, profile));
+        var name = UniqueTypeName("TryCopyBorrowedBytes", "Function", names);
         var writer = Header(request, "Optional explicit-length borrowed byte copy helper.");
         writer.Line($"namespace {request.Namespace};");
         writer.Line();

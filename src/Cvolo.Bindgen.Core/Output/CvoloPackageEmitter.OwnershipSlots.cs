@@ -15,13 +15,11 @@ public sealed partial class CvoloPackageEmitter
     /// pointer ABI subset with void or int-status releases. Clearing one caller-owned slot
     /// does not invalidate copies, children or borrowed pointers.
     /// </summary>
-    private static string? EmitOwnershipSlots(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract)
+    private static string? EmitOwnershipSlots(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
     {
         var writer = Header(request, "Optional owned resource slot release helpers.");
         writer.Line($"namespace {request.Namespace};");
         writer.Line();
-
-        var names = CollectResourceHelperNames(model, profile);
 
         var emitted = false;
         foreach (var (acquire, definition) in contract.OwnedOutputs.OrderBy(pair => pair.Key, StringComparer.Ordinal))
