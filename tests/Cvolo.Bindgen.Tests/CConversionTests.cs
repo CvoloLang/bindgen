@@ -492,6 +492,109 @@ public sealed class CConversionTests
         Assert.Contains("public unsafe \"system\" delegate int ExternalStdcall(int arg0);", GetOutput(result, "Types"));
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "ulong")]
+    [InlineData("x86_64-pc-windows-msvc", "uint")]
+    [InlineData("aarch64-unknown-linux-gnu", "ulong")]
+    [InlineData("i686-unknown-linux-gnu", "uint")]
+    public async Task ResolvesIncludedArrayTypedefsWithNativeExtents(string target, string nativeLong)
+    {
+        const string symbols = "use_holder;consume_words;consume_grid;consume_readonly;consume_row;consume_fixed_row;consume_local";
+        var result = await GenerateAsync("Types", "included_array_types.h", target, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var words = new ArrayType(new PrimitiveType(PrimitiveKind.ULong), 4);
+        Assert.Equal(words, model.Find<AliasDeclaration>("included_words")!.TargetType);
+        Assert.Equal(words, model.Find<AliasDeclaration>("words_alias")!.TargetType);
+        Assert.Equal(new ArrayType(words, 2), model.Find<AliasDeclaration>("included_grid")!.TargetType);
+        Assert.Equal(new ArrayType(new PointerType(integer), 5), model.Find<AliasDeclaration>("included_slots")!.TargetType);
+        Assert.Equal(new PointerType(words), model.Find<AliasDeclaration>("included_row")!.TargetType);
+        Assert.Equal(new PointerType(words, IsConst: true), model.Find<AliasDeclaration>("included_fixed_row")!.TargetType);
+        Assert.Equal(new ArrayType(new PointerType(words), 2), model.Find<AliasDeclaration>("included_rows")!.TargetType);
+        Assert.Equal(new NamedType("included_words"), model.Find<AliasDeclaration>("local_words")!.TargetType);
+        Assert.False(model.Find<StructDeclaration>("array_holder")!.IsOpaque);
+        Assert.Null(model.Find<AliasDeclaration>("included_unused_array"));
+        Assert.Null(model.Find<AliasDeclaration>("included_readonly"));
+        Assert.Null(model.Find<FunctionDeclaration>("dependency_function"));
+
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.ULong)),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_words")!.Parameters).Type);
+        Assert.Equal(new PointerType(new NamedType("included_words")),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_grid")!.Parameters).Type);
+        Assert.Equal(new PointerType(integer, IsConst: true),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_readonly")!.Parameters).Type);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains($"alias IncludedWords = {nativeLong}[4];", types);
+        Assert.Contains($"alias WordsAlias = {nativeLong}[4];", types);
+        Assert.Contains($"alias IncludedGrid = {nativeLong}[4][2];", types);
+        Assert.Contains("alias IncludedSlots = int*[5];", types);
+        Assert.Contains($"alias IncludedRows = {nativeLong}[4]*[2];", types);
+        Assert.Contains($"alias IncludedRow = {nativeLong}[4]*;", types);
+        Assert.Contains($"alias IncludedFixedRow = {nativeLong}[4]*;", types);
+        Assert.Contains("alias LocalWords = IncludedWords;", types);
+        Assert.Contains("WordsAlias Words;", types);
+        Assert.Contains("IncludedGrid Grid;", types);
+        Assert.Contains("IncludedRows Rows;", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains($"ConsumeWords({nativeLong}* value)", native);
+        Assert.Contains("ConsumeGrid(IncludedWords* value)", native);
+        Assert.Contains("ConsumeReadonly(int* value)", native);
+        Assert.Contains("ConsumeRow(IncludedRow value)", native);
+        Assert.Contains("ConsumeFixedRow(IncludedFixedRow value)", native);
+        Assert.Contains("ConsumeLocal(LocalWords* value)", native);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IncludedIncompleteArraysDoNotInventInlineStorage(bool allowPartial)
+    {
+        const string symbols = "use_flexible;use_zero;use_tail;use_zero_array";
+        var result = await GenerateAsync("Types", "included_array_types.h", allowPartial: allowPartial, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var element = new PrimitiveType(PrimitiveKind.Byte);
+        Assert.Equal(new ArrayType(element, null), model.Find<AliasDeclaration>("included_tail")!.TargetType);
+        Assert.Equal(new ArrayType(element, 0), model.Find<AliasDeclaration>("included_zero")!.TargetType);
+        Assert.True(model.Find<StructDeclaration>("flexible_holder")!.IsOpaque);
+        Assert.True(model.Find<StructDeclaration>("zero_holder")!.IsOpaque);
+        var types = string.Join("\n", result.Output!.Files.Where(file => file.RelativePath.EndsWith("Types.cvl", StringComparison.Ordinal))
+            .Select(file => file.Content));
+        Assert.DoesNotContain("alias IncludedTail", types);
+        Assert.DoesNotContain("alias IncludedZero", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseFlexible(void* value)", native);
+        Assert.Contains("UseZero(void* value)", native);
+        Assert.Contains("UseTail(void* value)", native);
+        Assert.Contains("UseZeroArray(void* value)", native);
+    }
+
+    [Theory]
+    [InlineData("get_flexible")]
+    [InlineData("get_zero")]
+    public async Task RejectsRecordsEmbeddingIncludedIncompleteArraysByValue(string symbol)
+    {
+        var result = await GenerateAsync("Types", "included_array_types.h", symbols: symbol);
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{symbol}'"));
+    }
+
+    [Fact]
+    public async Task DoesNotImportAttributedIncludedArrayTypedef()
+    {
+        var result = await GenerateAsync("Types", "included_array_types.h", symbols: "unsupported_aligned");
+        AssertSuccessful(result);
+        Assert.Null(result.Model!.Find<AliasDeclaration>("included_aligned_array"));
+        Assert.Contains("UnsupportedAligned(void* value)", GetOutput(result, "Native"));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedType &&
+            diagnostic.Message.Contains("'included_aligned_array'"));
+    }
+
     [Fact]
     public async Task PreservesPointerTypedefNamesAndSafety()
     {

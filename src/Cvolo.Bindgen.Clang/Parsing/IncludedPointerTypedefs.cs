@@ -7,11 +7,10 @@ using Cvolo.Bindgen.Core.Models.Types;
 namespace Cvolo.Bindgen.Clang.Parsing;
 
 /// <summary>
-/// Materializes referenced C pointer typedefs from included headers without
-/// importing unrelated declarations. Ordinary pointers to supported
-/// primitives and named external opaque records are admitted, as well as
-/// function pointers with ordinary scalar/address signatures. Clang's type
-/// tree supplies pointer depth, calling conventions and hidden qualifiers.
+/// Materializes referenced C typedefs from included headers without
+/// importing unrelated declarations. Admits ordinary pointers, supported
+/// callable signatures and arrays of scalar or address elements. Clang's
+/// type tree supplies array extents, pointer depth, conventions and qualifiers.
 /// </summary>
 internal static class IncludedPointerTypedefs
 {
@@ -71,9 +70,9 @@ internal static class IncludedPointerTypedefs
                         break;
 
                     var parsed = ReadType(child, attributed, opaqueTags);
-                    if (parsed is { IsFunction: false, Type: PointerType resolvedPointer })
+                    if (parsed is { IsFunction: false, Type: PointerType or ArrayType })
                     {
-                        imported.Add(new AliasDeclaration(named.Name, resolvedPointer));
+                        imported.Add(new AliasDeclaration(named.Name, parsed.Type));
                     }
                     else if (parsed is { IsFunction: false, Type: FunctionPointerType callbackType })
                     {
@@ -136,6 +135,29 @@ internal static class IncludedPointerTypedefs
                 return null;
 
             return CTypeSpellingParser.Parse(text) is PrimitiveType primitive ? new QualifiedType(primitive, false) : null;
+        }
+
+        if (kind is "ConstantArrayType" or "IncompleteArrayType")
+        {
+            if (!TryGetTypeChild(node, out var element) ||
+                ReadType(element, attributed, opaqueTags) is not { IsFunction: false } item ||
+                !IsSupportedArrayElement(item.Type))
+                return null;
+
+            long? length = null;
+            if (kind == "ConstantArrayType")
+            {
+                if (!node.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number ||
+                    !size.TryGetInt64(out var extent) || extent < 0)
+                    return null;
+
+                length = extent;
+            }
+
+            // In C an array's qualification follows its element. Keep it
+            // until an enclosing pointer consumes the qualifier; an inline
+            // ArrayType itself has no const flag in the native model.
+            return new QualifiedType(new ArrayType(item.Type, length), item.IsConst);
         }
 
         if (kind is "FunctionProtoType" or "FunctionNoProtoType")
@@ -238,12 +260,29 @@ internal static class IncludedPointerTypedefs
         return new QualifiedType(callback, false, IsFunction: true);
     }
 
+    /// <summary>
+    /// Admits scalar and address elements, including nested fixed or
+    /// incomplete arrays. Do not materialize inline unverified records
+    /// or callable arrays as a side effect of resolving data typedefs.
+    /// </summary>
+    private static bool IsSupportedArrayElement(BindingType type)
+    {
+        return type switch
+        {
+            PrimitiveType { Kind: not PrimitiveKind.Void } => true,
+            PointerType pointer => !ContainsCallable(pointer),
+            ArrayType array => IsSupportedArrayElement(array.ElementType),
+            _ => false
+        };
+    }
+
     private static bool ContainsCallable(BindingType type)
     {
         return type switch
         {
             FunctionPointerType => true,
             PointerType pointer => ContainsCallable(pointer.ElementType),
+            ArrayType array => ContainsCallable(array.ElementType),
             _ => false
         };
     }
