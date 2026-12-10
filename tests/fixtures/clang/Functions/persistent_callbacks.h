@@ -19,4 +19,6 @@ int unsubscribe_const(const subscription *token);
 int unsubscribe_extra(subscription *token, int flags);
 int unsubscribe_variadic(subscription *token, ...);
 
+int unregister_subscribe_slot(void);
+
 #endif

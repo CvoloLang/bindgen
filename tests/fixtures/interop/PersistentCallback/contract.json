@@ -1,0 +1,23 @@
+{
+  "version": 9,
+  "symbols": [
+    "probe_subscribe",
+    "probe_unsubscribe",
+    "probe_dispatch"
+  ],
+  "persistentCallbacks": {
+    "probe_subscribe": {
+      "callback": 0,
+      "userdata": 1,
+      "callbackUserdata": 1,
+      "unregister": "probe_unsubscribe",
+      "unregisterSuccessCode": 0,
+      "lifetime": "registration",
+      "thread": "registration",
+      "callbackNull": "forbidden",
+      "registerFailure": "notRetained",
+      "unregisterFailure": "retained",
+      "quiescence": "onSuccess"
+    }
+  }
+}

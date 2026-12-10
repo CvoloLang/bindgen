@@ -20,7 +20,8 @@ internal static class HighLevelApiStage
         new BorrowedByteEmitter(),
         new TypedHandleEmitter(),
         new TypedBorrowedByteEmitter(),
-        new HandleMethodEmitter()
+        new HandleMethodEmitter(),
+        new PersistentCallbackSlotEmitter()
     ];
 
     public static void Append(PreparedBinding prepared, BindingRequest request, DiagnosticBag diagnostics, OutputPackage output, NativeApiContract? contract)

@@ -1,0 +1,51 @@
+/// <summary>
+/// Feature: generated persistent callback cancellation preserves a token
+/// on failure and clears it only when the native registration ends.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64.
+/// The context remains alive until cancellation succeeds on the same thread.
+/// </remarks>
+using CallbackSlotProbe;
+
+unsafe "C" int OnEvent(int value, void* context)
+{
+    return value + 2;
+}
+
+unsafe int Main()
+{
+    EventCallback callback = &OnEvent;
+    void* empty = null;
+    var nint slot = (nint)Subscribe(callback, empty);
+    if (slot != 0 || UnregisterSubscribeSlot(&slot) != 0)
+    {
+        return 1;
+    }
+
+    int context = 42;
+    void* userdata = (void*)&context;
+    slot = (nint)Subscribe(callback, userdata);
+    if (slot == 0 || Dispatch(userdata, 40) != 42)
+    {
+        return 2;
+    }
+
+    val original = slot;
+    if (UnregisterSubscribeSlot(&slot) != -7 || slot != original || Dispatch(userdata, 40) != 42)
+    {
+        return 3;
+    }
+
+    if (UnregisterSubscribeSlot(&slot) != 0 || slot != 0 || Dispatch(userdata, 40) != -1)
+    {
+        return 4;
+    }
+
+    if (UnregisterSubscribeSlot(&slot) != 0 || slot != 0)
+    {
+        return 5;
+    }
+
+    return 0;
+}

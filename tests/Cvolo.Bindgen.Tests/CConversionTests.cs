@@ -3303,7 +3303,7 @@ public sealed class CConversionTests
         try
         {
             var path = Path.Combine(directory, "fixture.json");
-            var symbols = new[] { function, unregister };
+            var symbols = new[] { function, unregister, "unregister_subscribe_slot" };
             await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
             {
                 version = 9,
@@ -3312,7 +3312,7 @@ public sealed class CConversionTests
                 {
                     [function] = new
                     {
-                        callback, userdata, callbackUserdata, unregister, unregisterSuccessCode = 0,
+                        callback, userdata, callbackUserdata, unregister, unregisterSuccessCode = -7,
                         lifetime = "registration", thread = "registration", callbackNull = "forbidden",
                         registerFailure = "notRetained", unregisterFailure = "retained", quiescence = "onSuccess"
                     }
@@ -3337,13 +3337,26 @@ public sealed class CConversionTests
             Assert.Equal(userdata.ToString(), result.Model.Metadata[prefix + "userdata"]);
             Assert.Equal(callbackUserdata.ToString(), result.Model.Metadata[prefix + "callbackUserdata"]);
             Assert.Equal(unregister, result.Model.Metadata[prefix + "unregister"]);
-            Assert.Equal("0", result.Model.Metadata[prefix + "unregisterSuccessCode"]);
+            Assert.Equal("-7", result.Model.Metadata[prefix + "unregisterSuccessCode"]);
             Assert.Equal("registration", result.Model.Metadata[prefix + "lifetime"]);
             Assert.Equal("registration", result.Model.Metadata[prefix + "thread"]);
             Assert.Equal("forbidden", result.Model.Metadata[prefix + "callbackNull"]);
             Assert.Equal("notRetained", result.Model.Metadata[prefix + "registerFailure"]);
             Assert.Equal("retained", result.Model.Metadata[prefix + "unregisterFailure"]);
             Assert.Equal("onSuccess", result.Model.Metadata[prefix + "quiescence"]);
+            var helper = result.Output!.Files.Single(file => file.RelativePath == "persistent-callback-slots.cvl").Content;
+            var helperName = function == "subscribe" ? "UnregisterSubscribeSlotFunction" : "UnregisterSubscribeReversedSlot";
+            var nativeName = unregister == "unsubscribe" ? "Unsubscribe" : "UnsubscribeAlias";
+            Assert.Contains($"public unsafe int {helperName}(nint* slot)", helper);
+            Assert.Contains("if (*slot == 0)\n    {\n        return -7;", helper.Replace("\r\n", "\n"));
+            Assert.Contains($"val status = Fixture.Native.{nativeName}((void*)*slot);", helper);
+            Assert.Contains("if (status == -7)\n    {\n        *slot = 0;", helper.Replace("\r\n", "\n"));
+            Assert.Contains("return status;", helper);
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "persistent-callback-slots.cvl");
+
+            var disabled = await GenerateAsync("Functions", "persistent_callbacks.h", contractPath: path, emitWrappers: false);
+            AssertSuccessful(disabled);
+            Assert.DoesNotContain(disabled.Output!.Files, file => file.RelativePath == "persistent-callback-slots.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
