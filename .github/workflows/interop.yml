@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-variadic, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-variadic, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -310,6 +310,8 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -I"$work/install/include" tests/fixtures/interop/libcurl_smoke.c -L"$work/app" -lcurl -o "$work/native-curl"
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-curl"
           options=()
+          symbols='curl_global_init;curl_global_cleanup;curl_easy_init;curl_easy_cleanup;curl_easy_escape;curl_easy_unescape;curl_free;curl_version;CURL_GLOBAL_DEFAULT;CURLcode'
+          http_server="$GITHUB_WORKSPACE/tests/fixtures/interop/libcurl_http_server.py"
           fixture=LibCurl
           binding_namespace=Curl
           if [[ "${{ matrix.case }}" == "libcurl-native" ]]; then
@@ -317,8 +319,13 @@ jobs:
             fixture=LibCurlNative
           elif [[ "${{ matrix.case }}" == "libcurl-namespace" ]]; then
             binding_namespace=LibCurl
+          elif [[ "${{ matrix.case }}" == "libcurl-http" ]]; then
+            fixture=LibCurlHttp
+            symbols='curl_global_init;curl_global_cleanup;curl_easy_init;curl_easy_cleanup;curl_easy_setopt;curl_easy_perform;curl_write_callback;CURL_GLOBAL_DEFAULT;CURLcode;CURLoption'
+            clang -std=c11 -Wall -Wextra -Werror -I"$work/install/include" tests/fixtures/interop/libcurl_http.c -L"$work/app" -lcurl -o "$work/native-http"
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" python3 "$http_server" "$work/native-http"
           fi
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$headers/curl.h" --api c --namespace "$binding_namespace" --library curl --library-linux ./libcurl.so --strip-prefix curl_ --target x86_64-unknown-linux-gnu --include-headers 'easy.h;curlver.h' --symbols 'curl_global_init;curl_global_cleanup;curl_easy_init;curl_easy_cleanup;curl_easy_escape;curl_easy_unescape;curl_free;curl_version;CURL_GLOBAL_DEFAULT;CURLcode' --out "$work/bindings" "${options[@]}"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$headers/curl.h" --api c --namespace "$binding_namespace" --library curl --library-linux ./libcurl.so --strip-prefix curl_ --target x86_64-unknown-linux-gnu --include-headers 'easy.h;curlver.h' --symbols "$symbols" --out "$work/bindings" "${options[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"
           if [[ "$binding_namespace" == "LibCurl" ]]; then
             # Change only the test import; generated bindings remain untouched.
@@ -336,7 +343,11 @@ jobs:
             echo "::endgroup::"
             exit 1
           fi
-          LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+          if [[ "${{ matrix.case }}" == "libcurl-http" ]]; then
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" python3 "$http_server" "$work/app/bin/Release/app"
+          else
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+          fi
       - name: Compile and run real SQLite bindings
         if: matrix.case == 'sqlite' || matrix.case == 'sqlite-core'
         shell: bash

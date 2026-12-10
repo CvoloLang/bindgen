@@ -1,0 +1,83 @@
+/// <summary>
+/// Feature: generated libcurl imports configure and perform a loopback HTTP
+/// request with a Cvolo write callback and caller-owned userdata.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. libcurl 8.12.1.
+/// Memory Layout: userdata points to a live size_t counter for the duration of
+/// the synchronous transfer; callback data is borrowed only during invocation.
+/// </remarks>
+using Curl;
+
+[LibraryImport("c")]
+extern "C"
+{
+    int memcmp(void* left, void* right, nuint count);
+}
+
+unsafe "C" nuint Receive(char* data, nuint size, nuint count, void* context)
+{
+    nuint* received = (nuint*)context;
+    nuint remaining = (nuint)12 - *received;
+    if (size != 0 && count > remaining / size)
+    {
+        return (nuint)0;
+    }
+
+    val length = size * count;
+    char* expected = (char*)"Bindgen HTTP";
+    if (memcmp((void*)data, (void*)(expected + (int)*received), length) != 0)
+    {
+        return (nuint)0;
+    }
+
+    *received = *received + length;
+    return length;
+}
+
+unsafe int CheckHttp(void* handle)
+{
+    var nuint received = 0;
+    WriteCallback callback = &Receive;
+
+    if (Curl.Native.EasySetopt(handle, (uint)CurlOption.CurloptUrl, (char*)"http://127.0.0.1:18765/bindgen") != 0 ||
+        Curl.Native.EasySetopt(handle, (uint)CurlOption.CurloptNoproxy, (char*)"*") != 0 ||
+        Curl.Native.EasySetopt(handle, (uint)CurlOption.CurloptTimeout, 5L) != 0 ||
+        Curl.Native.EasySetopt(handle, (uint)CurlOption.CurloptFailonerror, 1L) != 0 ||
+        Curl.Native.EasySetopt(handle, (uint)CurlOption.CurloptWritefunction, callback) != 0 ||
+        Curl.Native.EasySetopt(handle, (uint)CurlOption.CurloptWritedata, (void*)&received) != 0)
+    {
+        return 3;
+    }
+
+    if (EasyPerform(handle) != (CurlCode)0)
+    {
+        return 4;
+    }
+
+    if (received != (nuint)12)
+    {
+        return 5;
+    }
+
+    return 0;
+}
+
+unsafe int Main()
+{
+    if (GlobalInit(GlobalDefault) != (CurlCode)0)
+    {
+        return 1;
+    }
+
+    void* handle = EasyInit();
+    var int result = 2;
+    if (handle != null)
+    {
+        result = CheckHttp(handle);
+        EasyCleanup(handle);
+    }
+
+    GlobalCleanup();
+    return result;
+}
