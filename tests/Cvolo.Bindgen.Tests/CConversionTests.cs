@@ -2680,7 +2680,14 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":7,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":8,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":7,"symbols":["read_item"]}""", "requires at least one output buffer")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"outputBuffers":{}}""", "outputBuffers requires version 7")]
+    [InlineData("""{"version":7,"symbols":["read_item"],"outputBuffers":{"read_item":{"pointer":0,"capacity":1,"written":1}}}""", "distinct nonnegative")]
+    [InlineData("""{"version":7,"symbols":["read_item"],"outputBuffers":{"read_item":{"pointer":0,"capacity":1,"written":2}}}""", "explicit integer success code")]
+    [InlineData("""{"version":7,"symbols":["read_item"],"outputBuffers":{"read_item":{"pointer":0,"capacity":1,"written":2,"successCode":0,"unit":"bytes","lifetime":"call","empty":"null","writtenOn":"always"}}}""", "writtenOn success")]
+    [InlineData("""{"version":7,"symbols":["read_item"],"outputBuffers":{"other":{"pointer":0,"capacity":1,"written":2,"successCode":0,"unit":"bytes","lifetime":"call","empty":"null","writtenOn":"success"}}}""", "must be selected")]
+    [InlineData("""{"version":7,"symbols":["read_item"],"inputBuffers":{"read_item":{"pointer":0,"length":1,"unit":"bytes","lifetime":"call","empty":"null"}},"outputBuffers":{"read_item":{"pointer":2,"capacity":1,"written":3,"successCode":0,"unit":"bytes","lifetime":"call","empty":"null","writtenOn":"success"}}}""", "must not share parameters")]
     [InlineData("""{"version":6,"symbols":["read_item"]}""", "requires at least one input buffer")]
     [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":{},"inputBuffers":{}}""", "requires at least one borrowed return")]
     [InlineData("""{"version":1,"symbols":["read_item"],"inputBuffers":{}}""", "inputBuffers requires version 6")]
@@ -3136,6 +3143,67 @@ public sealed class CConversionTests
             Assert.Equal("bytes", result.Model.Metadata[prefix + "unit"]);
             Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
             Assert.Equal("null", result.Model.Metadata[prefix + "empty"]);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("fill_bytes", 0, 1, 2, true, null)]
+    [InlineData("fill_reversed", 2, 1, 0, true, null)]
+    [InlineData("fill_alias", 0, 1, 2, true, null)]
+    [InlineData("fill_readonly", 0, 1, 2, false, "writable single-level byte pointer")]
+    [InlineData("fill_words", 0, 1, 2, false, "writable single-level byte pointer")]
+    [InlineData("fill_unsigned", 0, 1, 2, false, "native int byte capacity")]
+    [InlineData("fill_const_count", 0, 1, 2, false, "writable native int pointer")]
+    [InlineData("fill_wrong_count", 0, 1, 2, false, "writable native int pointer")]
+    [InlineData("fill_void", 0, 1, 2, false, "native int status result")]
+    [InlineData("fill_variadic", 0, 1, 2, false, "nonvariadic C prototype")]
+    [InlineData("fill_bytes", 0, 1, 3, false, "out of range")]
+    public async Task ValidatesOutputBufferContracts(string function, int pointer, int capacity, int written, bool success, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-output-buffer-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 7,
+                symbols = new[] { function },
+                outputBuffers = new Dictionary<string, object>
+                {
+                    [function] = new { pointer, capacity, written, successCode = -1, unit = "bytes", lifetime = "call", empty = "null", writtenOn = "success" }
+                }
+            }));
+
+            var result = await GenerateAsync("Functions", "output_buffers.h", contractPath: path);
+            if (!success)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains(message!));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var ordinary = await GenerateAsync("Functions", "output_buffers.h", symbols: function);
+            AssertSuccessful(ordinary);
+            var prefix = "buffer.output." + function + ".";
+            Assert.Equal("7", result.Model!.Metadata["selection.contract.version"]);
+            Assert.Equal(pointer.ToString(), result.Model.Metadata[prefix + "pointer"]);
+            Assert.Equal(capacity.ToString(), result.Model.Metadata[prefix + "capacity"]);
+            Assert.Equal(written.ToString(), result.Model.Metadata[prefix + "written"]);
+            Assert.Equal("-1", result.Model.Metadata[prefix + "successCode"]);
+            Assert.Equal("bytes", result.Model.Metadata[prefix + "unit"]);
+            Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
+            Assert.Equal("null", result.Model.Metadata[prefix + "empty"]);
+            Assert.Equal("success", result.Model.Metadata[prefix + "writtenOn"]);
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));

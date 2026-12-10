@@ -356,6 +356,31 @@ Version 6 adds `inputBuffers` for one read-only byte buffer per selected functio
 
 The zero-based parameter indices must be distinct. The first subset requires a nonvariadic C prototype, a single-level pointer to const char, signed char or unsigned char, and a native signed int byte count, including resolved typedefs. The explicit policy declares that the pointer is not retained after the call and that null with length zero is accepted. No encoding, ownership, allocation or output-buffer semantics are inferred. Version 6 requires at least one input buffer; versions 1–5 remain compatible. Validated metadata uses `buffer.input.<function>.<field>`. This is contract validation only: no slice adapter is emitted until the compiler capability gate succeeds, and native declarations remain unchanged.
 
+### Output buffer contracts (version 7)
+
+Version 7 adds one caller-owned writable byte buffer per selected function:
+
+```json
+{
+  "version": 7,
+  "symbols": ["fill_bytes"],
+  "outputBuffers": {
+    "fill_bytes": {
+      "pointer": 0,
+      "capacity": 1,
+      "written": 2,
+      "successCode": 0,
+      "unit": "bytes",
+      "lifetime": "call",
+      "empty": "null",
+      "writtenOn": "success"
+    }
+  }
+}
+```
+
+For a native prototype such as `int fill_bytes(unsigned char *data, int capacity, int *written);`, the indices identify separate parameters. The supported subset requires a mutable single-level byte pointer, signed native int capacity, writable int count pointer, and signed native int status result. Typedef chains are resolved for validation. The author asserts that neither pointer is retained, the implementation never accesses beyond the supplied capacity (including failure), null is accepted for zero capacity, and on the specified success status the count is written and lies between zero and capacity inclusive. The initial value of the count is not an input. On failure the count and buffer contents must not be treated as a valid result; the contract does not promise an unchanged buffer or zero count. The generated metadata uses `buffer.output.<function>.<field>`. Input and output contracts may coexist but must not share parameter indices, including owned output slots. Actual memory aliasing remains the caller's responsibility. Version 7 requires at least one output buffer; previous versions remain accepted. This is validation and metadata only; no automatic allocation or writable slice adapter is emitted and the native declarations are unchanged.
+
 ### Explicit-length borrowed byte copies
 
 With wrappers enabled, a validated borrowed-return contract containing a directly mapped `byte*`, `sbyte*` or `char*` result emits one `borrowed-bytes.cvl` helper per package, using the existing name-collision policy. `TryCopyBorrowedBytes(byte* source, int byteCount, byte* destination, int capacity)` copies exactly the supplied signed 32-bit length, rejects negative lengths, insufficient capacity and nonempty null pointers before writing, and accepts a zero-byte copy. The caller must supply the real source extent, a valid nonoverlapping writable destination, and keep the borrowed source valid for the duration of the call. The helper is unsafe, does not infer lengths or encodings, and does not allocate, decode, append a terminator, or transfer ownership. No new JSON schema is required. Other borrowed types and contract-free generation are unchanged.

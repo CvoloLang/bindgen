@@ -9,10 +9,10 @@ using Cvolo.Bindgen.Core.Models.Types;
 namespace Cvolo.Bindgen.Core.Pipeline;
 
 /// <summary>
-/// Reads explicit native API selection and bounded ownership declarations.
+/// Reads explicit native API selection, ownership and buffer declarations.
 /// Unknown properties and unsupported semantics are rejected rather than ignored.
 /// </summary>
-internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs, IReadOnlyDictionary<string, NativeResourceParent> ResourceParents, IReadOnlyDictionary<string, NativeBorrowedReturn> BorrowedReturns, IReadOnlyDictionary<string, NativeInputBuffer> InputBuffers)
+internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs, IReadOnlyDictionary<string, NativeResourceParent> ResourceParents, IReadOnlyDictionary<string, NativeBorrowedReturn> BorrowedReturns, IReadOnlyDictionary<string, NativeInputBuffer> InputBuffers, IReadOnlyDictionary<string, NativeOutputBuffer> OutputBuffers)
 {
     public static async Task<NativeApiContract> ReadAsync(string path, CancellationToken cancellationToken)
     {
@@ -30,6 +30,7 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         var resourceParents = new Dictionary<string, NativeResourceParent>(StringComparer.Ordinal);
         var borrowedReturns = new Dictionary<string, NativeBorrowedReturn>(StringComparer.Ordinal);
         var inputBuffers = new Dictionary<string, NativeInputBuffer>(StringComparer.Ordinal);
+        var outputBuffers = new Dictionary<string, NativeOutputBuffer>(StringComparer.Ordinal);
         foreach (var property in root.EnumerateObject())
         {
             if (!properties.Add(property.Name))
@@ -38,8 +39,8 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             switch (property.Name)
             {
                 case "version":
-                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3 or 4 or 5 or 6))
-                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2, 3, 4, 5 or 6.");
+                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3 or 4 or 5 or 6 or 7))
+                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2, 3, 4, 5, 6 or 7.");
 
                     break;
 
@@ -89,13 +90,17 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
                     ReadInputBuffers(property.Value, inputBuffers);
                     break;
 
+                case "outputBuffers":
+                    ReadOutputBuffers(property.Value, outputBuffers);
+                    break;
+
                 default:
                     throw new InvalidDataException($"Unknown native API contract property '{property.Name}'.");
             }
         }
 
         if (version == 0)
-            throw new InvalidDataException("Native API contract requires version 1, 2, 3, 4, 5 or 6.");
+            throw new InvalidDataException("Native API contract requires version 1, 2, 3, 4, 5, 6 or 7.");
 
         if (symbols.Count == 0)
             throw new InvalidDataException("Native API contract requires at least one symbol.");
@@ -130,7 +135,26 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         if (version == 6 && inputBuffers.Count == 0)
             throw new InvalidDataException("Native API contract version 6 requires at least one input buffer.");
 
+        if (version < 7 && properties.Contains("outputBuffers"))
+            throw new InvalidDataException("Native API contract outputBuffers requires version 7.");
+
+        if (version == 7 && outputBuffers.Count == 0)
+            throw new InvalidDataException("Native API contract version 7 requires at least one output buffer.");
+
         var selected = symbols.ToHashSet(StringComparer.Ordinal);
+        foreach (var (name, buffer) in outputBuffers)
+        {
+            if (!selected.Contains(name))
+                throw new InvalidDataException($"Output buffer function '{name}' must be selected.");
+
+            if (inputBuffers.TryGetValue(name, out var input) &&
+                (buffer.UsesParameter(input.Pointer) || buffer.UsesParameter(input.Length)))
+                throw new InvalidDataException($"Input and output buffer contracts for '{name}' must not share parameters.");
+
+            if (ownedOutputs.TryGetValue(name, out var output) && buffer.UsesParameter(output.Parameter))
+                throw new InvalidDataException($"Output buffer '{name}' must not share an owned output slot.");
+        }
+
         foreach (var name in inputBuffers.Keys)
         {
             if (!selected.Contains(name))
@@ -154,11 +178,11 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
 
         CheckResourceParentGraph(resourceParents, ownedReturns, ownedOutputs);
         CheckBorrowedReturns(borrowedReturns, ownedReturns, ownedOutputs, selected);
-        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs, resourceParents, borrowedReturns, inputBuffers);
+        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs, resourceParents, borrowedReturns, inputBuffers, outputBuffers);
     }
 
     /// <summary>
-    /// Validates explicit ownership declarations after partial ABI filtering.
+    /// Validates explicit ownership and buffer declarations after partial ABI filtering.
     /// Signature checks cannot establish the library's runtime ownership,
     /// nullability or release behavior.
     /// </summary>
@@ -204,6 +228,11 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             ValidateInputBuffer(model, name, buffer);
         }
 
+        foreach (var (name, buffer) in OutputBuffers)
+        {
+            ValidateOutputBuffer(model, name, buffer);
+        }
+
         model.Metadata["selection.contract.version"] = Version.ToString(CultureInfo.InvariantCulture);
         foreach (var (acquire, release) in OwnedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
@@ -235,6 +264,19 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             model.Metadata[prefix + "unit"] = "bytes";
             model.Metadata[prefix + "lifetime"] = "call";
             model.Metadata[prefix + "empty"] = "null";
+        }
+
+        foreach (var (name, buffer) in OutputBuffers.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            var prefix = "buffer.output." + name + ".";
+            model.Metadata[prefix + "pointer"] = buffer.Pointer.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "capacity"] = buffer.Capacity.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "written"] = buffer.Written.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "successCode"] = buffer.SuccessCode.ToString(CultureInfo.InvariantCulture);
+            model.Metadata[prefix + "unit"] = "bytes";
+            model.Metadata[prefix + "lifetime"] = "call";
+            model.Metadata[prefix + "empty"] = "null";
+            model.Metadata[prefix + "writtenOn"] = "success";
         }
 
         foreach (var (borrow, definition) in BorrowedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
