@@ -16,6 +16,8 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 {
     private readonly string _mainFile = NormalizePath(mainFile);
+    private readonly HashSet<string> _selectedHeaders = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private string? _declarationFile;
     private readonly Dictionary<string, string> _anonymousNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _recordNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _enumNodes = new(StringComparer.Ordinal);
@@ -41,6 +43,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             return model;
 
         _isCpp = isCpp;
+        SelectHeaders(request.IncludeHeaders, children);
         var includedTypedefs = ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
@@ -98,6 +101,47 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     }
 
     /// <summary>
+    /// Selects only explicitly named declaration files from the existing
+    /// translation unit. Never adds includes or recursively imports a directory.
+    /// Require each additional header to appear in Clang's declaration AST
+    /// so a typo or an inactive conditional include cannot silently succeed.
+    /// </summary>
+    private void SelectHeaders(string? headers, JsonElement nodes)
+    {
+        _selectedHeaders.Add(_mainFile);
+        if (headers is null)
+            return;
+
+        var entries = headers.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (entries.Length == 0)
+            throw new InvalidOperationException("--include-headers requires at least one included header path.");
+
+        var directory = Path.GetDirectoryName(_mainFile)!;
+        var pending = new HashSet<string>(_selectedHeaders.Comparer);
+        foreach (var entry in entries)
+        {
+            var path = Path.GetFullPath(entry, directory);
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"Included declaration header '{path}' was not found.", path);
+
+            if (_selectedHeaders.Add(path))
+                pending.Add(path);
+        }
+
+        string? currentFile = null;
+        foreach (var node in nodes.EnumerateArray())
+        {
+            currentFile = ResolveFile(node, currentFile);
+            if (currentFile is not null && !GetBool(node, "isImplicit") &&
+                GetString(node, "kind") is "FunctionDecl" or "VarDecl" or "RecordDecl" or "EnumDecl" or "TypedefDecl")
+                pending.Remove(currentFile);
+        }
+
+        if (pending.Count > 0)
+            throw new InvalidOperationException($"Included declaration headers not present in the Clang AST: {string.Join(", ", pending.OrderBy(path => path, StringComparer.Ordinal))}.");
+    }
+
+    /// <summary>
     /// Records compiler-resolved scalar typedefs without importing entire
     /// system headers. External aggregate declarations are marked opaque:
     /// their by-value layout is not established by a typedef spelling.
@@ -114,7 +158,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             if (string.IsNullOrWhiteSpace(name))
                 continue;
 
-            if (kind == "RecordDecl" && !IsMainFile(currentFile))
+            if (kind == "RecordDecl" && !IsSelectedHeader(currentFile))
             {
                 model.Metadata["typedef.opaque." + name] = "true";
                 continue;
@@ -123,7 +167,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             if (kind != "TypedefDecl" || !node.TryGetProperty("type", out var type))
                 continue;
 
-            if (!IsMainFile(currentFile) && !GetBool(node, "isImplicit"))
+            if (!IsSelectedHeader(currentFile) && !GetBool(node, "isImplicit"))
                 included.TryAdd(name, node);
 
             var spelling = GetString(type, "desugaredQualType") ?? GetString(type, "qualType");
@@ -133,7 +177,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 continue;
             }
 
-            if (IsMainFile(currentFile))
+            if (IsSelectedHeader(currentFile))
                 continue;
 
             // Clang's desugared spelling of an anonymous record typedef can
@@ -337,7 +381,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         foreach (var node in children.EnumerateArray())
         {
             currentFile = ResolveFile(node, currentFile);
-            if (!IsMainFile(currentFile) || GetString(node, "kind") != "TypedefDecl")
+            if (!IsSelectedHeader(currentFile) || GetString(node, "kind") != "TypedefDecl")
                 continue;
 
             var typedefName = GetString(node, "name");
@@ -377,11 +421,12 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         foreach (var node in children.EnumerateArray())
         {
             currentFile = ResolveFile(node, currentFile);
-            if (!IsMainFile(currentFile))
+            if (!IsSelectedHeader(currentFile))
                 continue;
             if (GetBool(node, "isImplicit"))
                 continue;
 
+            _declarationFile = currentFile;
             var kind = GetString(node, "kind");
             switch (kind)
             {
@@ -1213,7 +1258,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             return null;
         var line = GetInt(loc, "line") ?? 0;
         var col = GetInt(loc, "col") ?? 0;
-        return new SourceLocation(_mainFile, line, col);
+        var file = ResolveFile(node, _declarationFile) ?? _mainFile;
+        return new SourceLocation(file, line, col);
     }
 
     private static int? TryReadAlignment(JsonElement node)
@@ -1276,6 +1322,11 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             ?? GetNestedString(node, "range", "begin", "file")
             ?? GetNestedString(node, "range", "end", "file");
         return string.IsNullOrWhiteSpace(explicitFile) ? currentFile : NormalizePath(explicitFile!);
+    }
+
+    private bool IsSelectedHeader(string? file)
+    {
+        return file is not null && _selectedHeaders.Contains(file);
     }
 
     private bool IsMainFile(string? file)

@@ -22,6 +22,13 @@ public sealed record BindingRequest
     public string? Target { get; init; }
 
     /// <summary>
+    /// Explicit included C declaration headers separated by semicolons.
+    /// Relative paths are resolved against the entry header's directory.
+    /// The headers must participate in the same Clang translation unit.
+    /// </summary>
+    public string? IncludeHeaders { get; init; }
+
+    /// <summary>
     /// Exact native declaration names separated by semicolons. Null selects
     /// the full header. Dependencies are retained by the C frontend pipeline.
     /// </summary>

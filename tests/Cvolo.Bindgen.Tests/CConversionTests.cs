@@ -794,6 +794,76 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task ImportsOnlyExplicitIncludedDeclarationHeaders()
+    {
+        var baseline = await GenerateAsync("Types", "multi_header.h");
+        AssertSuccessful(baseline);
+        Assert.Null(baseline.Model!.Find<FunctionDeclaration>("library_read"));
+        Assert.Null(baseline.Model.Find<StructDeclaration>("library_record"));
+
+        var result = await GenerateAsync("Types", "multi_header.h", includeHeaders: "multi_header_types.h;multi_header_api.h;./multi_header_types.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        Assert.NotNull(model.Find<FunctionDeclaration>("entry_function"));
+        var read = model.Find<FunctionDeclaration>("library_read")!;
+        Assert.Equal(new NamedType("library_result"), read.ReturnType);
+        Assert.Equal(new PointerType(new NamedType("library_record")), Assert.Single(read.Parameters).Type);
+        Assert.EndsWith("multi_header_api.h", read.Location!.FilePath);
+        var record = model.Find<StructDeclaration>("library_record")!;
+        Assert.False(record.IsOpaque);
+        Assert.EndsWith("multi_header_types.h", record.Location!.FilePath);
+        Assert.NotNull(model.Find<EnumDeclaration>("library_result"));
+        Assert.NotNull(model.Find<CallbackDeclaration>("library_callback"));
+        Assert.Null(model.Find<FunctionDeclaration>("external_function"));
+        Assert.Null(model.Find<FunctionDeclaration>("library_internal"));
+        Assert.Null(model.Find<StructDeclaration>("external_record"));
+        Assert.Null(model.Find<ConstantDeclaration>("INCLUDED_MACRO"));
+        Assert.NotNull(model.Find<ConstantDeclaration>("ENTRY_MACRO"));
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("struct LibraryRecord", types);
+        Assert.Contains("delegate int LibraryCallback(int arg0);", types);
+        Assert.Contains("LibraryCallback Callback;", types);
+        var api = GetOutput(result, "Api");
+        Assert.Contains("LibraryResult LibraryRead(LibraryRecord* value)", api);
+        Assert.DoesNotContain("ExternalFunction(", api);
+        Assert.DoesNotContain("LibraryInternal(", api);
+    }
+
+    [Fact]
+    public async Task SelectsIncludedSymbolsWithTheirTypeDependencies()
+    {
+        var result = await GenerateAsync("Types", "multi_header.h", symbols: "library_read",
+            includeHeaders: "multi_header_types.h;multi_header_api.h");
+        AssertSuccessful(result);
+        var model = result.Model!;
+        Assert.Equal("library_read", Assert.Single(model.Functions).NativeName);
+        Assert.NotNull(model.Find<StructDeclaration>("library_record"));
+        Assert.NotNull(model.Find<CallbackDeclaration>("library_callback"));
+        Assert.NotNull(model.Find<EnumDeclaration>("library_result"));
+    }
+
+    [Theory]
+    [InlineData(";", "requires at least one")]
+    [InlineData("missing.h", "was not found")]
+    [InlineData("included_array_types.h", "not present in the Clang AST")]
+    public async Task RejectsUnavailableIncludedDeclarationHeaders(string headers, string message)
+    {
+        var result = await GenerateAsync("Types", "multi_header.h", includeHeaders: headers);
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RejectsMultiHeaderLayoutPreviewUntilSourceCoordinatesAreVerified()
+    {
+        var result = await GenerateAsync("Types", "multi_header.h", previewLayout: true, includeHeaders: "multi_header_types.h");
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("--include-headers cannot yet be combined with --preview-layout"));
+    }
+
+    [Fact]
     public async Task PreservesPointerTypedefNamesAndSafety()
     {
         var result = await GenerateAsync("Types", "pointer_aliases.h");
@@ -3376,10 +3446,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false, string? includeHeaders = null)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods, IncludeHeaders = includeHeaders };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

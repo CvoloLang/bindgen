@@ -23,6 +23,7 @@ internal sealed class BindgenOptions
     public Option<string> Clang { get; } = new("--clang") { Description = "clang executable. Default: clang." };
     public Option<string> ClangArgs { get; } = new("--clang-args") { Description = "Extra clang args separated by ';', e.g. -DWIN32;-IC:\\sdk\\include." };
     public Option<string> Target { get; } = new("--target") { Description = "Optional Clang target triple." };
+    public Option<string> IncludeHeaders { get; } = new("--include-headers") { Description = "Import declarations from explicit included C headers, separated by ';'; paths relative to the input header directory." };
     public Option<string> Symbols { get; } = new("--symbols") { Description = "Select exact native declaration names in a C header, separated by ';', retaining type dependencies." };
     public Option<string> Contract { get; } = new("--contract") { Description = "Versioned JSON native API contract for C headers; cannot be combined with --symbols." };
     public Option<bool> AllowPartial { get; } = new("--allow-partial") { Description = "Generate supported functions, skipping unverified by-value native aggregates and opaque ABI signatures (default: fail)." };
@@ -55,6 +56,7 @@ internal sealed class BindgenOptions
         command.Add(Clang);
         command.Add(ClangArgs);
         command.Add(Target);
+        command.Add(IncludeHeaders);
         command.Add(Symbols);
         command.Add(Contract);
         command.Add(NoWrappers);
@@ -95,6 +97,7 @@ internal sealed class BindgenOptions
             ClangPath = parseResult.GetValue(Clang) ?? "clang",
             ClangArgs = parseResult.GetValue(ClangArgs),
             Target = parseResult.GetValue(Target),
+            IncludeHeaders = parseResult.GetValue(IncludeHeaders),
             Symbols = parseResult.GetValue(Symbols),
             ContractPath = parseResult.GetValue(Contract),
             EmitWrappers = !parseResult.GetValue(NoWrappers),

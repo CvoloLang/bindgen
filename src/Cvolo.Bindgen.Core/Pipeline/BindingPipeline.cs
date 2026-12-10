@@ -55,6 +55,15 @@ public sealed class BindingPipeline(
             }
 
             var source = sources.Resolve(request);
+            if (request.IncludeHeaders is not null)
+            {
+                if (source.Id != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase))
+                    throw new NotSupportedException("--include-headers currently supports C headers (.h) only.");
+
+                if (request.PreviewLayout)
+                    throw new NotSupportedException("--include-headers cannot yet be combined with --preview-layout.");
+            }
+
             var model = await source.ReadAsync(request, diagnostics, cancellationToken);
             if (request.TypedHandles && (model.SourceKind != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase)))
                 throw new NotSupportedException("--typed-handles currently supports C headers (.h) only.");
