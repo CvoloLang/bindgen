@@ -320,7 +320,10 @@ internal static class IncludedPointerTypedefs
         {
             PrimitiveType { Kind: not PrimitiveKind.Void } => true,
             PointerType or FunctionPointerType => true,
-            ArrayType array => IsSupportedArrayElement(array.ElementType),
+            // A nested array may already contain a named callable element
+            // installed by the array reader after validating its signature.
+            // A bare NamedType is still rejected as an inline record value.
+            ArrayType array => array.ElementType is NamedType || IsSupportedArrayElement(array.ElementType),
             _ => false
         };
     }
