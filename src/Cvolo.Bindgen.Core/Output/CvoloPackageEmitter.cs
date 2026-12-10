@@ -554,6 +554,17 @@ public sealed partial class CvoloPackageEmitter
         var nativeFunctions = new Dictionary<FunctionDeclaration, string>();
         var procedures = new Dictionary<FunctionDeclaration, string>();
 
+        // Qualified references must not resolve a declaration instead of a
+        // namespace segment. Native is also a child of the public namespace.
+        foreach (var segment in request.Namespace.Split('.'))
+        {
+            publicNames.Add(segment);
+            nativeNames.Add(segment);
+        }
+
+        publicNames.Add("Native");
+        nativeNames.Add("Native");
+
         foreach (var (key, name) in new[]
         {
             ("version.major", "TargetVersionMajor"),

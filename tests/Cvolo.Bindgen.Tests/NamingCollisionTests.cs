@@ -53,6 +53,37 @@ public sealed class NamingCollisionTests
         Assert.Contains("int ReadValueConstant2 = 2;", constants);
     }
 
+    [Theory]
+    [InlineData("Fixture")]
+    [InlineData("Vendor.Fixture")]
+    public void ReservesNamespaceNamesWithoutChangingNativeSymbols(string namespaceName)
+    {
+        var model = new BindingModel("api.h", "clang");
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        model.Add(new AliasDeclaration("FIXTURE", new PrimitiveType(PrimitiveKind.Void)));
+        model.Add(new FunctionDeclaration("api_open", new PointerType(new NamedType("FIXTURE")), []));
+        model.Add(new FunctionDeclaration("api_close", new PrimitiveType(PrimitiveKind.Void), [new Parameter("handle", new PointerType(new NamedType("FIXTURE")))]));
+        model.Add(new FunctionDeclaration("api_native", integer, []));
+        var request = new BindingRequest { InputPath = "api.h", OutputDirectory = "unused", Namespace = namespaceName };
+        var diagnostics = new DiagnosticBag();
+        var output = new CvoloPackageEmitter().Emit(model, request, new CHeaderProfileProvider().Create("api_"), diagnostics);
+        Assert.False(diagnostics.HasErrors);
+
+        var types = output.Files.Single(file => file.RelativePath.EndsWith("Types.cvl", StringComparison.Ordinal)).Content;
+        var api = output.Files.Single(file => file.RelativePath.EndsWith("Api.cvl", StringComparison.Ordinal)).Content;
+        var native = output.Files.Single(file => file.RelativePath.EndsWith("Native.cvl", StringComparison.Ordinal)).Content;
+
+        Assert.Contains("alias FixtureAlias = void;", types);
+        Assert.Contains("FixtureAlias* Open()", api);
+        Assert.Contains("void Close(FixtureAlias* handle)", api);
+        Assert.Contains($"return {namespaceName}.Native.Open();", api);
+        Assert.Contains($"return {namespaceName}.Native.NativeFunction();", api);
+        Assert.Contains("FixtureAlias* Open()", native);
+        Assert.Contains("void Close(FixtureAlias* handle)", native);
+        Assert.Contains("[ImportName(\"api_native\")]", native);
+        Assert.Contains("int NativeFunction()", native);
+    }
+
     [Fact]
     public void ReservesLoaderAndProcedureNames()
     {
