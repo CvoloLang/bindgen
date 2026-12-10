@@ -4,7 +4,9 @@
     "probe_storage",
     "probe_fill",
     "probe_create_context",
-    "probe_transform"
+    "probe_transform",
+    "probe_read",
+    "probe_read_calls"
   ],
   "outputBuffers": {
     "probe_fill": {
@@ -32,6 +34,13 @@
     "probe_transform": {
       "pointer": 2,
       "length": 4,
+      "unit": "bytes",
+      "lifetime": "call",
+      "empty": "null"
+    },
+    "probe_read": {
+      "pointer": 3,
+      "length": 1,
       "unit": "bytes",
       "lifetime": "call",
       "empty": "null"

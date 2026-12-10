@@ -65,3 +65,23 @@ int probe_transform(buffer_context *token, int capacity, const unsigned char *so
     *written = length;
     return 0;
 }
+
+static int read_calls;
+
+int probe_read(buffer_context *token, int length, int value, const unsigned char *data)
+{
+    read_calls++;
+    if (token != &context || length < 0 || length > 4 ||
+        (length == 0 && data != NULL) || (length > 0 && data == NULL))
+        return -9;
+
+    if (value < 0)
+        return value;
+
+    return token->offset + value + (length > 0 ? data[0] : 0);
+}
+
+int probe_read_calls(void)
+{
+    return read_calls;
+}

@@ -1,7 +1,6 @@
 using System.Globalization;
 using Cvolo.Bindgen.Core.Mapping;
 using Cvolo.Bindgen.Core.Models.Declarations;
-using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Output;
 using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
@@ -47,7 +46,6 @@ internal sealed class OutputBufferEmitter : IHighLevelStep
             {
                 "data", "capacity", "destination", "written", "status", "source", "length", "inputData"
             };
-            localNames.UnionWith(context.Request.Namespace.Split('.'));
 
             if (input is not null)
             {
@@ -57,40 +55,7 @@ internal sealed class OutputBufferEmitter : IHighLevelStep
                 arguments[input.Length] = "length";
             }
 
-            var supported = true;
-            for (var index = 0; index < arguments.Length; index++)
-            {
-                if (arguments[index] is not null)
-                    continue;
-
-                var parameter = function.Parameters[index];
-                var parameterName = UniqueTypeName(context.Profile.Naming.Parameter(parameter), "Value", localNames);
-                if (parameter.Type is PrimitiveType { Kind: not PrimitiveKind.Void })
-                {
-                    declarations.Add($"{types[index]} {parameterName}");
-                    arguments[index] = parameterName;
-                }
-                else if (types[index] == "void*" && OpaqueHandleResolver.Resolve(parameter.Type, context.Model) is { } handle)
-                {
-                    if (context.Handles.TryGetValue(handle, out var nominal))
-                    {
-                        declarations.Add($"{nominal.Type} {parameterName}");
-                        arguments[index] = $"(void*){context.Request.Namespace}.{nominal.AddressAccessor}({parameterName})";
-                    }
-                    else
-                    {
-                        declarations.Add($"void* {parameterName}");
-                        arguments[index] = parameterName;
-                    }
-                }
-                else
-                {
-                    supported = false;
-                    break;
-                }
-            }
-
-            if (!supported)
+            if (!BufferAdapterArguments.TryAppend(context, function, types, arguments, declarations, localNames))
                 continue;
 
             var helper = UniqueTypeName(context.Profile.Naming.Function(function) + "Buffer", "Function", context.Names);

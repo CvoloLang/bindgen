@@ -1,5 +1,5 @@
 /// <summary>
-/// Feature: generated output buffer adapters preserve native status, validate
+/// Feature: generated input and output buffer adapters preserve native results, validate
 /// reported counts and skip invalid arguments without transferring ownership.
 /// </summary>
 /// <remarks>
@@ -78,6 +78,32 @@ unsafe int Main()
     if (!nativeFailure.Called || nativeFailure.Valid || nativeFailure.Status != -6 || nativeFailure.Written != 0)
     {
         return 11;
+    }
+
+    val read = ReadBuffer(&input, 1, context, 3);
+    if (!read.Called || read.Value != 45 || ReadCalls() != 1)
+    {
+        return 12;
+    }
+
+    val emptyRead = ReadBuffer(&input, 0, context, 3);
+    if (!emptyRead.Called || emptyRead.Value != 5 || ReadCalls() != 2)
+    {
+        return 13;
+    }
+
+    val failedRead = ReadBuffer(&input, 1, context, -7);
+    if (!failedRead.Called || failedRead.Value != -7 || ReadCalls() != 3)
+    {
+        return 14;
+    }
+
+    val negativeRead = ReadBuffer(&input, -1, context, 3);
+    val nullRead = ReadBuffer((byte*)null, 1, context, 3);
+    if (negativeRead.Called || negativeRead.Value != 0 ||
+        nullRead.Called || nullRead.Value != 0 || ReadCalls() != 3)
+    {
+        return 15;
     }
 
     return 0;

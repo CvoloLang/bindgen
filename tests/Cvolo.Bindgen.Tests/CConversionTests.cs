@@ -3185,6 +3185,49 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InputBufferAdaptersForwardAdditionalParameters(bool typedHandles)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-input-buffer-arguments-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var symbols = new[] { "create_context", "read_context", "read_unknown" };
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 6,
+                symbols,
+                inputBuffers = new Dictionary<string, object>
+                {
+                    ["read_context"] = new { pointer = 3, length = 1, unit = "bytes", lifetime = "call", empty = "null" },
+                    ["read_unknown"] = new { pointer = 0, length = 1, unit = "bytes", lifetime = "call", empty = "null" }
+                }
+            }));
+
+            var result = await GenerateAsync("Functions", "input_buffers.h", contractPath: path, typedHandles: typedHandles);
+            var ordinary = await GenerateAsync("Functions", "input_buffers.h", symbols: string.Join(";", symbols), typedHandles: typedHandles);
+            AssertSuccessful(result);
+            AssertSuccessful(ordinary);
+
+            var source = result.Output!.Files.Single(file => file.RelativePath == "input-buffers.cvl").Content;
+            var handleType = typedHandles ? "BufferContextHandle" : "void*";
+            var handleArgument = typedHandles ? "(void*)Fixture.BufferContextHandleAddress(context)" : "context";
+            Assert.Contains($"public unsafe ReadContextBufferResult ReadContextBuffer(byte* data, int length, {handleType} context, int valueValue)", source);
+            Assert.Contains($"val value = Fixture.Native.ReadContext({handleArgument}, length, valueValue, source);", source);
+            Assert.DoesNotContain("ReadUnknownBuffer", source);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("fill_bytes", 0, 1, 2, true, null)]
     [InlineData("fill_reversed", 2, 1, 0, true, null)]
     [InlineData("fill_alias", 0, 1, 2, true, null)]

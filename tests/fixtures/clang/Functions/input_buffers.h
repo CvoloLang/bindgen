@@ -13,4 +13,10 @@ int read_unsigned(const unsigned char *data, unsigned int length);
 int read_nested(const unsigned char **data, int length);
 int read_variadic(const unsigned char *data, int length, ...);
 
+typedef struct buffer_context buffer_context;
+
+buffer_context *create_context(void);
+int read_context(buffer_context *context, int length, int value, const unsigned char *data);
+int read_unknown(const unsigned char *data, int length, int *unknown);
+
 #endif
