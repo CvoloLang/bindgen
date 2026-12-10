@@ -1,0 +1,57 @@
+/// <summary>
+/// Feature: generated handle methods forward to existing typed adapters
+/// and borrow the receiver without modifying or transferring its address.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
+/// Release remains explicit through mutable handle references.
+/// </remarks>
+using SQLite;
+
+unsafe int Main()
+{
+    val opened = OpenTypedString(":memory:");
+    var database = opened.Handle;
+    if (opened.Status != SqliteOk || Sqlite3HandleAddress(database) == 0)
+    {
+        ReleaseOpenHandle(refvar database);
+        return 1;
+    }
+
+    val prepared = PrepareV2Typed(database, (char*)"SELECT ?1 + 2", -1, null);
+    var statement = prepared.Handle;
+    if (prepared.Status != SqliteOk || StmtHandleAddress(statement) == 0)
+    {
+        ReleasePrepareV2Handle(refvar statement);
+        ReleaseOpenHandle(refvar database);
+        return 2;
+    }
+
+    val original = StmtHandleAddress(statement);
+    val readOnly = statement;
+    var int result = 0;
+    if (statement.BindInt(1, 40) != SqliteOk)
+    {
+        result = 3;
+    }
+    else if (readOnly.Step() != SqliteRow || readOnly.ColumnInt(0) != 42)
+    {
+        result = 4;
+    }
+    else if (statement.Step() != SqliteDone || StmtHandleAddress(statement) != original)
+    {
+        result = 5;
+    }
+
+    if (ReleasePrepareV2Handle(refvar statement) != SqliteOk && result == 0)
+    {
+        result = 6;
+    }
+
+    if (ReleaseOpenHandle(refvar database) != SqliteOk && result == 0)
+    {
+        result = 7;
+    }
+
+    return result;
+}

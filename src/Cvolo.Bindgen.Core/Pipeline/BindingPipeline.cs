@@ -34,6 +34,9 @@ public sealed class BindingPipeline(
         var diagnostics = new DiagnosticBag();
         try
         {
+            if (request.HandleMethods && !request.TypedHandles)
+                throw new InvalidOperationException("--handle-methods requires --typed-handles.");
+
             if (request.CStringInputs is not null && !request.TypedHandles)
                 throw new InvalidOperationException("--cstring-inputs requires --typed-handles.");
 

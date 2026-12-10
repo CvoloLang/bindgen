@@ -34,9 +34,21 @@ internal sealed class HighLevelContext(PreparedBinding prepared, BindingRequest 
     /// Consumers in other files must use the accessor, not the private field.
     /// </summary>
     public Dictionary<BindingDeclaration, NominalHandleNames> Handles { get; } = [];
+
+    /// <summary>
+    /// Typed adapters actually emitted in this run, with resolved names and
+    /// signatures. Later presentation steps must not recreate the ABI plan.
+    /// </summary>
+    public List<EmittedTypedAdapter> TypedAdapters { get; } = [];
 }
 
 /// <summary>
 /// Names allocated for a nominal handle and its public address accessor.
 /// </summary>
 internal sealed record NominalHandleNames(string Type, string AddressAccessor);
+
+/// <summary>
+/// The emitted signature and its source plan. Declarations exclude the
+/// acquisition output slot, if present, and follow native parameter order.
+/// </summary>
+internal sealed record EmittedTypedAdapter(TypedAdapterPlan Plan, string Name, string ReturnType, IReadOnlyList<string> Declarations);

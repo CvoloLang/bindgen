@@ -41,6 +41,12 @@ public sealed record BindingRequest
     public bool TypedHandles { get; init; }
 
     /// <summary>
+    /// Adds optional instance methods forwarding to existing typed adapters.
+    /// Does not add ownership or change native calling semantics.
+    /// </summary>
+    public bool HandleMethods { get; init; }
+
+    /// <summary>
     /// Explicit native function:parameter-index entries for call-scoped C strings.
     /// The caller declares that the input is read-only UTF-8 and is not retained.
     /// </summary>

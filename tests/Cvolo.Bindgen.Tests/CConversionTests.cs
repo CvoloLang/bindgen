@@ -2407,7 +2407,7 @@ public sealed class CConversionTests
             await File.WriteAllTextAsync(path, """
                 {
                     "version": 3,
-                    "symbols": ["open_database", "close_database_status", "prepare_query", "finalize_statement", "prepare", "release_open_database_slot"],
+                    "symbols": ["open_database", "close_database_status", "prepare_query", "finalize_statement", "prepare", "release_open_database_slot", "read_statement"],
                     "ownedOutputs": {
                         "open_database": { "parameter": 1, "successCode": 0, "release": "close_database_status", "releaseSuccessCode": 0, "releaseConsumes": "onSuccess" },
                         "prepare_query": { "parameter": 3, "successCode": 0, "release": "finalize_statement", "releaseSuccessCode": 0, "releaseConsumes": "always" }
@@ -2415,7 +2415,7 @@ public sealed class CConversionTests
                 }
                 """);
 
-            var result = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true, cStringInputs: "open_database:0");
+            var result = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true, cStringInputs: "open_database:0", handleMethods: true);
             var ordinary = await GenerateAsync("Functions", "typed_handles.h", contractPath: path);
             AssertSuccessful(result);
             AssertSuccessful(ordinary);
@@ -2435,6 +2435,12 @@ public sealed class CConversionTests
             Assert.Contains("val statusValue = Fixture.PrepareQuery((void*)value.Address, query, status, &address, tail);", helper);
             Assert.Contains("return PrepareQueryTypedResult { Status: statusValue, Handle: handle };", helper);
             Assert.DoesNotContain("PrepareTyped(", helper);
+            var methods = result.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
+            Assert.Contains("public unsafe int ReadStatement(ref this, int index)", methods);
+            Assert.DoesNotContain("CloseDatabaseStatus(", methods);
+            Assert.DoesNotContain("FinalizeStatement(", methods);
+            Assert.DoesNotContain("OpenDatabase(", methods);
+            Assert.DoesNotContain("PrepareQuery(", methods);
             Assert.Contains("public unsafe int ReleaseOpenDatabaseHandle(refvar DatabaseHandle handle)", helper);
             Assert.Contains("public unsafe int ReleasePrepareQueryHandle(refvar StatementHandle handle)", helper);
             Assert.Contains("val status = Fixture.ReleaseOpenDatabaseSlotFunction(&address);", helper);
@@ -2636,6 +2642,41 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task HandleMethodsForwardToEmittedAdaptersWithoutChangingExistingFiles()
+    {
+        const string symbols = "read_statement;address;reset_statement;compare;prepare;create_database";
+        var result = await GenerateAsync("Functions", "typed_handles.h", symbols: symbols, typedHandles: true, handleMethods: true);
+        var ordinary = await GenerateAsync("Functions", "typed_handles.h", symbols: symbols, typedHandles: true);
+        AssertSuccessful(result);
+        AssertSuccessful(ordinary);
+
+        var methods = result.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
+        Assert.Contains("public extension StatementHandle", methods);
+        Assert.Contains("public unsafe int ReadStatement(ref this, int index)", methods);
+        Assert.Contains("return Fixture.ReadStatementTyped(this, index);", methods);
+        Assert.Contains("public unsafe int AddressMethod(ref this)", methods);
+        Assert.Contains("return Fixture.AddressTyped(this);", methods);
+        Assert.Contains("public unsafe void ResetStatement(ref this)", methods);
+        Assert.Contains("Fixture.ResetStatementTyped(this);", methods);
+        Assert.DoesNotContain("public unsafe int Compare(", methods);
+        Assert.DoesNotContain("Prepare(", methods);
+        Assert.DoesNotContain("CreateDatabase(", methods);
+        Assert.DoesNotContain(".Address;", methods);
+        Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "handle-methods.cvl");
+        Assert.Equal(ordinary.Output.Files, result.Output.Files.Where(file => file.RelativePath != "handle-methods.cvl"));
+    }
+
+    [Fact]
+    public async Task HandleMethodsRequireTypedHandles()
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", handleMethods: true);
+        Assert.False(result.Success);
+        Assert.Null(result.Output);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+            diagnostic.Message.Contains("--handle-methods requires --typed-handles"));
+    }
+
+    [Fact]
     public async Task TypedHandlesRequirePublicWrappers()
     {
         var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, emitWrappers: false);
@@ -2649,10 +2690,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

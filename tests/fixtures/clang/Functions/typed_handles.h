@@ -25,3 +25,5 @@ int write_text(char* value);
 int read_bytes(const unsigned char* value);
 int text_with_buffer(const char* text, char* buffer);
 int variadic_text(const char* text, ...);
+int address(statement* value);
+void reset_statement(statement* value);
