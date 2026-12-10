@@ -2866,6 +2866,62 @@ public sealed class CConversionTests
         }
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", null, true)]
+    [InlineData("x86_64-unknown-linux-gnu", "-fshort-enums", true)]
+    [InlineData("x86_64-pc-windows-msvc", null, false)]
+    [InlineData("aarch64-unknown-linux-gnu", null, false)]
+    public async Task VerifiesEnumFieldsInNativeAggregateCalls(string target, string? clangArgs, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_enums.h", target, allowPartial: true, clangArgs: clangArgs);
+        AssertSuccessful(result);
+        var model = result.Model!;
+        foreach (var name in new[] { "bump_enum_signed", "bump_enum_unsigned", "bump_enum_array" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "bump_enum_split", "bump_enum_packed" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.False(model.Metadata.ContainsKey("abi.global.verified.enum_global"));
+        Assert.Null(model.Find<GlobalDeclaration>("enum_global"));
+
+        if (verified)
+        {
+            var shortEnums = clangArgs is not null;
+            Assert.Equal(new PrimitiveType(shortEnums ? PrimitiveKind.SByte : PrimitiveKind.Int), model.Find<EnumDeclaration>("signed_mode")!.StorageType);
+            Assert.Equal(new PrimitiveType(shortEnums ? PrimitiveKind.Byte : PrimitiveKind.UInt), model.Find<EnumDeclaration>("unsigned_mode")!.StorageType);
+            var types = GetOutput(result, "Types");
+            Assert.Contains(shortEnums ? "enum SignedMode : sbyte" : "enum SignedMode : int", types);
+            Assert.Contains(shortEnums ? "enum UnsignedMode : byte" : "enum UnsignedMode : uint", types);
+            Assert.Contains("SignedMode Mode;", types);
+            Assert.Contains("ModeAlias Mode;", types);
+            Assert.Contains("SignedMode[8] Modes;", types);
+            Assert.Contains("EnumSigned BumpEnumSigned(EnumSigned value);", GetOutput(result, "Native"));
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("-fshort-enums")]
+    public async Task EnumAggregateCallsPassStrictValidation(string? clangArgs)
+    {
+        var result = await GenerateAsync("Records", "aggregate_enums.h",
+            symbols: "bump_enum_signed;bump_enum_unsigned;bump_enum_array", clangArgs: clangArgs);
+        AssertSuccessful(result);
+        foreach (var name in new[] { "bump_enum_signed", "bump_enum_unsigned", "bump_enum_array" })
+        {
+            Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
+        }
+    }
+
     [Fact]
     public async Task FixedArrayAggregateCallsPassStrictValidation()
     {

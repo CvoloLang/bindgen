@@ -31,6 +31,21 @@ internal static class EnumStorageResolver
     ];
 
     /// <summary>
+    /// Returns the native integer spelling used by the storage probe.
+    /// Aggregate layout checks reuse the same compatible-type vocabulary.
+    /// </summary>
+    internal static string? GetStorageSpelling(PrimitiveKind kind)
+    {
+        foreach (var (spelling, candidate) in StorageTypes)
+        {
+            if (candidate == kind)
+                return spelling;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Replaces unresolved native enum spellings from the declaration parser
     /// with verified integer types. An unresolved storage type is fatal:
     /// returning a guessed layout could corrupt an aggregate or native call.

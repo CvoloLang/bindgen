@@ -114,4 +114,24 @@ typedef struct
 fixture_array_small fixture_bump_array_small(fixture_array_small value);
 fixture_array_large fixture_bump_array_large(fixture_array_large value);
 
+typedef enum fixture_mode
+{
+    fixture_mode_negative = -7,
+    fixture_mode_positive = 42
+} fixture_mode;
+
+typedef enum fixture_state_code
+{
+    fixture_state_code_initial = 1,
+    fixture_state_code_ready = 200
+} fixture_state_code;
+
+typedef struct
+{
+    fixture_mode mode;
+    fixture_state_code code;
+} fixture_enum_box;
+
+fixture_enum_box fixture_update_enum_box(fixture_enum_box value);
+
 #endif

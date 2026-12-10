@@ -166,3 +166,14 @@ fixture_array_large fixture_bump_array_large(fixture_array_large value)
 
     return value;
 }
+
+fixture_enum_box fixture_update_enum_box(fixture_enum_box value)
+{
+    if (value.mode == fixture_mode_negative && value.code == fixture_state_code_initial)
+    {
+        value.mode = fixture_mode_positive;
+        value.code = fixture_state_code_ready;
+    }
+
+    return value;
+}

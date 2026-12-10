@@ -244,5 +244,13 @@ int Main()
         return 31;
     }
 
+    EnumBox enumBox(Mode: Mode.FixtureModeNegative, Code: StateCode.FixtureStateCodeInitial);
+    val enumBoxOut = UpdateEnumBox(enumBox);
+    if ((int)enumBoxOut.Mode != 42 || (uint)enumBoxOut.Code != 200U ||
+        (int)enumBox.Mode != -7 || (uint)enumBox.Code != 1U)
+    {
+        return 32;
+    }
+
     return 0;
 }

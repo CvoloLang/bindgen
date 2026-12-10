@@ -245,6 +245,20 @@ internal static class AggregateAbiVerifier
         (long Size, int Alignment)? CheckField(BindingType fieldType, string access, bool allowArray = true)
         {
             var type = forCall ? ResolveFieldAlias(fieldType, model) : fieldType;
+            if (forCall && type is NamedType enumName &&
+                model.Find<EnumDeclaration>(enumName.Name) is { } enumeration)
+            {
+                if (enumeration.StorageType is not PrimitiveType storage ||
+                    EnumStorageResolver.GetStorageSpelling(storage.Kind) is not { } storageSpelling)
+                    return null;
+
+                // The emitted field remains a nominal enum. Verify that its
+                // resolved integer representation is compatible with the
+                // actual native field (including an array element).
+                checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {storageSpelling})");
+                type = storage;
+            }
+
             var size = type switch
             {
                 PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1L,
@@ -296,8 +310,8 @@ internal static class AggregateAbiVerifier
 
     /// <summary>
     /// Resolves ordinary declared typedef chains for integer-class fields.
-    /// Retains declared struct types for recursive storage checking. Unions,
-    /// enums, callbacks and unresolved external aliases remain excluded.
+    /// Retains declared struct and enum types for storage checking. Unions,
+    /// callbacks and unresolved external aliases remain excluded.
     /// Original field spelling is retained for source emission.
     /// </summary>
     private static BindingType? ResolveFieldAlias(BindingType type, BindingModel model)
@@ -305,12 +319,12 @@ internal static class AggregateAbiVerifier
         var visited = new HashSet<string>(StringComparer.Ordinal);
         while (type is NamedType named)
         {
-            if (model.Find<StructDeclaration>(named.Name) is not null)
+            if (model.Find<StructDeclaration>(named.Name) is not null ||
+                model.Find<EnumDeclaration>(named.Name) is not null)
                 return type;
 
             if (!visited.Add(named.Name) ||
                 model.Find<UnionDeclaration>(named.Name) is not null ||
-                model.Find<EnumDeclaration>(named.Name) is not null ||
                 model.Find<CallbackDeclaration>(named.Name) is not null ||
                 model.Find<AliasDeclaration>(named.Name) is not { } alias)
                 return null;
