@@ -2288,6 +2288,50 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task MeasuresRecordStorageWithoutChangingNativeEmission(string target)
+    {
+        var normal = await GenerateAsync("Records", "native_layout_facts.h", target);
+        var measured = await GenerateAsync("Records", "native_layout_facts.h", target, measureLayout: true);
+        AssertSuccessful(normal);
+        AssertSuccessful(measured);
+
+        var model = measured.Model!;
+        var ordinary = model.Find<StructDeclaration>("ordinary")!;
+        var packed = model.Find<StructDeclaration>("packed_record")!;
+        var pragma = model.Find<StructDeclaration>("pragma_record")!;
+        Assert.False(ordinary.IsOpaque);
+        Assert.True(packed.IsOpaque);
+        Assert.True(pragma.IsOpaque);
+        Assert.Null(ordinary.PreviewLayout);
+        Assert.Null(packed.PreviewLayout);
+        Assert.Null(pragma.PreviewLayout);
+        Assert.NotNull(ordinary.NativeLayout);
+        Assert.Equal(8, ordinary.NativeLayout.Size);
+        Assert.Equal(4, ordinary.NativeLayout.Alignment);
+        Assert.Equal(new NativeFieldLayout("value", 4, 4, 4), ordinary.NativeLayout.Fields[1]);
+        Assert.NotNull(packed.NativeLayout);
+        Assert.Equal(5, packed.NativeLayout.Size);
+        Assert.Equal(1, packed.NativeLayout.Alignment);
+        Assert.Equal(new NativeFieldLayout("value", 1, 4, 4), packed.NativeLayout.Fields[1]);
+        Assert.NotNull(pragma.NativeLayout);
+        Assert.Equal(6, pragma.NativeLayout.Size);
+        Assert.Equal(2, pragma.NativeLayout.Alignment);
+        Assert.Equal(new NativeFieldLayout("value", 2, 4, 4), pragma.NativeLayout.Fields[1]);
+        Assert.Null(model.Find<StructDeclaration>("flexible")!.NativeLayout);
+        Assert.Null(model.Find<StructDeclaration>("bit_fields")!.NativeLayout);
+        Assert.Null(model.Find<StructDeclaration>("incomplete")!.NativeLayout);
+        Assert.Null(normal.Model!.Find<StructDeclaration>("ordinary")!.NativeLayout);
+        Assert.False(model.Metadata.ContainsKey("layout.preview"));
+        Assert.DoesNotContain(measured.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnverifiedLayoutPreview);
+
+        Assert.Equal(normal.Output!.Files.Select(file => (file.RelativePath, file.Content)),
+            measured.Output!.Files.Select(file => (file.RelativePath, file.Content)));
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", 17, 1, 1)]
     [InlineData("x86_64-pc-windows-msvc", 32, 16, 16)]
     [InlineData("aarch64-unknown-linux-gnu", 17, 1, 1)]
@@ -4021,10 +4065,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false, string? includeHeaders = null, string namespaceName = "Fixture")
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null, bool handleMethods = false, string? includeHeaders = null, string namespaceName = "Fixture", bool measureLayout = false)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = namespaceName, Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods, IncludeHeaders = includeHeaders };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = namespaceName, Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, MeasureLayout = measureLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs, HandleMethods = handleMethods, IncludeHeaders = includeHeaders };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

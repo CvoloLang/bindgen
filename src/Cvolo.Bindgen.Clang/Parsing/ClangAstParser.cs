@@ -30,6 +30,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
     private readonly HashSet<string> _syntheticRecordNames = new(StringComparer.Ordinal);
     private bool _materializeAnonymousFields;
     private bool _previewLayout;
+    private bool _measureLayout;
     private bool _isCpp;
 
     public async Task<BindingModel> ParseAsync(string json, BindingRequest request, bool isCpp, CancellationToken cancellationToken)
@@ -47,6 +48,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
         BuildAnonymousNameMap(children);
         _materializeAnonymousFields = !isCpp;
         _previewLayout = request.PreviewLayout && !isCpp;
+        _measureLayout = (request.MeasureLayout || request.PreviewLayout) && !isCpp;
         if (_previewLayout)
         {
             model.Metadata["layout.preview"] = "INC 11.9 v0.6.0; unverified F1/F2 source preview";
@@ -80,11 +82,15 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
 
         normalized = OpaqueRecordsWithUnsupportedEmbeddedLayouts(normalized, diagnostics);
         var resolved = await EnumStorageResolver.ResolveAsync(normalized, request, isCpp, cancellationToken);
-        if (_previewLayout)
+        if (_measureLayout)
         {
             resolved = await NativeRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _syntheticRecordNames, _layoutProbeRecords, diagnostics, cancellationToken);
             resolved = await AnonymousRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _syntheticRecordNames,
                 _layoutProbeRecords, _recordDumpKeys, diagnostics, cancellationToken);
+        }
+
+        if (_previewLayout)
+        {
             resolved = NativeRecordLayoutPreview.Select(resolved, diagnostics);
             resolved = OpaqueRecordsWithUnsupportedEmbeddedLayouts(resolved, diagnostics);
         }
@@ -771,7 +777,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
         var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
         // Only complete records with a supported physical field list are
         // candidates. Anonymous members use a separate record-dump probe.
-        if (_previewLayout && complete && !hasUnsupportedLayout && fields.Count > 0)
+        if (_measureLayout && complete && !hasUnsupportedLayout && fields.Count > 0)
         {
             _layoutProbeRecords.Add(name!);
             if (GetRecordDumpKey(node, tag) is { } dumpKey)

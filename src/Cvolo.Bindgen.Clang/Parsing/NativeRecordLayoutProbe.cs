@@ -11,7 +11,7 @@ using Cvolo.Bindgen.Core.Pipeline;
 namespace Cvolo.Bindgen.Clang.Parsing;
 
 /// <summary>
-/// Collects C object storage facts for the layout source preview. Clang
+/// Collects C object storage facts independently of source emission. Clang
 /// evaluates the actual header with the original target and compiler flags;
 /// no layout is inferred from host sizes or Cvolo's expected representation.
 /// </summary>
@@ -35,8 +35,8 @@ internal static class NativeRecordLayoutProbe
 
             IReadOnlyList<Field>? fields = declaration switch
             {
-                StructDeclaration { IsOpaque: false } record => record.Fields,
-                UnionDeclaration { IsOpaque: false } union => union.Fields,
+                StructDeclaration record when !record.IsOpaque || request.MeasureLayout && !request.PreviewLayout => record.Fields,
+                UnionDeclaration union when !union.IsOpaque || request.MeasureLayout && !request.PreviewLayout => union.Fields,
                 _ => null
             };
 
@@ -60,7 +60,7 @@ internal static class NativeRecordLayoutProbe
             var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
             if (result.ExitCode != 0)
             {
-                diagnostics.Warning(DiagnosticIds.UnsupportedLayout, "Could not collect native record storage facts with Clang. Layout preview remains unverified. " + result.StdErr.Trim());
+                diagnostics.Warning(DiagnosticIds.UnsupportedLayout, "Could not collect native record storage facts with Clang. No storage evidence was recorded by this probe. " + result.StdErr.Trim());
                 return model;
             }
 

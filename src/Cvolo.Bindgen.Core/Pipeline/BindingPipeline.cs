@@ -55,6 +55,8 @@ public sealed class BindingPipeline(
             }
 
             var source = sources.Resolve(request);
+            if (request.MeasureLayout && (source.Id != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase)))
+                throw new NotSupportedException("--measure-layout currently supports C headers (.h) only.");
             if (request.IncludeHeaders is not null)
             {
                 if (source.Id != "clang" || !Path.GetExtension(request.InputPath).Equals(".h", StringComparison.OrdinalIgnoreCase))
@@ -62,6 +64,9 @@ public sealed class BindingPipeline(
 
                 if (request.PreviewLayout)
                     throw new NotSupportedException("--include-headers cannot yet be combined with --preview-layout.");
+
+                if (request.MeasureLayout)
+                    throw new NotSupportedException("--include-headers cannot yet be combined with --measure-layout.");
             }
 
             var model = await source.ReadAsync(request, diagnostics, cancellationToken);

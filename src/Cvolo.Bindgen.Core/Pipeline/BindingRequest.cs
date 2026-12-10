@@ -65,6 +65,12 @@ public sealed record BindingRequest
     /// This is not evidence that the installed Cvolo SDK supports the layout.
     /// </summary>
     public bool PreviewLayout { get; init; }
+
+    /// <summary>
+    /// Collects target C record storage facts without changing the emitted
+    /// layout, opacity or verified native calling conventions.
+    /// </summary>
+    public bool MeasureLayout { get; init; }
     public bool EmitModelJson { get; init; } = false;
     public bool Verbose { get; init; }
 

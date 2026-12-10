@@ -131,6 +131,10 @@ The C conversion suite runs real Clang and checks both the normalized model and 
 
 Record-level C packing and explicit alignment are retained in the binding model but lowered to opaque records for Cvolo 0.0.21-alpha. The compiler does not implement `[Packed]` or `[Align]` layout semantics; emitting those attributes would not establish compatible field offsets. Pointer uses remain available, while embedding such records by value propagates opacity and unverified by-value calls are rejected or omitted in partial mode.
 
+### Native record storage measurements
+
+Use `inspect header.h --api c --measure-layout --json` to collect target C record sizes, alignments and named field offsets, widths and natural alignments without enabling INC 11.9. With `generate`, combine `--measure-layout` with `--emit-model-json` to retain these facts in the diagnostic model. The generated Cvolo sources are unchanged; ordinary records remain ordinary and packed/aligned or otherwise unsupported records remain opaque. The measurement-only path can retain facts for complete nameable records with measurable physical fields even when the default emitter treats their layout as opaque (including record-wide packing, alignment and numeric pragma packing). Bitfields, flexible arrays, field-specific layout attributes and opaque anonymous-member layouts are not covered by this measurement-only subset. No Cvolo storage or by-value calling compatibility is inferred from the evidence. C headers only; explicit included-header selection is not yet supported. When both flags are supplied, the existing preview policy takes precedence.
+
 ### Experimental INC 11.9 layout source preview
 
 `--preview-layout` opts into the proposed Cvolo 0.0.21 INC 11.9 v0.6.0 F1/F2 syntax for C headers: `[Layout]`, `[Layout(Pack = 1)]`, `[Layout(Align = 16)]` and combined named arguments. Ordinary records also receive the sequential directive to preserve C declaration order. Use `--allow-partial` if unsupported native by-value calls must be omitted.
