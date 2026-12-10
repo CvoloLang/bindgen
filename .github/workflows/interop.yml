@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-variadic, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -159,6 +159,23 @@ jobs:
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace SlotProbe --strip-prefix probe_ --library native --library-linux ./native.o --contract "$fixture/ownership.json" --typed-handles --cstring-inputs probe_text:0 --handle-methods --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp "$fixture/Slots.cvl.txt" "$work/app/Main.cvl"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
+      - name: Compile and run generated variadic native imports
+        if: matrix.case == 'generated-variadic'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/Variadic"
+          work="$RUNNER_TEMP/generated-variadic"
+          mkdir -p "$work/app"
+          clang -std=c11 -Wall -Wextra -Werror "$fixture/native.c" "$fixture/baseline.c" -o "$work/native-baseline"
+          "$work/native-baseline"
+          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/app/native.o"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace VariadicProbe --strip-prefix probe_ --library native --library-linux ./native.o --target x86_64-unknown-linux-gnu --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp "$fixture/Main.cvl" "$work/app/"
+          cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"
       - name: Generate bindings and prepare native fixture

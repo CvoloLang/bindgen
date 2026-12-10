@@ -1,0 +1,53 @@
+/// <summary>
+/// Feature: generated variadic C imports preserve integer, pointer and floating
+/// arguments, including mixed calls and C default argument promotions.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64 (System V ABI, LP64).
+/// Memory Layout: the native function reads a caller-owned integer only during the call.
+/// </remarks>
+using VariadicProbe.Native;
+
+unsafe int Main()
+{
+    int value = 42;
+    byte narrow = (byte)250;
+    float real = 3.5f;
+
+    if (Check(0) != 1)
+    {
+        return 1;
+    }
+
+    if (Check(1, -42) != 1)
+    {
+        return 2;
+    }
+
+    if (Check(2, &value) != 1)
+    {
+        return 3;
+    }
+
+    if (Check(3, 2.5) != 1)
+    {
+        return 4;
+    }
+
+    if (Check(4, 17, 1.25, &value, 4294967297L, -0.5) != 1)
+    {
+        return 5;
+    }
+
+    if (Check(5, (int)narrow, (double)real) != 1)
+    {
+        return 6;
+    }
+
+    if (Check(5, narrow, real) != 1)
+    {
+        return 7;
+    }
+
+    return 0;
+}
