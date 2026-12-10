@@ -190,7 +190,10 @@ public sealed class CConversionTests
         Assert.Contains("int[3]*[4][2] ConstRows;", types);
         Assert.Contains("nint*[5] Slots;", types);
         Assert.Contains("int[3]*[2] Fixed;", types);
-        Assert.Contains("alias RowArray = int[3]*[2];", types);
+        // Array parameter decay removes the named alias from the public
+        // signature. Preserve the declaration in the internal type file.
+        Assert.DoesNotContain("alias RowArray =", types);
+        Assert.Contains("alias RowArray = int[3]*[2];", GetOutput(result, "NativeTypes"));
 
         var native = GetOutput(result, "Native");
         Assert.Contains("ConsumeMatrix(int[3]* values)", native);
@@ -200,6 +203,44 @@ public sealed class CConversionTests
         Assert.Contains("ConsumeRows(nint* rows)", native);
         Assert.Contains("ConsumeRowArray(nint* rows)", native);
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased);
+    }
+
+    [Fact]
+    public async Task PreservesRecursivelyGroupedArrayPointers()
+    {
+        var result = await GenerateAsync("Types", "nested_array_pointers.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var row = new PointerType(new ArrayType(integer, 3));
+        var table = new PointerType(new ArrayType(row, 2));
+        var fields = model.Find<StructDeclaration>("grouped_tables")!;
+        Assert.False(fields.IsOpaque);
+        Assert.Equal(table, fields.Fields[0].Type);
+        Assert.Equal(new PointerType(new ArrayType(new PointerType(new ArrayType(integer, 3), IsConst: true), 2)), fields.Fields[1].Type);
+        Assert.Equal(new PointerType(new ArrayType(row, 2), IsConst: true), fields.Fields[2].Type);
+        Assert.Equal(new ArrayType(table, 4), fields.Fields[3].Type);
+        var deep = new PointerType(new ArrayType(new PointerType(new ArrayType(new PointerType(new ArrayType(integer, 4)), 3)), 2));
+        Assert.Equal(deep, fields.Fields[4].Type);
+        Assert.Equal(table, model.Find<AliasDeclaration>("row_table")!.TargetType);
+        Assert.Equal(table, Assert.Single(model.Find<FunctionDeclaration>("consume_table")!.Parameters).Type);
+        Assert.Equal(new NamedType("row_table"), Assert.Single(model.Find<FunctionDeclaration>("consume_table_alias")!.Parameters).Type);
+        Assert.Equal(table, model.Find<FunctionDeclaration>("get_table")!.ReturnType);
+        Assert.Empty(model.Find<FunctionDeclaration>("get_table")!.Parameters);
+        Assert.True(model.Find<FunctionDeclaration>("get_table")!.HasPrototype);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("int[3]*[2]* Table;", types);
+        Assert.Contains("int[3]*[2]* ReadonlyElements;", types);
+        Assert.Contains("int[3]*[2]* FixedEntries;", types);
+        Assert.Contains("int[3]*[2]*[4] Tables;", types);
+        Assert.Contains("int[4]*[3]*[2]* Deep;", types);
+        Assert.Contains("alias RowTable = int[3]*[2]*;", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ConsumeTable(int[3]*[2]* table)", native);
+        Assert.Contains("ConsumeTableAlias(RowTable value)", native);
+        Assert.Contains("int[3]*[2]* GetTable()", native);
     }
 
     [Fact]

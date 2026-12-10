@@ -59,6 +59,9 @@ internal static partial class CTypeSpellingParser
             return ApplyArrayDimensions(pointerType, arrayPointer.Groups["dimensions"].Value);
         }
 
+        if (arrayMatches.Count > 0 && TryParseNestedArrayPointer(text, arrayMatches, isCpp) is { } nestedArray)
+            return nestedArray;
+
         var parts = text.Split('*');
         text = parts[0];
         text = RemoveQualifier(text, "const");
@@ -78,6 +81,61 @@ internal static partial class CTypeSpellingParser
         }
 
         return type;
+    }
+
+    /// <summary>
+    /// Parses grouped data declarators such as int (*(*)[2])[3].
+    /// Each outer suffix describes the target array; the group then adds
+    /// pointer layers and may contain another grouped array declarator.
+    /// </summary>
+    private static BindingType? TryParseNestedArrayPointer(string text, IReadOnlyList<long?> dimensions, bool isCpp)
+    {
+        var start = text.IndexOf('(');
+        if (start <= 0 || FindClosingParenthesis(text, start) != text.Length - 1)
+            return null;
+
+        var group = text[(start + 1)..^1];
+        var prefix = PointerPrefixRegex().Match(group);
+        if (!prefix.Success || !group[prefix.Length..].TrimStart().StartsWith('('))
+            return null;
+
+        var element = text[..start].Trim();
+        BindingType target = Parse(element, isCpp);
+        foreach (var length in dimensions)
+        {
+            target = new ArrayType(target, length);
+        }
+
+        return ApplyGroupedArrayPointer(target, group, ContainsWord(element.Split('*')[^1], "const"));
+    }
+
+    /// <summary>
+    /// Applies a group to an already parsed array target, carrying the
+    /// immediate const qualifier into the next pointer layer rather than
+    /// confusing it with the const qualification of a deeper pointee.
+    /// </summary>
+    private static BindingType? ApplyGroupedArrayPointer(BindingType target, string group, bool targetConst)
+    {
+        var prefix = PointerPrefixRegex().Match(group);
+        if (!prefix.Success)
+            return null;
+
+        var parts = prefix.Value.Split('*');
+        parts[0] = targetConst ? "const" : string.Empty;
+        var pointer = ApplyPointerLayers(target, parts);
+        var rest = group[prefix.Length..].Trim();
+        if (rest.Length == 0 || ArrayDimensionsRegex().IsMatch(rest))
+            return ApplyArrayDimensions(pointer, rest);
+
+        if (!rest.StartsWith('('))
+            return null;
+
+        var end = FindClosingParenthesis(rest, 0);
+        if (end < 0 || !ArrayDimensionsRegex().IsMatch(rest[(end + 1)..].Trim()))
+            return null;
+
+        var array = ApplyArrayDimensions(pointer, rest[(end + 1)..]);
+        return ApplyGroupedArrayPointer(array, rest[1..end], ContainsWord(parts[^1], "const"));
     }
 
     /// <summary>
@@ -460,6 +518,9 @@ internal static partial class CTypeSpellingParser
 
     [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)(?<dimensions>(?:\[\s*\d*\s*\]\s*)*)\)$")]
     private static partial Regex ArrayPointerRegex();
+
+    [GeneratedRegex(@"^(?:\[\s*\d*\s*\]\s*)+$")]
+    private static partial Regex ArrayDimensionsRegex();
 
     [GeneratedRegex(@"__attribute__\s*\(\((?<body>.*?)\)\)")]
     private static partial Regex AttributeRegex();
