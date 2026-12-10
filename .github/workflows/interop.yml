@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -269,6 +269,32 @@ jobs:
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/png.h" --api c --namespace LibPng --library png16 --library-linux ./libpng16.so --strip-prefix png_ --target x86_64-unknown-linux-gnu --include-headers 'pngconf.h;pnglibconf.h' --symbols "$symbols" --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp tests/fixtures/interop/"$fixture.cvl" "$work/app/Main.cvl"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+      - name: Compile and run real libcurl bindings
+        if: matrix.case == 'libcurl-core'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/curl-interop"
+          mkdir -p "$work/input" "$work/app"
+          source="$work/input"
+          git -C "$source" init
+          git -C "$source" fetch --depth=1 https://github.com/curl/curl.git 57495c64871d18905a0941db9196ef90bafe9a29
+          git -C "$source" checkout --detach FETCH_HEAD
+          test "$(git -C "$source" rev-parse HEAD)" = 57495c64871d18905a0941db9196ef90bafe9a29
+          sudo apt-get install -y cmake
+          cmake -S "$source" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DCURL_USE_OPENSSL=OFF -DCURL_ENABLE_SSL=OFF -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DUSE_LIBIDN2=OFF -DUSE_NGHTTP2=OFF -DCMAKE_INSTALL_PREFIX="$work/install" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$work/build" --parallel 2
+          cmake --install "$work/build"
+          cp -a "$work/install/lib"/libcurl.so* "$work/app/"
+          headers="$work/install/include/curl"
+          clang -std=c11 -Wall -Wextra -Werror -I"$work/install/include" tests/fixtures/interop/libcurl_smoke.c -L"$work/app" -lcurl -o "$work/native-curl"
+          LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-curl"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$headers/curl.h" --api c --namespace Curl --library curl --library-linux ./libcurl.so --strip-prefix curl_ --target x86_64-unknown-linux-gnu --include-headers 'easy.h;curlver.h' --symbols 'curl_global_init;curl_global_cleanup;curl_easy_init;curl_easy_cleanup;curl_easy_escape;curl_easy_unescape;curl_free;curl_version;CURL_GLOBAL_DEFAULT;CURLcode' --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp tests/fixtures/interop/LibCurl.cvl "$work/app/Main.cvl"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
