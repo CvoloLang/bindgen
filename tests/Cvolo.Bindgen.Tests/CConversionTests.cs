@@ -1564,9 +1564,19 @@ public sealed class CConversionTests
         Assert.Contains("UseHandle(Handle* value)", native);
 
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
-            diagnostic.Message.Contains("declaration cycle"));
+            (diagnostic.Message.Contains("child -> parent -> child") || diagnostic.Message.Contains("parent -> child -> parent")));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
+            (diagnostic.Message.Contains("visit_proc -> visitor_node -> visit_proc") || diagnostic.Message.Contains("visitor_node -> visit_proc -> visitor_node")));
         Assert.DoesNotContain(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedDeclaration &&
             diagnostic.Message.Contains("'node'") && diagnostic.Message.Contains("declaration cycle"));
+
+        var visitor = model.Find<StructDeclaration>("visitor_node")!;
+        Assert.False(visitor.IsOpaque);
+        Assert.Equal(new NamedType("visit_proc"), Assert.Single(visitor.Fields).Type);
+        var callback = model.Find<CallbackDeclaration>("visit_proc")!;
+        Assert.Equal(new PointerType(new NamedType("visitor_node")), Assert.Single(callback.Parameters).Type);
+        Assert.Contains("delegate int VisitProc(VisitorNode* arg0);", types);
+        Assert.Contains("VisitProc Visit;", types);
     }
 
     [Fact]

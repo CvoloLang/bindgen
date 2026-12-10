@@ -32,3 +32,13 @@ struct handle
 void use_node(node* value);
 void use_parent(struct parent* value);
 void use_handle(struct handle* value);
+
+struct visitor_node;
+typedef int (*visit_proc)(struct visitor_node* value);
+
+struct visitor_node
+{
+    visit_proc visit;
+};
+
+void use_visitor(struct visitor_node* value);

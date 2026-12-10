@@ -56,7 +56,8 @@ public sealed class PackageEmitterTests
         var emitter = new CvoloPackageEmitter();
         var output = emitter.Emit(model, request, new CHeaderProfileProvider().Create(), new DiagnosticBag());
         string Get(string name) => output.Files.Single(f => f.RelativePath == name).Content;
-        Assert.True(Get("SimpleApi.cvl").Contains("public int SimpleAdd(int someValue, int b)"), "public wrapper naming");
+        Assert.True(Get("SimpleApi.cvl").Contains("public unsafe int SimpleAdd(int someValue, int b)"), "public wrapper naming and caller-side unsafe contract");
+        Assert.DoesNotContain("[UnsafeBody]", Get("SimpleApi.cvl"));
         Assert.True(Get("SimpleNative.cvl").Contains("[ImportName(\"simple_add\")]"), "native C symbol preserved via ImportName");
         Assert.True(Get("SimpleNative.cvl").Contains("internal int SimpleAdd("), "native Cvolo name is PascalCase");
         var withPaths = emitter.Emit(model,

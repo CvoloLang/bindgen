@@ -23,6 +23,7 @@ internal static class NativeTypeEmissionOrder
         var byName = declarations.GroupBy(declaration => declaration.NativeName, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         var active = new HashSet<BindingDeclaration>();
+        var path = new List<BindingDeclaration>();
         var emitted = new HashSet<BindingDeclaration>();
         var result = new List<BindingDeclaration>(declarations.Count);
 
@@ -40,11 +41,16 @@ internal static class NativeTypeEmissionOrder
 
             if (!active.Add(declaration))
             {
+                // Report the actual back-edge path, excluding the acyclic
+                // prefix that led to this dependency. Do not alter any type.
+                var start = path.IndexOf(declaration);
+                var cycle = string.Join(" -> ", path.Skip(start).Append(declaration).Select(type => type.NativeName));
                 diagnostics.Warning(DiagnosticIds.UnsupportedDeclaration,
-                    $"Native type '{declaration.NativeName}' participates in a declaration cycle. Cvolo may require forward type resolution to compile this binding.", declaration.Location);
+                    $"Native type '{declaration.NativeName}' participates in a declaration cycle: {cycle}. Cvolo may require forward type resolution to compile this binding.", declaration.Location);
                 return;
             }
 
+            path.Add(declaration);
             foreach (var type in GetDependencies(declaration))
             {
                 foreach (var name in GetNames(type, model))
@@ -60,6 +66,7 @@ internal static class NativeTypeEmissionOrder
                 }
             }
 
+            path.RemoveAt(path.Count - 1);
             active.Remove(declaration);
             emitted.Add(declaration);
             result.Add(declaration);
