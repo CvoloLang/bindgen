@@ -42,20 +42,23 @@ internal sealed class HandleMethodEmitter : IHighLevelStep
             members.Add(adapter);
         }
 
-        if (methods.Count == 0)
+        var releaseMethods = context.TypedReleases.ToLookup(release => release.Handle);
+        var receivers = methods.Keys.Concat(releaseMethods.Select(group => group.Key)).Distinct()
+            .OrderBy(receiver => receiver.NativeName, StringComparer.Ordinal).ToArray();
+        if (receivers.Length == 0)
             return;
 
         var writer = Header(context.Request, "Optional non-owning handle instance methods.");
         writer.Line($"namespace {context.Request.Namespace};");
         writer.Line();
 
-        foreach (var (receiver, members) in methods.OrderBy(pair => pair.Key.NativeName, StringComparer.Ordinal))
+        foreach (var receiver in receivers)
         {
             var type = context.Handles[receiver].Type;
             var names = new HashSet<string>(StringComparer.Ordinal) { "Address", type };
             writer.Line($"public extension {type}");
             writer.Line("{");
-            foreach (var adapter in members)
+            foreach (var adapter in methods.GetValueOrDefault(receiver) ?? [])
             {
                 var function = adapter.Plan.Function;
                 var name = UniqueTypeName(context.Profile.Naming.Function(function), "Method", names);
@@ -77,6 +80,7 @@ internal sealed class HandleMethodEmitter : IHighLevelStep
                 writer.Line();
             }
 
+            HandleReleaseMethodEmitter.Emit(writer, context, names, releaseMethods[receiver].ToArray());
             writer.Line("}");
             writer.Line();
         }

@@ -2437,6 +2437,10 @@ public sealed class CConversionTests
             Assert.DoesNotContain("PrepareTyped(", helper);
             var methods = result.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
             Assert.Contains("public unsafe int ReadStatement(ref this, int index)", methods);
+            Assert.Contains("public extension DatabaseHandle", methods);
+            Assert.Contains("public unsafe int Release(refvar this)", methods);
+            Assert.Contains("return Fixture.ReleaseOpenDatabaseHandle(this);", methods);
+            Assert.Contains("return Fixture.ReleasePrepareQueryHandle(this);", methods);
             Assert.DoesNotContain("CloseDatabaseStatus(", methods);
             Assert.DoesNotContain("FinalizeStatement(", methods);
             Assert.DoesNotContain("OpenDatabase(", methods);
@@ -2664,6 +2668,46 @@ public sealed class CConversionTests
         Assert.DoesNotContain(".Address;", methods);
         Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "handle-methods.cvl");
         Assert.Equal(ordinary.Output.Files, result.Output.Files.Where(file => file.RelativePath != "handle-methods.cvl"));
+    }
+
+    [Fact]
+    public async Task ReleaseMethodsPreserveAcquisitionIdentityWhenHandleTypeIsShared()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-release-methods-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 3,
+                    "symbols": ["create_database", "close_database", "open_database", "close_database_status"],
+                    "ownedReturns": { "create_database": "close_database" },
+                    "ownedOutputs": {
+                        "open_database": { "parameter": 1, "successCode": 0, "release": "close_database_status", "releaseSuccessCode": 0, "releaseConsumes": "onSuccess" }
+                    }
+                }
+                """);
+
+            var result = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true, handleMethods: true);
+            var ordinary = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true);
+            AssertSuccessful(result);
+            AssertSuccessful(ordinary);
+
+            var methods = result.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
+            Assert.Contains("public extension DatabaseHandle", methods);
+            Assert.Contains("public unsafe void ReleaseCreateDatabase(refvar this)", methods);
+            Assert.Contains("Fixture.ReleaseCreateDatabaseHandle(this);", methods);
+            Assert.Contains("public unsafe int ReleaseOpenDatabase(refvar this)", methods);
+            Assert.Contains("return Fixture.ReleaseOpenDatabaseHandle(this);", methods);
+            Assert.DoesNotContain(" Release(refvar this)", methods);
+            Assert.DoesNotContain("CloseDatabase(", methods);
+            Assert.DoesNotContain("CloseDatabaseStatus(", methods);
+            Assert.Equal(ordinary.Output!.Files, result.Output.Files.Where(file => file.RelativePath != "handle-methods.cvl"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Fact]

@@ -16,7 +16,7 @@ internal static class TypedReleaseEmitter
     /// is updated; other copies and dependent resources remain caller-managed.
     /// </summary>
     public static void Emit(CvoloCodeWriter writer, BindingModel model, BindingRequest request, BindingProfile profile, HashSet<string> names,
-        IReadOnlyDictionary<BindingDeclaration, string> handles, NativeApiContract contract, IReadOnlyDictionary<string, string> releaseSlots)
+        IReadOnlyDictionary<BindingDeclaration, string> handles, NativeApiContract contract, IReadOnlyDictionary<string, string> releaseSlots, List<EmittedTypedRelease> publishedReleases)
     {
         foreach (var (acquire, slotName) in releaseSlots.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
@@ -57,6 +57,7 @@ internal static class TypedReleaseEmitter
 
             writer.Line("}");
             writer.Line();
+            publishedReleases.Add(new EmittedTypedRelease(declaration, factory, name, returnType));
         }
     }
 }

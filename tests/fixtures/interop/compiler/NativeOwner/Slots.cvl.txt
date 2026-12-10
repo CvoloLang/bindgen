@@ -56,6 +56,24 @@ unsafe int Main()
         return 8;
     }
 
+    var methodHandle = CreateTyped(1);
+    if (OwnerHandleAddress(methodHandle) == 0 || Created() != 4 || Destroyed() != 3)
+    {
+        return 10;
+    }
+
+    methodHandle.Release();
+    if (OwnerHandleAddress(methodHandle) != 0 || Destroyed() != 4)
+    {
+        return 11;
+    }
+
+    methodHandle.Release();
+    if (Created() != 4 || Destroyed() != 4)
+    {
+        return 12;
+    }
+
     string text = "Aé";
     if (TextTypedString(text) != 3 || TextTypedString("") != 0)
     {

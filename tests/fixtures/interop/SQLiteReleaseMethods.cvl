@@ -1,0 +1,62 @@
+/// <summary>
+/// Feature: mutable-receiver release methods update the supplied handle according to the
+/// native consumption policy, including failed close and failed finalize.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
+/// Handles are non-owning copies; only the passed variable is cleared.
+/// </remarks>
+using SQLite;
+
+unsafe int Main()
+{
+    val opened = OpenTyped((char*)":memory:");
+    var database = opened.Handle;
+    if (opened.Status != SqliteOk || Sqlite3HandleAddress(database) == 0)
+    {
+        database.Release();
+        return 1;
+    }
+
+    val prepared = PrepareV2Typed(database, (char*)"SELECT abs(-9223372036854775808)", -1, null);
+    var statement = prepared.Handle;
+    if (prepared.Status != SqliteOk || StmtHandleAddress(statement) == 0)
+    {
+        statement.Release();
+        database.Release();
+        return 2;
+    }
+
+    val original = Sqlite3HandleAddress(database);
+    if (database.Release() != 5 || Sqlite3HandleAddress(database) != original)
+    {
+        return 3;
+    }
+
+    if (StepTyped(statement) == SqliteRow)
+    {
+        return 4;
+    }
+
+    if (statement.Release() == SqliteOk || StmtHandleAddress(statement) != 0)
+    {
+        return 5;
+    }
+
+    if (statement.Release() != SqliteOk || StmtHandleAddress(statement) != 0)
+    {
+        return 6;
+    }
+
+    if (database.Release() != SqliteOk || Sqlite3HandleAddress(database) != 0)
+    {
+        return 7;
+    }
+
+    if (database.Release() != SqliteOk || Sqlite3HandleAddress(database) != 0)
+    {
+        return 8;
+    }
+
+    return 0;
+}

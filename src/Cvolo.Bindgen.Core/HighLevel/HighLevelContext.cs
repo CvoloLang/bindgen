@@ -40,6 +40,12 @@ internal sealed class HighLevelContext(PreparedBinding prepared, BindingRequest 
     /// signatures. Later presentation steps must not recreate the ABI plan.
     /// </summary>
     public List<EmittedTypedAdapter> TypedAdapters { get; } = [];
+
+    /// <summary>
+    /// The emitted release helpers and their acquisition identity. Method
+    /// generation consumes these names rather than recomputing release policy.
+    /// </summary>
+    public List<EmittedTypedRelease> TypedReleases { get; } = [];
 }
 
 /// <summary>
@@ -52,3 +58,8 @@ internal sealed record NominalHandleNames(string Type, string AddressAccessor);
 /// acquisition output slot, if present, and follow native parameter order.
 /// </summary>
 internal sealed record EmittedTypedAdapter(TypedAdapterPlan Plan, string Name, string ReturnType, IReadOnlyList<string> Declarations);
+
+/// <summary>
+/// A typed mutable-reference release helper actually emitted for an acquisition.
+/// </summary>
+internal sealed record EmittedTypedRelease(BindingDeclaration Handle, FunctionDeclaration Acquisition, string Name, string ReturnType);
