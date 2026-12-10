@@ -41,7 +41,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             return model;
 
         _isCpp = isCpp;
-        ReadNativeTypedefs(children, model);
+        var includedTypedefs = ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
         _materializeAnonymousFields = !isCpp;
@@ -70,6 +70,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
 
         ProcessTopLevel(children, model, isCpp);
+        if (!isCpp)
+            IncludedPointerTypedefs.Materialize(model, includedTypedefs, children);
+
         var normalized = CoalesceRecordDeclarations(model);
         if (!isCpp)
             normalized = PreferPrototypedFunctions(normalized);
@@ -99,8 +102,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
     /// system headers. External aggregate declarations are marked opaque:
     /// their by-value layout is not established by a typedef spelling.
     /// </summary>
-    private void ReadNativeTypedefs(JsonElement nodes, BindingModel model)
+    private Dictionary<string, JsonElement> ReadNativeTypedefs(JsonElement nodes, BindingModel model)
     {
+        var included = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         string? currentFile = null;
         foreach (var node in nodes.EnumerateArray())
         {
@@ -118,6 +122,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
             if (kind != "TypedefDecl" || !node.TryGetProperty("type", out var type))
                 continue;
+
+            if (!IsMainFile(currentFile) && !GetBool(node, "isImplicit"))
+                included.TryAdd(name, node);
 
             var spelling = GetString(type, "desugaredQualType") ?? GetString(type, "qualType");
             if (spelling is not null && CTypeSpellingParser.Parse(spelling, _isCpp) is PrimitiveType primitive)
@@ -167,6 +174,8 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
                 }
             }
         } while (changed);
+
+        return included;
     }
 
     private void IndexTagNodes(JsonElement nodes)

@@ -298,6 +298,58 @@ public sealed class CConversionTests
         Assert.Contains("ItemAlias NextItem(ItemId value)", GetOutput(result, "Native"));
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "ulong")]
+    [InlineData("x86_64-pc-windows-msvc", "uint")]
+    [InlineData("aarch64-unknown-linux-gnu", "ulong")]
+    public async Task ResolvesReferencedIncludedPointerTypedefs(string target, string nativeLong)
+    {
+        const string symbols = "get_words;use_chain;use_chain_address;use_const_slot;use_fields;use_local";
+        var result = await GenerateAsync("Types", "included_pointer_types.h", target, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var readOnly = new PointerType(integer, IsConst: true);
+        Assert.Equal(new PointerType(new PrimitiveType(PrimitiveKind.ULong)), model.Find<AliasDeclaration>("included_words")!.TargetType);
+        Assert.Equal(readOnly, model.Find<AliasDeclaration>("included_chain")!.TargetType);
+        Assert.Equal(new PointerType(readOnly), model.Find<AliasDeclaration>("included_slot")!.TargetType);
+        Assert.Equal(new PointerType(readOnly, IsConst: true), model.Find<AliasDeclaration>("included_const_slot")!.TargetType);
+        Assert.Equal(new NamedType("included_chain"), model.Find<AliasDeclaration>("local_chain")!.TargetType);
+        Assert.Equal(new NamedType("included_chain"), model.Find<FunctionDeclaration>("use_chain")!.Parameters[0].Type);
+        Assert.False(model.Find<StructDeclaration>("included_fields")!.IsOpaque);
+        Assert.Null(model.Find<AliasDeclaration>("included_unused"));
+        Assert.Null(model.Find<FunctionDeclaration>("dependency_function"));
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains($"alias IncludedWords = {nativeLong}*;", types);
+        Assert.Contains("alias IncludedChain = int*;", types);
+        Assert.Contains("alias IncludedSlot = nint*;", types);
+        Assert.Contains("alias IncludedConstSlot = nint*;", types);
+        Assert.Contains("alias LocalChain = IncludedChain;", types);
+        Assert.Contains("IncludedChain Data;", types);
+        Assert.Contains("IncludedSlot Slots;", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("IncludedWords GetWords()", native);
+        Assert.Contains("UseChain(IncludedChain value)", native);
+        Assert.Contains("UseChainAddress(nint* value)", native);
+        Assert.Contains("UseConstSlot(IncludedConstSlot value)", native);
+        Assert.Contains("public unsafe void UseChain(IncludedChain value)", GetOutput(result, "Api"));
+    }
+
+    [Theory]
+    [InlineData("unsupported_callback", "included_callback")]
+    [InlineData("unsupported_aligned", "included_aligned_chain")]
+    public async Task DoesNotInventUnsupportedIncludedTypedefs(string symbol, string alias)
+    {
+        var result = await GenerateAsync("Types", "included_pointer_types.h", symbols: symbol);
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        Assert.Null(result.Model.Find<AliasDeclaration>(alias));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedType &&
+            diagnostic.Message.Contains($"'{alias}'"));
+    }
+
     [Fact]
     public async Task PreservesPointerTypedefNamesAndSafety()
     {
