@@ -2680,7 +2680,13 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":8,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":9,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":8,"symbols":["read_item"]}""", "requires at least one callback")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"callbacks":{}}""", "callbacks requires version 8")]
+    [InlineData("""{"version":8,"symbols":["read_item"],"callbacks":{"read_item":{"callback":0,"userdata":0,"callbackUserdata":1}}}""", "distinct nonnegative")]
+    [InlineData("""{"version":8,"symbols":["read_item"],"callbacks":{"read_item":{"callback":0,"userdata":1,"callbackUserdata":0,"lifetime":"retained","thread":"caller","callbackNull":"forbidden"}}}""", "requires lifetime call")]
+    [InlineData("""{"version":8,"symbols":["read_item"],"callbacks":{"other":{"callback":0,"userdata":1,"callbackUserdata":0,"lifetime":"call","thread":"caller","callbackNull":"forbidden"}}}""", "must be selected")]
+    [InlineData("""{"version":8,"symbols":["read_item"],"inputBuffers":{"read_item":{"pointer":0,"length":1,"unit":"bytes","lifetime":"call","empty":"null"}},"callbacks":{"read_item":{"callback":2,"userdata":0,"callbackUserdata":0,"lifetime":"call","thread":"caller","callbackNull":"forbidden"}}}""", "must not share input buffer parameters")]
     [InlineData("""{"version":7,"symbols":["read_item"]}""", "requires at least one output buffer")]
     [InlineData("""{"version":1,"symbols":["read_item"],"outputBuffers":{}}""", "outputBuffers requires version 7")]
     [InlineData("""{"version":7,"symbols":["read_item"],"outputBuffers":{"read_item":{"pointer":0,"capacity":1,"written":1}}}""", "distinct nonnegative")]
@@ -3204,6 +3210,65 @@ public sealed class CConversionTests
             Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
             Assert.Equal("null", result.Model.Metadata[prefix + "empty"]);
             Assert.Equal("success", result.Model.Metadata[prefix + "writtenOn"]);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("invoke", 0, 1, 1, true, null)]
+    [InlineData("invoke_reversed", 1, 0, 0, true, null)]
+    [InlineData("invoke_alias_context", 0, 1, 1, true, null)]
+    [InlineData("invoke_scalar", 0, 1, 1, false, "named nonvariadic C callback")]
+    [InlineData("invoke_const_context", 0, 1, 1, false, "mutable void pointer userdata")]
+    [InlineData("invoke_typed_context", 0, 1, 1, false, "mutable void pointer userdata")]
+    [InlineData("invoke_const_callback", 0, 1, 1, false, "mutable void pointer userdata")]
+    [InlineData("invoke", 0, 1, 0, false, "mutable void pointer userdata")]
+    [InlineData("invoke", 0, 1, 2, false, "callbackUserdata index is out of range")]
+    [InlineData("invoke", 0, 2, 1, false, "parameter index is out of range")]
+    [InlineData("invoke_variadic", 0, 1, 1, false, "available nonvariadic C prototype")]
+    public async Task ValidatesCallCallbackContracts(string function, int callback, int userdata, int callbackUserdata, bool success, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-call-callback-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 8,
+                symbols = new[] { function },
+                callbacks = new Dictionary<string, object>
+                {
+                    [function] = new { callback, userdata, callbackUserdata, lifetime = "call", thread = "caller", callbackNull = "forbidden" }
+                }
+            }));
+
+            var result = await GenerateAsync("Functions", "call_callbacks.h", contractPath: path);
+            if (!success)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains(message!));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var ordinary = await GenerateAsync("Functions", "call_callbacks.h", symbols: function);
+            AssertSuccessful(ordinary);
+            var prefix = "callback.call." + function + ".";
+            Assert.Equal("8", result.Model!.Metadata["selection.contract.version"]);
+            Assert.Equal(callback.ToString(), result.Model.Metadata[prefix + "callback"]);
+            Assert.Equal(userdata.ToString(), result.Model.Metadata[prefix + "userdata"]);
+            Assert.Equal(callbackUserdata.ToString(), result.Model.Metadata[prefix + "callbackUserdata"]);
+            Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
+            Assert.Equal("caller", result.Model.Metadata[prefix + "thread"]);
+            Assert.Equal("forbidden", result.Model.Metadata[prefix + "callbackNull"]);
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));

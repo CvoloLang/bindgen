@@ -381,6 +381,29 @@ Version 7 adds one caller-owned writable byte buffer per selected function:
 
 For a native prototype such as `int fill_bytes(unsigned char *data, int capacity, int *written);`, the indices identify separate parameters. The supported subset requires a mutable single-level byte pointer, signed native int capacity, writable int count pointer, and signed native int status result. Typedef chains are resolved for validation. The author asserts that neither pointer is retained, the implementation never accesses beyond the supplied capacity (including failure), null is accepted for zero capacity, and on the specified success status the count is written and lies between zero and capacity inclusive. The initial value of the count is not an input. On failure the count and buffer contents must not be treated as a valid result; the contract does not promise an unchanged buffer or zero count. The generated metadata uses `buffer.output.<function>.<field>`. Input and output contracts may coexist but must not share parameter indices, including owned output slots. Actual memory aliasing remains the caller's responsibility. Version 7 requires at least one output buffer; previous versions remain accepted. This is validation and metadata only; no automatic allocation or writable slice adapter is emitted and the native declarations are unchanged.
 
+### Synchronous callback contracts (version 8)
+
+Version 8 adds one explicit call-scoped callback per selected native function:
+
+```json
+{
+  "version": 8,
+  "symbols": ["invoke"],
+  "callbacks": {
+    "invoke": {
+      "callback": 0,
+      "userdata": 1,
+      "callbackUserdata": 1,
+      "lifetime": "call",
+      "thread": "caller",
+      "callbackNull": "forbidden"
+    }
+  }
+}
+```
+
+For `typedef int (*visit_callback)(int value, void *context);` and `int invoke(visit_callback callback, void *context);`, the first two indices refer to the enclosing function and the third to the callback signature. The initial subset requires a named C callback parameter, nonvariadic C signatures, and mutable single-level void pointers at both userdata positions (including resolved context typedefs). The callback must be non-null. The author declares that every invocation runs on the calling thread, passes the supplied context unchanged, and finishes before the enclosing native call returns; neither address is retained. The caller must keep the callback and context valid, respect native nullability of userdata, and not allow exceptions to cross the FFI boundary. Reentrancy and invocation counts are not inferred. Callback and userdata indices cannot overlap buffer or owned-output positions. Version 8 requires at least one callback, and previous versions remain supported. Metadata is stored under `callback.call.<function>.<field>`. No closure allocation, trampolines, registration, cancellation or automatic lifetime enforcement is emitted. This is signature validation and metadata only.
+
 ### Explicit-length borrowed byte copies
 
 With wrappers enabled, a validated borrowed-return contract containing a directly mapped `byte*`, `sbyte*` or `char*` result emits one `borrowed-bytes.cvl` helper per package, using the existing name-collision policy. `TryCopyBorrowedBytes(byte* source, int byteCount, byte* destination, int capacity)` copies exactly the supplied signed 32-bit length, rejects negative lengths, insufficient capacity and nonempty null pointers before writing, and accepts a zero-byte copy. The caller must supply the real source extent, a valid nonoverlapping writable destination, and keep the borrowed source valid for the duration of the call. The helper is unsafe, does not infer lengths or encodings, and does not allocate, decode, append a terminator, or transfer ownership. No new JSON schema is required. Other borrowed types and contract-free generation are unchanged.
