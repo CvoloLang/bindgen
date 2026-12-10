@@ -1,0 +1,59 @@
+/// <summary>
+/// Feature: generated slot release helpers preserve a busy SQLite connection
+/// and clear a statement after finalization even when evaluation failed.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
+/// </remarks>
+using SQLite;
+
+unsafe int Main()
+{
+    var nint database = 0;
+    if (Open((char*)":memory:", &database) != SqliteOk || database == 0)
+    {
+        ReleaseOpenSlot(&database);
+        return 1;
+    }
+
+    var nint statement = 0;
+    if (PrepareV2((void*)database, (char*)"SELECT abs(-9223372036854775808)", -1, &statement, null) != SqliteOk || statement == 0)
+    {
+        ReleasePrepareV2Slot(&statement);
+        ReleaseOpenSlot(&database);
+        return 2;
+    }
+
+    val original = database;
+    if (ReleaseOpenSlot(&database) != 5 || database != original)
+    {
+        return 3;
+    }
+
+    if (Step((void*)statement) == SqliteRow)
+    {
+        return 4;
+    }
+
+    if (ReleasePrepareV2Slot(&statement) == SqliteOk || statement != 0)
+    {
+        return 5;
+    }
+
+    if (ReleasePrepareV2Slot(&statement) != SqliteOk)
+    {
+        return 6;
+    }
+
+    if (ReleaseOpenSlot(&database) != SqliteOk || database != 0)
+    {
+        return 7;
+    }
+
+    if (ReleaseOpenSlot(&database) != SqliteOk)
+    {
+        return 8;
+    }
+
+    return 0;
+}

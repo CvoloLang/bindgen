@@ -152,6 +152,11 @@ jobs:
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+          if [[ "${{ matrix.case }}" == "sqlite-core" ]]; then
+            cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteOwnership.cvl" "$work/app/Main.cvl"
+            "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+          fi
       - name: Compile and run real miniaudio bindings
         if: matrix.case == 'miniaudio'
         shell: bash

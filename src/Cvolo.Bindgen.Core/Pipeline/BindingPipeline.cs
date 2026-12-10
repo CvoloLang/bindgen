@@ -80,7 +80,7 @@ public sealed class BindingPipeline(
             if (!diagnostics.HasErrors)
                 contract?.Validate(model);
 
-            var output = emitter.Emit(model, request, profile, diagnostics);
+            var output = emitter.Emit(model, request, profile, diagnostics, diagnostics.HasErrors ? null : contract);
             if (writeOutput && !diagnostics.HasErrors)
                 output.WriteTo(request.OutputDirectory);
 

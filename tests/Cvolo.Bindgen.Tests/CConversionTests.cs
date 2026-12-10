@@ -2139,8 +2139,18 @@ public sealed class CConversionTests
             Assert.Equal("2", metadata[prefix + "releaseSuccessCode"]);
             Assert.Equal(consumes, metadata[prefix + "releaseConsumes"]);
 
+            var helper = result.Output!.Files.Single(file => file.RelativePath == "ownership-slots.cvl").Content;
+            var name = acquire == "open_item" ? "ReleaseOpenItemSlot" : "ReleaseOpenAliasSlot";
+            Assert.Contains($"public unsafe int {name}(nint* slot)", helper);
+            Assert.Contains("if (*slot == 0)", helper);
+            Assert.Contains("return 2;", helper);
+            Assert.Contains("Fixture.Native.CloseItem((void*)*slot)", helper);
+            Assert.Contains("*slot = 0;", helper);
+            Assert.Equal(consumes == "onSuccess", helper.Contains("if (status == 2)"));
+
             var ordinary = await GenerateAsync("Functions", "owned_outputs.h", symbols: acquire + ";" + release);
             AssertSuccessful(ordinary);
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "ownership-slots.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));

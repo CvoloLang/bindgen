@@ -17,6 +17,11 @@ public sealed partial class CvoloPackageEmitter
 {
     public OutputPackage Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics)
     {
+        return Emit(model, request, profile, diagnostics, null);
+    }
+
+    internal OutputPackage Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract? contract)
+    {
         var nativeModel = model;
         if (model.SourceKind == "clang")
             model = InlineCallbackLowering.Lower(model);
@@ -36,7 +41,16 @@ public sealed partial class CvoloPackageEmitter
         output.Add(layout.NativeFile(request), EmitNative(model, request, profile, diagnostics));
 
         if (request.EmitWrappers)
+        {
             output.Add(layout.ApiFile(request), EmitApi(model, request, profile, diagnostics));
+
+            if (contract is not null && contract.OwnedOutputs.Count != 0)
+            {
+                var ownership = EmitOwnershipSlots(model, request, profile, diagnostics, contract);
+                if (ownership is not null)
+                    output.Add("ownership-slots.cvl", ownership);
+            }
+        }
 
         var loader = profile.Loader.Build(model, request, profile.Naming, profile.TypeMapper, diagnostics);
         if (!string.IsNullOrWhiteSpace(loader))
