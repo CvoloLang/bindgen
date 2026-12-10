@@ -2724,13 +2724,13 @@ public sealed class CConversionTests
         var model = result.Model!;
         var native = GetOutput(result, "Native");
 
-        foreach (var name in new[] { "bump_alias_pair", "bump_alias_large" })
+        foreach (var name in new[] { "bump_alias_pair", "bump_alias_large", "bump_alias_pointer" })
         {
             Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
         }
 
-        foreach (var name in new[] { "bump_alias_split", "bump_alias_float", "bump_alias_pointer", "bump_alias_packed" })
+        foreach (var name in new[] { "bump_alias_split", "bump_alias_float", "bump_alias_packed" })
         {
             Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Null(model.Find<FunctionDeclaration>(name));
@@ -2746,6 +2746,57 @@ public sealed class CConversionTests
             Assert.Contains("alias SignedWord = int;", types);
             Assert.Contains("alias WordAlias = SignedWord;", types);
             Assert.Contains("WordAlias A;", types);
+            Assert.Contains("PointerWord Value;", types);
+            Assert.Contains("AliasPointer BumpAliasPointer(AliasPointer value);", native);
+        }
+    }
+
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task VerifiesDataPointerFieldsInNativeAggregateCalls(string target, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_aliases.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+
+        foreach (var name in new[] { "bump_pointer_large", "bump_opaque_pointer", "bump_void_pointer" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "bump_pointer_split", "bump_nested_pointer", "bump_array_pointer", "bump_callback_field" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.False(model.Metadata.ContainsKey("abi.global.verified.pointer_global"));
+        Assert.Null(model.Find<GlobalDeclaration>("pointer_global"));
+
+        if (verified)
+        {
+            var types = GetOutput(result, "Types");
+            Assert.Contains("int* Data;", types);
+            Assert.Contains("void* Context;", types);
+            Assert.Contains("void* Handle;", types);
+            Assert.Contains("PointerLarge BumpPointerLarge(PointerLarge value);", GetOutput(result, "Native"));
+        }
+    }
+
+    [Fact]
+    public async Task DataPointerAggregateCallsPassStrictValidation()
+    {
+        var result = await GenerateAsync("Records", "aggregate_aliases.h",
+            symbols: "bump_alias_pointer;bump_pointer_large;bump_opaque_pointer;bump_void_pointer");
+        AssertSuccessful(result);
+        foreach (var name in new[] { "bump_alias_pointer", "bump_pointer_large", "bump_opaque_pointer", "bump_void_pointer" })
+        {
+            Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
         }
     }
 

@@ -178,5 +178,30 @@ int Main()
         return 24;
     }
 
+    var int replacement = 42;
+    PointerBox pointerBox(Data: &alternate);
+    val pointerOut = ReplacePointer(pointerBox, &replacement);
+    if (pointerOut.Data != &replacement || pointerBox.Data != &alternate ||
+        alternate != 37 || replacement != 42)
+    {
+        return 25;
+    }
+
+    PointerBox emptyBox(Data: (int*)null);
+    val emptyOut = ReplacePointer(emptyBox, &replacement);
+    if (emptyOut.Data != null)
+    {
+        return 26;
+    }
+
+    PointerLarge pointerLarge(Data: &alternate, Context: (void*)&replacement, Count: 3);
+    val largeOut = UpdatePointerLarge(pointerLarge, &replacement);
+    if (largeOut.Data != &replacement || largeOut.Context != (void*)&replacement || largeOut.Count != 45 ||
+        pointerLarge.Data != &alternate || pointerLarge.Context != (void*)&replacement || pointerLarge.Count != 3 ||
+        alternate != 37 || replacement != 42)
+    {
+        return 27;
+    }
+
     return 0;
 }

@@ -174,7 +174,7 @@ internal static class AggregateAbiVerifier
     }
 
     /// <summary>
-    /// Computes the natural Cvolo layout for flat integer fields and asks
+    /// Computes the natural Cvolo layout for flat integer-class fields and asks
     /// Clang to verify every field offset, field size, aggregate size and
     /// alignment. The compiler's unimplemented split-register class (9..16
     /// bytes) is excluded for function calls only; globals are storage,
@@ -198,16 +198,14 @@ internal static class AggregateAbiVerifier
 
             // Only call transport is expanded here; foreign global admission
             // retains its existing qualifier and field-shape policy.
-            var type = forCall ? ResolveIntegerAlias(field.Type, model) : field.Type;
-            if (type is not PrimitiveType primitive)
-                return false;
-
-            var size = primitive.Kind switch
+            var type = forCall ? ResolveFieldAlias(field.Type, model) : field.Type;
+            var size = type switch
             {
-                PrimitiveKind.SByte or PrimitiveKind.Byte => 1,
-                PrimitiveKind.Short or PrimitiveKind.UShort => 2,
-                PrimitiveKind.Int or PrimitiveKind.UInt => 4,
-                PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong => 8,
+                PrimitiveType { Kind: PrimitiveKind.SByte or PrimitiveKind.Byte } => 1,
+                PrimitiveType { Kind: PrimitiveKind.Short or PrimitiveKind.UShort } => 2,
+                PrimitiveType { Kind: PrimitiveKind.Int or PrimitiveKind.UInt } => 4,
+                PrimitiveType { Kind: PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong } => 8,
+                PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8,
                 _ => 0
             };
 
@@ -217,6 +215,9 @@ internal static class AggregateAbiVerifier
             offset = AlignUp(offset, size);
             checks.Add($"__builtin_offsetof({spelling}, {field.Name}) == {offset}");
             checks.Add($"sizeof((({spelling}*)0)->{field.Name}) == {size}");
+            if (type is PointerType)
+                checks.Add($"_Alignof(__typeof__((({spelling}*)0)->{field.Name})) == {size}");
+
             offset += size;
             alignment = Math.Max(alignment, size);
         }
@@ -231,12 +232,11 @@ internal static class AggregateAbiVerifier
     }
 
     /// <summary>
-    /// Resolves ordinary declared typedef chains to the same primitive
-    /// integer class used by direct fields. Records, enums, arrays,
-    /// pointers and unresolved external aliases remain outside this subset.
-    /// The original field spelling is retained for source emission.
+    /// Resolves ordinary declared typedef chains for integer-class fields.
+    /// Records, enums, callback types and unresolved external aliases are
+    /// excluded. The original field spelling is retained for source emission.
     /// </summary>
-    private static BindingType? ResolveIntegerAlias(BindingType type, BindingModel model)
+    private static BindingType? ResolveFieldAlias(BindingType type, BindingModel model)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);
         while (type is NamedType named)
@@ -253,6 +253,21 @@ internal static class AggregateAbiVerifier
         }
 
         return type;
+    }
+
+    /// <summary>
+    /// Admits ordinary scalar/void pointers and pointers to known opaque
+    /// records. Their representation is one native address on the verified
+    /// Linux x64 target. Pointer targets are not transported by value.
+    /// Arrays, callbacks, nested pointers and other named pointees are
+    /// deliberately outside this initial field subset.
+    /// </summary>
+    private static bool IsSupportedDataPointer(PointerType pointer, BindingModel model)
+    {
+        return pointer.ElementType is PrimitiveType ||
+            pointer.ElementType is NamedType named &&
+            (model.Find<StructDeclaration>(named.Name) is { IsOpaque: true } ||
+                model.Find<UnionDeclaration>(named.Name) is { IsOpaque: true });
     }
 
     private static long AlignUp(long offset, int alignment)

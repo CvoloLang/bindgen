@@ -70,4 +70,21 @@ typedef struct
 
 fixture_alias_pair fixture_bump_alias_pair(fixture_alias_pair value);
 
+typedef int* fixture_data_pointer;
+
+typedef struct
+{
+    fixture_data_pointer data;
+} fixture_pointer_box;
+
+typedef struct
+{
+    int* data;
+    void* context;
+    int count;
+} fixture_pointer_large;
+
+fixture_pointer_box fixture_replace_pointer(fixture_pointer_box value, int* replacement);
+fixture_pointer_large fixture_update_pointer_large(fixture_pointer_large value, int* replacement);
+
 #endif

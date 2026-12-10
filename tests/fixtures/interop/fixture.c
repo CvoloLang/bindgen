@@ -106,3 +106,29 @@ fixture_alias_pair fixture_bump_alias_pair(fixture_alias_pair value)
     value.b += 5;
     return value;
 }
+
+fixture_pointer_box fixture_replace_pointer(fixture_pointer_box value, int* replacement)
+{
+    if (value.data && *value.data == 37)
+        value.data = replacement;
+    else
+        value.data = 0;
+
+    return value;
+}
+
+fixture_pointer_large fixture_update_pointer_large(fixture_pointer_large value, int* replacement)
+{
+    if (value.data && *value.data == 37 && value.context == (void*)replacement)
+    {
+        value.data = replacement;
+        value.count += *replacement;
+    }
+    else
+    {
+        value.data = 0;
+        value.count = -1;
+    }
+
+    return value;
+}
