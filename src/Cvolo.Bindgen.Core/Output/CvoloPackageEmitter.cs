@@ -404,7 +404,9 @@ public sealed partial class CvoloPackageEmitter
                     if (function.IsVariadic)
                         parameters.Add("...");
 
-                    writer.Line($"    {(request.EmitWrappers ? "internal" : "public")} {ret} {rawName}({string.Join(", ", parameters)});");
+                    // Variadic functions have no forwarding wrapper, so the raw import is their public API.
+                    var visibility = request.EmitWrappers && !function.IsVariadic ? "internal" : "public";
+                    writer.Line($"    {visibility} {ret} {rawName}({string.Join(", ", parameters)});");
                 }
                 writer.Line("}");
                 writer.Line();

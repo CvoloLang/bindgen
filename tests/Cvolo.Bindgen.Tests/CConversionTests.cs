@@ -1534,8 +1534,9 @@ public sealed class CConversionTests
         Assert.False(model.Find<FunctionDeclaration>("public_function")!.IsVariadic);
         Assert.True(model.Find<FunctionDeclaration>("log_message")!.IsVariadic);
         var native = GetOutput(result, "Native");
-        Assert.Contains("PublicFunction(int value)", native);
-        Assert.Contains("LogMessage(char* format, ...)", native);
+        Assert.Contains("internal int PublicFunction(int value);", native);
+        Assert.Contains("public int LogMessage(char* format, ...);", native);
+        Assert.Contains("[ImportName(\"log_message\")]", native);
         Assert.DoesNotContain("InternalHelper", native);
         Assert.DoesNotContain("LogMessage(", GetOutput(result, "Api"));
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.VariadicWrapperSkipped);
