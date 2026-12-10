@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [glfw, stb_image, miniaudio, sqlite, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        library: [glfw, stb_image, miniaudio, sqlite, zlib, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -54,6 +54,12 @@ jobs:
               echo "77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784  $input/sqlite.zip" | sha256sum --check
               unzip -q "$input/sqlite.zip" -d "$input"
               args=("$input/sqlite-amalgamation-3460100/sqlite3.h" --api c --namespace SQLite --library sqlite3 --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu)
+              ;;
+            zlib)
+              upstream="https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
+              curl --fail --silent --show-error --location --retry 3 "$upstream/zlib.h" -o "$input/zlib.h"
+              curl --fail --silent --show-error --location --retry 3 "$upstream/zconf.h" -o "$input/zconf.h"
+              args=("$input/zlib.h" --api c --namespace Zlib --library z --strip-prefix z_ --target x86_64-unknown-linux-gnu)
               ;;
             opengl)
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
@@ -90,4 +96,27 @@ jobs:
                   "sqlite3_finalize", "sqlite3_libversion_number",
               }
               assert expected <= functions, f"Missing SQLite functions: {expected - functions}"
+          if sys.argv[2] == "zlib":
+              def require(collection, expected):
+                  names = {item["NativeName"] for item in model[collection]}
+                  assert expected <= names, f"Missing zlib {collection}: {expected - names}"
+
+              require("Functions", {
+                  "zlibVersion", "compress", "compress2", "compressBound", "uncompress",
+                  "uncompress2", "crc32", "adler32", "deflateInit_", "deflate",
+                  "deflateEnd", "inflateInit_", "inflate", "inflateEnd",
+                  "inflateBack", "gzopen", "gzread", "gzwrite", "gzclose",
+              })
+              require("Structs", {"z_stream_s", "gz_header_s", "gzFile_s"})
+              require("Callbacks", {"alloc_func", "free_func", "in_func", "out_func"})
+              require("Aliases", {"voidpf", "voidp", "voidpc", "z_streamp", "gzFile"})
+              require("Constants", {"ZLIB_VERNUM", "Z_OK", "Z_STREAM_END", "Z_BUF_ERROR"})
+              records = {item["NativeName"]: item for item in model["Structs"]}
+              assert not records["z_stream_s"]["IsOpaque"], "z_stream unexpectedly opaque"
+              assert not records["gz_header_s"]["IsOpaque"], "gz_header unexpectedly opaque"
+              fields = {field["Name"] for field in records["z_stream_s"]["Fields"]}
+              expected_fields = {"next_in", "avail_in", "next_out", "avail_out", "zalloc", "zfree", "opaque"}
+              assert expected_fields <= fields, f"Missing z_stream fields: {expected_fields - fields}"
+              assert all(item["NativeName"] not in {"deflateInit", "inflateInit"} for item in model["Functions"]), \
+                  "Function-like initialization macros are not imported symbols"
           PY

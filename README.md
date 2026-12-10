@@ -141,7 +141,9 @@ Preview output includes `layout-checks.cvl.txt`, a standalone verification progr
 
 ### Upstream integration checks
 
-The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, miniaudio and the Khronos OpenGL and Vulkan registries into the runner's temporary directory. It checks generation independently for each library. Miniaudio currently uses partial generation; the other inputs use strict mode. These checks do not compile or execute the generated Cvolo bindings.
+The Upstream bindings workflow downloads pinned revisions of GLFW, stb_image, miniaudio, zlib and the Khronos OpenGL and Vulkan registries into the runner's temporary directory. It checks generation independently for each library. Miniaudio currently uses partial generation; the other inputs use strict mode. These checks do not compile or execute the generated Cvolo bindings.
+
+The zlib generation check uses both unmodified headers (`zlib.h` and `zconf.h`) from zlib 1.3.1 at commit `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf`, targeting Linux x64 in strict mode. It requires the buffer, streaming, gzip and checksum functions, the original stream/header record declarations and fields, allocator and inflate-back callbacks, referenced included pointer typedefs and numeric constants. Function-like initialization macros are not treated as native symbols; the real `deflateInit_` and `inflateInit_` imports remain available. This is a source-generation coverage target, not a claim of verified Cvolo layout or executable interop.
 
 ### Cvolo interoperability checks
 
