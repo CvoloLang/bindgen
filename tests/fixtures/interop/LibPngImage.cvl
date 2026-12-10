@@ -1,0 +1,46 @@
+/// <summary>
+/// Feature: generated libpng simplified API decodes an in-memory RGBA PNG.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. libpng 1.6.48.
+/// Memory Layout: native image record and caller-owned pixel buffer.
+/// </remarks>
+using LibPng;
+
+[LibraryImport("c")]
+extern "C"
+{
+    int memcmp(void* left, void* right, nuint count);
+}
+
+unsafe int Main()
+{
+    byte[73] encoded = { (byte)137, (byte)80, (byte)78, (byte)71, (byte)13, (byte)10, (byte)26, (byte)10, (byte)0, (byte)0, (byte)0, (byte)13, (byte)73, (byte)72, (byte)68, (byte)82, (byte)0, (byte)0, (byte)0, (byte)1, (byte)0, (byte)0, (byte)0, (byte)1, (byte)8, (byte)6, (byte)0, (byte)0, (byte)0, (byte)31, (byte)21, (byte)196, (byte)137, (byte)0, (byte)0, (byte)0, (byte)16, (byte)73, (byte)68, (byte)65, (byte)84, (byte)120, (byte)1, (byte)1, (byte)5, (byte)0, (byte)250, (byte)255, (byte)0, (byte)65, (byte)66, (byte)67, (byte)255, (byte)3, (byte)84, (byte)1, (byte)198, (byte)114, (byte)163, (byte)1, (byte)110, (byte)0, (byte)0, (byte)0, (byte)0, (byte)73, (byte)69, (byte)78, (byte)68, (byte)174, (byte)66, (byte)96, (byte)130 };
+    byte[4] pixels = { (byte)0, (byte)0, (byte)0, (byte)0 };
+    byte[4] expected = { (byte)65, (byte)66, (byte)67, (byte)255 };
+    char[64] message = { (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0, (char)0 };
+    var Image image(Opaque: null, Version: (uint)ImageVersion, Width: 0U, Height: 0U, Format: 0U, Flags: 0U, ColormapEntries: 0U, WarningOrError: 0U, Message: message);
+
+    if (ImageBeginReadFromMemory(&image, (void*)&encoded[0], (nuint)73) == 0)
+    {
+        ImageFree(&image);
+        return 1;
+    }
+
+    if (image.Width != 1U || image.Height != 1U)
+    {
+        ImageFree(&image);
+        return 2;
+    }
+
+    image.Format = (uint)FormatRgba;
+    val result = ImageFinishRead(&image, null, (void*)&pixels[0], 0, null);
+    ImageFree(&image);
+
+    if (result == 0 || memcmp((void*)&pixels[0], (void*)&expected[0], (nuint)4) != 0)
+    {
+        return 3;
+    }
+
+    return 0;
+}

@@ -153,6 +153,8 @@ The libpng check uses the unmodified `png.h`, `pngconf.h` and upstream `scripts/
 
 ### Cvolo interoperability checks
 
+The `libpng-core` case builds pinned libpng 1.6.48 and verifies version and signature recognition through generated bindings. The separate `libpng-image` case attempts strict generation and runtime decoding of a deterministic one-pixel RGBA PNG using the simplified memory API, with an independent native C baseline. It checks dimensions and all four output bytes and releases the image state. This is not full-package or general record-layout verification; the image case must pass before claiming decoder interoperability.
+
 The Cvolo interoperability workflow uses the pinned Linux x64 Cvolo compiler release 0.0.21-alpha. It verifies the compiler's own native ABI fixture and builds and runs an executable consuming generated bindings to a small C fixture both as direct source files and through a project reference. The stb_image scenario additionally compiles the complete generated binding and the pinned native implementation, then verifies metadata, pixel decoding and native buffer release using a one-pixel image. This is separate from the upstream generation checks and does not establish that every upstream library compiles.
 
 The graphics interoperability scenarios build the pinned GLFW revision, generate separate GLFW and OpenGL 3.3 or 4.5 Core bindings and check a hidden software-rendered context and framebuffer pixel under Xvfb. The independent 3.3 and 4.5 jobs distinguish the baseline API from newer features such as debug callbacks. OpenGL 4.6 generation is checked separately.

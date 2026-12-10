@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -237,8 +237,8 @@ jobs:
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
-      - name: Compile and run libpng signature bindings
-        if: matrix.case == 'libpng-core'
+      - name: Compile and run libpng bindings
+        if: matrix.case == 'libpng-core' || matrix.case == 'libpng-image'
         shell: bash
         run: |
           set -euo pipefail
@@ -258,9 +258,17 @@ jobs:
           cp "$work/build/pnglibconf.h" "$work/pnglibconf.h"
           clang -std=c11 -Wall -Wextra -Werror -I"$work" tests/fixtures/interop/libpng_smoke.c -L"$work/app" -lpng16 -o "$work/native-png"
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-png"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/png.h" --api c --namespace LibPng --library png16 --library-linux ./libpng16.so --strip-prefix png_ --target x86_64-unknown-linux-gnu --include-headers 'pngconf.h;pnglibconf.h' --symbols 'png_access_version_number;png_sig_cmp' --out "$work/bindings"
+          symbols='png_access_version_number;png_sig_cmp'
+          fixture=LibPng
+          if [[ "${{ matrix.case }}" == "libpng-image" ]]; then
+            symbols='png_image_begin_read_from_memory;png_image_finish_read;png_image_free;PNG_IMAGE_VERSION;PNG_FORMAT_RGBA'
+            fixture=LibPngImage
+            clang -std=c11 -Wall -Wextra -Werror -I"$work" tests/fixtures/interop/libpng_image.c -L"$work/app" -lpng16 -o "$work/native-image"
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-image"
+          fi
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$work/png.h" --api c --namespace LibPng --library png16 --library-linux ./libpng16.so --strip-prefix png_ --target x86_64-unknown-linux-gnu --include-headers 'pngconf.h;pnglibconf.h' --symbols "$symbols" --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
-          cp tests/fixtures/interop/LibPng.cvl "$work/app/Main.cvl"
+          cp tests/fixtures/interop/"$fixture.cvl" "$work/app/Main.cvl"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
