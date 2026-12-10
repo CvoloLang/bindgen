@@ -18,7 +18,7 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
         if (!context.Request.TypedHandles)
             return;
 
-        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, context.Names, context.Contract, context.ReleaseSlots, context.Handles, context.TypedAdapters, context.TypedReleases);
+        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, context.Names, context.Contract, context.ReleaseSlots, context.PersistentCallbackSlots, context.Handles, context.TypedAdapters, context.TypedReleases);
         if (source is not null)
             context.Output.Add("typed-handles.cvl", source);
     }
@@ -29,10 +29,10 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
     /// scalar/opaque-pointer signatures. The original public wrappers and
     /// native imports remain unchanged; no struct crosses the C ABI.
     /// </summary>
-    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots, Dictionary<BindingDeclaration, NominalHandleNames> publishedHandles, List<EmittedTypedAdapter> publishedAdapters, List<EmittedTypedRelease> publishedReleases)
+    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots, IReadOnlyDictionary<string, string> callbackSlots, Dictionary<BindingDeclaration, NominalHandleNames> publishedHandles, List<EmittedTypedAdapter> publishedAdapters, List<EmittedTypedRelease> publishedReleases)
     {
         var stringInputs = CStringInputAdapter.Read(request, model, profile, diagnostics);
-        var adapters = TypedAdapterPlanner.Build(model, profile, diagnostics, contract, stringInputs);
+        var adapters = TypedAdapterPlanner.Build(model, profile, diagnostics, contract, stringInputs, callbackSlots);
 
         if (adapters.Count == 0)
             return null;
@@ -132,6 +132,12 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
             writer.Line("/// </summary>");
             writer.Line("/// <remarks>");
             writer.Line("/// The caller is responsible for validity, ownership, nullability and release ordering.");
+            if (callbackSlots.ContainsKey(function.NativeName))
+            {
+                writer.Line("/// Keep the non-null callback and userdata valid from registration through successful cancellation.");
+                writer.Line("/// An empty returned handle indicates failed registration. Respect registration thread affinity.");
+            }
+
             if (outputIndex is not null)
                 writer.Line("/// Check both status and handle. Any nonzero output address must be released according to the native contract.");
 
@@ -162,7 +168,10 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
         }
 
         if (contract is not null)
+        {
             TypedReleaseEmitter.Emit(writer, model, request, profile, names, handles, contract, releaseSlots, publishedReleases);
+            TypedReleaseEmitter.EmitPersistentCallbacks(writer, request, profile, names, handles, callbackSlots, publishedAdapters, publishedReleases);
+        }
 
         return writer.ToString();
     }

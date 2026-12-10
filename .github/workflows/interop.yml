@@ -172,7 +172,7 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror "$fixture/native.c" "$fixture/baseline.c" -o "$work/native-baseline"
           "$work/native-baseline"
           clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/app/native.o"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace CallbackSlotProbe --strip-prefix probe_ --library native --library-linux ./native.o --target x86_64-unknown-linux-gnu --contract "$fixture/contract.json" --out "$work/bindings"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace CallbackSlotProbe --strip-prefix probe_ --library native --library-linux ./native.o --target x86_64-unknown-linux-gnu --contract "$fixture/contract.json" --typed-handles --handle-methods --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp "$fixture/Main.cvl" "$work/app/"
           cd "$work/app"

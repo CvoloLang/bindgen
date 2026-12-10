@@ -60,4 +60,40 @@ internal static class TypedReleaseEmitter
             publishedReleases.Add(new EmittedTypedRelease(declaration, factory, name, returnType));
         }
     }
+    /// <summary>
+    /// Adapts only published registration functions and cancellation slots.
+    /// The slot helper is the sole implementation of native status policy.
+    /// </summary>
+    public static void EmitPersistentCallbacks(CvoloCodeWriter writer, BindingRequest request, BindingProfile profile, HashSet<string> names,
+        IReadOnlyDictionary<BindingDeclaration, string> handles, IReadOnlyDictionary<string, string> slots,
+        IReadOnlyList<EmittedTypedAdapter> adapters, List<EmittedTypedRelease> publishedReleases)
+    {
+        foreach (var adapter in adapters)
+        {
+            var factory = adapter.Plan.Function;
+            if (!slots.TryGetValue(factory.NativeName, out var slotName) ||
+                adapter.Plan.Result is not { } declaration || !handles.TryGetValue(declaration, out var handleType))
+                continue;
+
+            var name = UniqueTypeName("Unregister" + profile.Naming.Function(factory) + "Handle", "Function", names);
+            writer.Line("/// <summary>");
+            writer.Line($"/// Cancels a registration created by {factory.NativeName} and updates the supplied token on success.");
+            writer.Line("/// An empty handle is a no-op.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <remarks>");
+            writer.Line("/// Call on the registration thread, never from its callback. Keep userdata and callback alive until success.");
+            writer.Line("/// Other handle copies remain unchanged. This helper does not free userdata.");
+            writer.Line("/// </remarks>");
+            writer.Line($"public unsafe int {name}(refvar {handleType} handle)");
+            writer.Line("{");
+            writer.Line("    var nint address = handle.Address;");
+            writer.Line($"    val status = {request.Namespace}.{slotName}(&address);");
+            writer.Line("    handle.Address = address;");
+            writer.Line();
+            writer.Line("    return status;");
+            writer.Line("}");
+            writer.Line();
+            publishedReleases.Add(new EmittedTypedRelease(declaration, factory, name, "int", IsCallback: true));
+        }
+    }
 }

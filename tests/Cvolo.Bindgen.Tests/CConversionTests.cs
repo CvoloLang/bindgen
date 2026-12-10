@@ -3374,6 +3374,25 @@ public sealed class CConversionTests
             Assert.Contains("return status;", helper);
             Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "persistent-callback-slots.cvl");
 
+            var typed = await GenerateAsync("Functions", "persistent_callbacks.h", contractPath: path, typedHandles: true, handleMethods: true);
+            AssertSuccessful(typed);
+            var typedSource = typed.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+            var registration = function == "subscribe" ? "Subscribe" : "SubscribeReversed";
+            var parameters = function == "subscribe" ? "EventCallback callback, void* context" : "void* context, ReverseCallback callback";
+            Assert.Contains("public struct SubscriptionHandle", typedSource);
+            Assert.Contains($"public unsafe SubscriptionHandle {registration}Typed({parameters})", typedSource);
+            Assert.Contains($"public unsafe int Unregister{registration}Handle(refvar SubscriptionHandle handle)", typedSource);
+            Assert.Contains($"val status = Fixture.{helperName}(&address);", typedSource);
+            Assert.Contains("handle.Address = address;", typedSource);
+            var methods = typed.Output!.Files.Single(file => file.RelativePath == "handle-methods.cvl").Content;
+            Assert.Contains("public unsafe int Unregister(refvar this)", methods);
+            Assert.Contains($"return Fixture.Unregister{registration}Handle(this);", methods);
+            Assert.DoesNotContain($"int {nativeName}(ref this)", methods);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(result, kind), GetOutput(typed, kind));
+            }
+
             var disabled = await GenerateAsync("Functions", "persistent_callbacks.h", contractPath: path, emitWrappers: false);
             AssertSuccessful(disabled);
             Assert.DoesNotContain(disabled.Output!.Files, file => file.RelativePath == "persistent-callback-slots.cvl");

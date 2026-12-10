@@ -23,7 +23,7 @@ internal sealed record TypedAdapterPlan(FunctionDeclaration Function, BindingDec
 /// </summary>
 internal static class TypedAdapterPlanner
 {
-    public static IReadOnlyList<TypedAdapterPlan> Build(BindingModel model, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract? contract, IReadOnlyDictionary<string, HashSet<int>> stringInputs)
+    public static IReadOnlyList<TypedAdapterPlan> Build(BindingModel model, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract? contract, IReadOnlyDictionary<string, HashSet<int>> stringInputs, IReadOnlyDictionary<string, string> callbackSlots)
     {
         var adapters = new List<TypedAdapterPlan>();
         foreach (var function in DistinctByName(model.Functions))
@@ -56,10 +56,17 @@ internal static class TypedAdapterPlanner
             if (outputIndex is null && !SupportsHandleAdapterPosition(function.ReturnType, result, model, profile, TypeUsage.Return, diagnostics))
                 continue;
 
+            // Only a validated registration with an emitted cancellation slot
+            // may add its named delegate and context to the nominal adapter.
+            var registration = contract is not null && callbackSlots.ContainsKey(function.NativeName) &&
+                contract.PersistentCallbacks.TryGetValue(function.NativeName, out var callback) &&
+                result is not null &&
+                profile.TypeMapper.Map(function.Parameters[callback.Userdata].Type, model, TypeUsage.Parameter, diagnostics).Text == "void*";
+
             if (function.Parameters.Where((parameter, index) => index != outputIndex &&
                 !SupportsHandleAdapterPosition(parameter.Type, parameters[index], model, profile, TypeUsage.Parameter, diagnostics) &&
                 !(outputIndex is not null && IsPrimitivePointerArgument(parameter.Type)) &&
-                !(stringParameters?.Contains(index) ?? false)).Any())
+                !registration && !(stringParameters?.Contains(index) ?? false)).Any())
                 continue;
 
             adapters.Add(new TypedAdapterPlan(function, result, parameters, outputIndex));

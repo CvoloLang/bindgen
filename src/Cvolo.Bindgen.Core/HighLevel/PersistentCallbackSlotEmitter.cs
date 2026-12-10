@@ -34,6 +34,7 @@ internal sealed class PersistentCallbackSlotEmitter : IHighLevelStep
                 continue;
 
             var helperName = UniqueTypeName("Unregister" + context.Profile.Naming.Function(registration) + "Slot", "Function", context.Names);
+            context.PersistentCallbackSlots.Add(name, helperName);
             var success = definition.UnregisterSuccessCode == int.MinValue
                 ? "(-2147483647 - 1)"
                 : definition.UnregisterSuccessCode.ToString(CultureInfo.InvariantCulture);

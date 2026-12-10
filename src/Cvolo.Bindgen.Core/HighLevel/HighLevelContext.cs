@@ -24,6 +24,11 @@ internal sealed class HighLevelContext(PreparedBinding prepared, BindingRequest 
     public Dictionary<string, string> ReleaseSlots { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// Collision-resolved cancellation slots actually emitted for registrations.
+    /// </summary>
+    public Dictionary<string, string> PersistentCallbackSlots { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// The actual collision-resolved name of the emitted byte copy helper.
     /// Null means no compatible helper was emitted.
     /// </summary>
@@ -62,4 +67,4 @@ internal sealed record EmittedTypedAdapter(TypedAdapterPlan Plan, string Name, s
 /// <summary>
 /// A typed mutable-reference release helper actually emitted for an acquisition.
 /// </summary>
-internal sealed record EmittedTypedRelease(BindingDeclaration Handle, FunctionDeclaration Acquisition, string Name, string ReturnType);
+internal sealed record EmittedTypedRelease(BindingDeclaration Handle, FunctionDeclaration Acquisition, string Name, string ReturnType, bool IsCallback = false);

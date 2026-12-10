@@ -20,6 +20,7 @@ internal sealed class HandleMethodEmitter : IHighLevelStep
         {
             releases.UnionWith(contract.OwnedReturns.Values);
             releases.UnionWith(contract.OwnedOutputs.Values.Select(output => output.Release));
+            releases.UnionWith(contract.PersistentCallbacks.Values.Select(callback => callback.Unregister));
         }
 
         var methods = new Dictionary<BindingDeclaration, List<EmittedTypedAdapter>>();

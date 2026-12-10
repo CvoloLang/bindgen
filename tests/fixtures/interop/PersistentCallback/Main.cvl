@@ -47,5 +47,28 @@ unsafe int Main()
         return 5;
     }
 
+    var handle = SubscribeTyped(callback, userdata);
+    if (SubscriptionHandleAddress(handle) == 0 || Dispatch(userdata, 40) != 42)
+    {
+        return 6;
+    }
+
+    val originalHandle = SubscriptionHandleAddress(handle);
+    if (UnregisterSubscribeHandle(refvar handle) != -7 ||
+        SubscriptionHandleAddress(handle) != originalHandle || Dispatch(userdata, 40) != 42)
+    {
+        return 7;
+    }
+
+    if (handle.Unregister() != 0 || SubscriptionHandleAddress(handle) != 0 || Dispatch(userdata, 40) != -1)
+    {
+        return 8;
+    }
+
+    if (handle.Unregister() != 0 || SubscriptionHandleAddress(handle) != 0)
+    {
+        return 9;
+    }
+
     return 0;
 }

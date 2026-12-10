@@ -12,16 +12,16 @@ namespace Cvolo.Bindgen.Core.HighLevel;
 internal static class HighLevelApiStage
 {
     // Explicit order: typed release adapters consume names allocated by the
-    // ownership slot step. Typed byte copies consume the allocated copy
+    // ownership and callback slot steps. Typed byte copies consume the allocated copy
     // helper and handle accessors. All shared state belongs to this run.
     private static readonly IHighLevelStep[] Steps =
     [
         new OwnershipSlotEmitter(),
         new BorrowedByteEmitter(),
+        new PersistentCallbackSlotEmitter(),
         new TypedHandleEmitter(),
         new TypedBorrowedByteEmitter(),
         new HandleMethodEmitter(),
-        new PersistentCallbackSlotEmitter(),
         new OutputBufferEmitter()
     ];
 
