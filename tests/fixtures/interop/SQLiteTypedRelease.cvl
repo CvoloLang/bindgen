@@ -14,7 +14,7 @@ unsafe int Main()
     var database = opened.Handle;
     if (opened.Status != SqliteOk || Sqlite3HandleAddress(database) == 0)
     {
-        ReleaseOpenHandle(ref database);
+        ReleaseOpenHandle(refvar database);
         return 1;
     }
 
@@ -22,13 +22,13 @@ unsafe int Main()
     var statement = prepared.Handle;
     if (prepared.Status != SqliteOk || StmtHandleAddress(statement) == 0)
     {
-        ReleasePrepareV2Handle(ref statement);
-        ReleaseOpenHandle(ref database);
+        ReleasePrepareV2Handle(refvar statement);
+        ReleaseOpenHandle(refvar database);
         return 2;
     }
 
     val original = Sqlite3HandleAddress(database);
-    if (ReleaseOpenHandle(ref database) != 5 || Sqlite3HandleAddress(database) != original)
+    if (ReleaseOpenHandle(refvar database) != 5 || Sqlite3HandleAddress(database) != original)
     {
         return 3;
     }
@@ -38,22 +38,22 @@ unsafe int Main()
         return 4;
     }
 
-    if (ReleasePrepareV2Handle(ref statement) == SqliteOk || StmtHandleAddress(statement) != 0)
+    if (ReleasePrepareV2Handle(refvar statement) == SqliteOk || StmtHandleAddress(statement) != 0)
     {
         return 5;
     }
 
-    if (ReleasePrepareV2Handle(ref statement) != SqliteOk || StmtHandleAddress(statement) != 0)
+    if (ReleasePrepareV2Handle(refvar statement) != SqliteOk || StmtHandleAddress(statement) != 0)
     {
         return 6;
     }
 
-    if (ReleaseOpenHandle(ref database) != SqliteOk || Sqlite3HandleAddress(database) != 0)
+    if (ReleaseOpenHandle(refvar database) != SqliteOk || Sqlite3HandleAddress(database) != 0)
     {
         return 7;
     }
 
-    if (ReleaseOpenHandle(ref database) != SqliteOk || Sqlite3HandleAddress(database) != 0)
+    if (ReleaseOpenHandle(refvar database) != SqliteOk || Sqlite3HandleAddress(database) != 0)
     {
         return 8;
     }

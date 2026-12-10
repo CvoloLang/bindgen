@@ -1,0 +1,11 @@
+/// <summary>
+/// Feature: reject taking a mutable reference to a read-only native handle.
+/// Expected diagnostic: CVL4028.
+/// </summary>
+using SQLite;
+
+unsafe int Main()
+{
+    val database = Sqlite3HandleFromAddress(0);
+    return ReleaseOpenHandle(refvar database);
+}

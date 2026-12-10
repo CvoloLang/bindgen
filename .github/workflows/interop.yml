@@ -240,6 +240,14 @@ jobs:
             cat "$work/wrong-handle.log"
             grep -q CVL1078 "$work/wrong-handle.log"
             grep -q "No overload of function .*StepTyped.* matches argument types" "$work/wrong-handle.log"
+            cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteReadOnlyHandle.cvl.txt" "$work/app/Main.cvl"
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release > "$work/readonly-handle.log" 2>&1; then
+              echo "Expected mutable borrow of a read-only handle to be rejected."
+              exit 1
+            fi
+            cat "$work/readonly-handle.log"
+            grep -q CVL4028 "$work/readonly-handle.log"
+            grep -q "Cannot take a mutable reference (refvar) of a read-only variable" "$work/readonly-handle.log"
           fi
       - name: Compile and run real miniaudio bindings
         if: matrix.case == 'miniaudio'
