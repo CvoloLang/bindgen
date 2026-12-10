@@ -223,6 +223,9 @@ jobs:
             cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteOwnership.cvl" "$work/app/Main.cvl"
             "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
             LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+            cp "$GITHUB_WORKSPACE/tests/fixtures/interop/SQLiteBorrowedBytes.cvl" "$work/app/Main.cvl"
+            "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
           fi
       - name: Compile and run real miniaudio bindings
         if: matrix.case == 'miniaudio'

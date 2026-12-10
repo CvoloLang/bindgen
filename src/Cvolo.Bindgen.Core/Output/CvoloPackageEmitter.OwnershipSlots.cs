@@ -21,25 +21,7 @@ public sealed partial class CvoloPackageEmitter
         writer.Line($"namespace {request.Namespace};");
         writer.Line();
 
-        var names = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "TargetVersionMajor", "TargetVersionMinor", "NativePointerSize", "NativeLongSize"
-        };
-
-        foreach (var function in model.Functions)
-        {
-            names.Add(profile.Naming.Function(function));
-        }
-
-        foreach (var constant in model.Constants)
-        {
-            names.Add(profile.Naming.Constant(constant));
-        }
-
-        foreach (var declaration in NativeTypeEmissionOrder.CollectDeclarations(model))
-        {
-            names.Add(declaration is CallbackDeclaration callback ? profile.Naming.Callback(callback) : profile.Naming.Type(declaration));
-        }
+        var names = CollectResourceHelperNames(model, profile);
 
         var emitted = false;
         foreach (var (acquire, definition) in contract.OwnedOutputs.OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -126,5 +108,34 @@ public sealed partial class CvoloPackageEmitter
         }
 
         return emitted ? writer.ToString() : null;
+    }
+
+    /// <summary>
+    /// Reserves existing declaration and target metadata names before
+    /// allocating optional resource helper identifiers.
+    /// </summary>
+    private static HashSet<string> CollectResourceHelperNames(BindingModel model, BindingProfile profile)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TargetVersionMajor", "TargetVersionMinor", "NativePointerSize", "NativeLongSize"
+        };
+
+        foreach (var function in model.Functions)
+        {
+            names.Add(profile.Naming.Function(function));
+        }
+
+        foreach (var constant in model.Constants)
+        {
+            names.Add(profile.Naming.Constant(constant));
+        }
+
+        foreach (var declaration in NativeTypeEmissionOrder.CollectDeclarations(model))
+        {
+            names.Add(declaration is CallbackDeclaration callback ? profile.Naming.Callback(callback) : profile.Naming.Type(declaration));
+        }
+
+        return names;
     }
 }

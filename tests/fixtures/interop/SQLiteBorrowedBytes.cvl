@@ -1,0 +1,103 @@
+/// <summary>
+/// Feature: copy SQLite borrowed text bytes with explicit length, including
+/// embedded NUL and multibyte UTF-8, into independent caller storage.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
+/// </remarks>
+using SQLite;
+
+unsafe int Main()
+{
+    var nint database = 0;
+    if (Open((char*)":memory:", &database) != SqliteOk || database == 0)
+    {
+        ReleaseOpenSlot(&database);
+        return 1;
+    }
+
+    var nint statement = 0;
+    if (PrepareV2((void*)database, (char*)"SELECT CAST(X'41C3A90042' AS TEXT), NULL, ''", -1, &statement, null) != SqliteOk || statement == 0)
+    {
+        ReleasePrepareV2Slot(&statement);
+        ReleaseOpenSlot(&database);
+        return 2;
+    }
+
+    if (Step((void*)statement) != SqliteRow)
+    {
+        ReleasePrepareV2Slot(&statement);
+        ReleaseOpenSlot(&database);
+        return 3;
+    }
+
+    // Column zero is already TEXT. Obtain its byte length before the
+    // borrow, then do not invoke another SQLite operation until copied.
+    val length = ColumnBytes((void*)statement, 0);
+    val source = ColumnText((void*)statement, 0);
+    var long storage = 0;
+    byte* destination = (byte*)&storage;
+    *(destination + 5) = (byte)90;
+
+    var int result = 0;
+    if (length != 5 || source == null)
+    {
+        result = 4;
+    }
+    else if (TryCopyBorrowedBytes(source, length, destination, 4) ||
+        TryCopyBorrowedBytes(source, -1, destination, 8) ||
+        TryCopyBorrowedBytes(source, length, destination, -1) ||
+        TryCopyBorrowedBytes(null, length, destination, 8) ||
+        TryCopyBorrowedBytes(source, length, null, 8) ||
+        *destination != 0 || *(destination + 5) != (byte)90)
+    {
+        result = 5;
+    }
+    else if (!TryCopyBorrowedBytes(source, length, destination, 8))
+    {
+        result = 6;
+    }
+    else if (!TryCopyBorrowedBytes(null, 0, null, 0))
+    {
+        result = 7;
+    }
+
+    if (result == 0)
+    {
+        val nullLength = ColumnBytes((void*)statement, 1);
+        val nullText = ColumnText((void*)statement, 1);
+        if (nullLength != 0 || nullText != null)
+        {
+            result = 8;
+        }
+        else
+        {
+            val emptyLength = ColumnBytes((void*)statement, 2);
+            val emptyText = ColumnText((void*)statement, 2);
+            if (emptyLength != 0 || emptyText == null || !TryCopyBorrowedBytes(emptyText, emptyLength, destination, 8))
+            {
+                result = 9;
+            }
+        }
+    }
+
+    if (ReleasePrepareV2Slot(&statement) != SqliteOk && result == 0)
+    {
+        result = 10;
+    }
+
+    if (ReleaseOpenSlot(&database) != SqliteOk && result == 0)
+    {
+        result = 11;
+    }
+
+    // Only caller-owned storage is read after finalization.
+    if (result == 0 && ((int)*destination != 65 || (int)*(destination + 1) != 195 ||
+        (int)*(destination + 2) != 169 || (int)*(destination + 3) != 0 ||
+        (int)*(destination + 4) != 66 || (int)*(destination + 5) != 90))
+    {
+        result = 12;
+    }
+
+    return result;
+}

@@ -8,6 +8,7 @@
         "sqlite3_step",
         "sqlite3_column_int",
         "sqlite3_column_text",
+        "sqlite3_column_bytes",
         "sqlite3_reset",
         "sqlite3_finalize",
         "sqlite3_libversion_number",
@@ -47,7 +48,8 @@
                 "sqlite3_finalize": 0,
                 "sqlite3_column_text": 0,
                 "sqlite3_column_int": 0,
-                "sqlite3_bind_int": 0
+                "sqlite3_bind_int": 0,
+                "sqlite3_column_bytes": 0
             }
         }
     }

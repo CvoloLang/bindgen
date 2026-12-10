@@ -2280,6 +2280,7 @@ public sealed class CConversionTests
     [InlineData("read_text", "create_owner", 0, "destroy_owner", "advance", 1, null)]
     [InlineData("read_text", "open_owner", 0, "close_owner", "advance", 1, null)]
     [InlineData("read_const_owner", "create_owner", 0, "destroy_owner", "read_const_owner", 0, null)]
+    [InlineData("read_int_view", "create_owner", 0, "destroy_owner", "advance", 1, null)]
     [InlineData("read_mutable", "create_owner", 0, "destroy_owner", "advance", 1, "typed read-only single-level pointer")]
     [InlineData("read_scalar", "create_owner", 0, "destroy_owner", "advance", 1, "typed read-only single-level pointer")]
     [InlineData("read_nested", "create_owner", 0, "destroy_owner", "advance", 1, "typed read-only single-level pointer")]
@@ -2301,7 +2302,7 @@ public sealed class CConversionTests
         {
             var path = Path.Combine(directory, "fixture.json");
             var symbols = new[] { "create_owner", "destroy_owner", "open_owner", "close_owner", "read_text",
-                "read_const_owner", "read_mutable", "read_scalar", "read_nested", "read_other", "advance", "change_other", "advance_variadic" };
+                "read_const_owner", "read_int_view", "read_mutable", "read_scalar", "read_nested", "read_other", "advance", "change_other", "advance_variadic", "try_copy_borrowed_bytes" };
             var json = System.Text.Json.JsonSerializer.Serialize(new
             {
                 version = 5,
@@ -2337,8 +2338,24 @@ public sealed class CConversionTests
             Assert.Equal("0", metadata[prefix + "invalidatedBy." + release]);
             Assert.Equal(index.ToString(System.Globalization.CultureInfo.InvariantCulture), metadata[prefix + "invalidatedBy." + invalidator]);
 
+            if (borrow == "read_int_view")
+            {
+                Assert.DoesNotContain(result.Output!.Files, file => file.RelativePath == "borrowed-bytes.cvl");
+            }
+            else
+            {
+                var helper = result.Output!.Files.Single(file => file.RelativePath == "borrowed-bytes.cvl").Content;
+                Assert.Contains("public unsafe bool TryCopyBorrowedBytesFunction(byte* source, int byteCount, byte* destination, int capacity)", helper);
+                Assert.Contains("if (byteCount < 0 || capacity < 0 || byteCount > capacity)", helper);
+                Assert.Contains("if (byteCount == 0)", helper);
+                Assert.Contains("if (source == null || destination == null)", helper);
+                Assert.Contains("*(destination + index) = *(source + index);", helper);
+                Assert.Contains("index < byteCount", helper);
+            }
+
             var ordinary = await GenerateAsync("Functions", "borrowed_returns.h", symbols: string.Join(";", symbols));
             AssertSuccessful(ordinary);
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "borrowed-bytes.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));

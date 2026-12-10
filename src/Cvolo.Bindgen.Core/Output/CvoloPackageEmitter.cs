@@ -50,6 +50,13 @@ public sealed partial class CvoloPackageEmitter
                 if (ownership is not null)
                     output.Add("ownership-slots.cvl", ownership);
             }
+
+            if (contract is not null && contract.BorrowedReturns.Count != 0)
+            {
+                var borrowedBytes = EmitBorrowedBytes(model, request, profile, diagnostics, contract);
+                if (borrowedBytes is not null)
+                    output.Add("borrowed-bytes.cvl", borrowedBytes);
+            }
         }
 
         var loader = profile.Loader.Build(model, request, profile.Naming, profile.TypeMapper, diagnostics);
