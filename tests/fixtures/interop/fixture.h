@@ -59,4 +59,15 @@ fixture_pair fixture_bump_pair(fixture_pair value);
 fixture_info fixture_make_info(int start);
 fixture_info fixture_bump_info(fixture_info value);
 
+typedef int fixture_signed_word;
+typedef fixture_signed_word fixture_word_alias;
+
+typedef struct
+{
+    fixture_word_alias a;
+    fixture_signed_word b;
+} fixture_alias_pair;
+
+fixture_alias_pair fixture_bump_alias_pair(fixture_alias_pair value);
+
 #endif

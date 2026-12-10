@@ -99,3 +99,10 @@ fixture_info fixture_bump_info(fixture_info value)
     value.g += 70;
     return value;
 }
+
+fixture_alias_pair fixture_bump_alias_pair(fixture_alias_pair value)
+{
+    value.a -= 3;
+    value.b += 5;
+    return value;
+}

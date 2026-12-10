@@ -2714,6 +2714,51 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task VerifiesIntegerTypedefFieldsInNativeAggregateCalls(string target, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_aliases.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+        var native = GetOutput(result, "Native");
+
+        foreach (var name in new[] { "bump_alias_pair", "bump_alias_large" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "bump_alias_split", "bump_alias_float", "bump_alias_pointer", "bump_alias_packed" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        if (verified)
+        {
+            Assert.Contains("AliasPair BumpAliasPair(AliasPair value);", native);
+            Assert.Contains("AliasLarge BumpAliasLarge(AliasLarge value);", native);
+            var types = GetOutput(result, "Types");
+            Assert.Contains("alias SignedWord = int;", types);
+            Assert.Contains("alias WordAlias = SignedWord;", types);
+            Assert.Contains("WordAlias A;", types);
+        }
+    }
+
+    [Fact]
+    public async Task IntegerTypedefAggregateCallsPassStrictValidation()
+    {
+        var result = await GenerateAsync("Records", "aggregate_aliases.h", symbols: "bump_alias_pair;bump_alias_large");
+        AssertSuccessful(result);
+        Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified.bump_alias_pair"));
+        Assert.True(result.Model.Metadata.ContainsKey("abi.aggregate.verified.bump_alias_large"));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RejectsOrOmitsUnverifiedByValueLayouts(bool allowPartial)

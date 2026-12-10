@@ -170,5 +170,13 @@ int Main()
         return 23;
     }
 
+    AliasPair aliasPair(A: -40, B: 37);
+    val aliasPairOut = BumpAliasPair(aliasPair);
+    if (aliasPairOut.A != -43 || aliasPairOut.B != 42 ||
+        aliasPair.A != -40 || aliasPair.B != 37)
+    {
+        return 24;
+    }
+
     return 0;
 }

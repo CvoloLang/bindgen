@@ -43,7 +43,7 @@ internal static class AggregateAbiVerifier
             foreach (var record in records)
             {
                 if (!recordSpellings.TryGetValue(record.NativeName, out var spelling) ||
-                    !TryBuildLayoutChecks(record, spelling, checks))
+                    !TryBuildLayoutChecks(record, spelling, model, checks))
                 {
                     supported = false;
                     break;
@@ -64,7 +64,7 @@ internal static class AggregateAbiVerifier
                 continue;
 
             var checks = new List<string>();
-            if (!TryBuildLayoutChecks(record, spelling, checks, forCall: false))
+            if (!TryBuildLayoutChecks(record, spelling, model, checks, forCall: false))
                 continue;
 
             checks.Add($"__builtin_types_compatible_p(__typeof__({global.NativeName}), {spelling})");
@@ -180,7 +180,7 @@ internal static class AggregateAbiVerifier
     /// bytes) is excluded for function calls only; globals are storage,
     /// not argument transport. Non-natural layouts are always excluded.
     /// </summary>
-    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, List<string> checks, bool forCall = true)
+    private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, BindingModel model, List<string> checks, bool forCall = true)
     {
         if (record.IsOpaque || record.IsPacked || record.HasPragmaPacking || record.ExplicitAlignment is not null ||
             record.PreviewLayout is { Pack: not null } or { Align: not null } or { Size: not null } or { IsExplicit: true } ||
@@ -193,7 +193,13 @@ internal static class AggregateAbiVerifier
 
         foreach (var field in record.Fields)
         {
-            if (field.IsBitField || field.BitWidth is not null || field.Type is not PrimitiveType primitive)
+            if (field.IsBitField || field.BitWidth is not null)
+                return false;
+
+            // Only call transport is expanded here; foreign global admission
+            // retains its existing qualifier and field-shape policy.
+            var type = forCall ? ResolveIntegerAlias(field.Type, model) : field.Type;
+            if (type is not PrimitiveType primitive)
                 return false;
 
             var size = primitive.Kind switch
@@ -222,6 +228,31 @@ internal static class AggregateAbiVerifier
         checks.Add($"sizeof({spelling}) == {totalSize}");
         checks.Add($"_Alignof({spelling}) == {alignment}");
         return true;
+    }
+
+    /// <summary>
+    /// Resolves ordinary declared typedef chains to the same primitive
+    /// integer class used by direct fields. Records, enums, arrays,
+    /// pointers and unresolved external aliases remain outside this subset.
+    /// The original field spelling is retained for source emission.
+    /// </summary>
+    private static BindingType? ResolveIntegerAlias(BindingType type, BindingModel model)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (type is NamedType named)
+        {
+            if (!visited.Add(named.Name) ||
+                model.Find<StructDeclaration>(named.Name) is not null ||
+                model.Find<UnionDeclaration>(named.Name) is not null ||
+                model.Find<EnumDeclaration>(named.Name) is not null ||
+                model.Find<CallbackDeclaration>(named.Name) is not null ||
+                model.Find<AliasDeclaration>(named.Name) is not { } alias)
+                return null;
+
+            type = alias.TargetType;
+        }
+
+        return type;
     }
 
     private static long AlignUp(long offset, int alignment)
