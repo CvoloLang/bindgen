@@ -2,7 +2,9 @@
   "version": 7,
   "symbols": [
     "probe_storage",
-    "probe_fill"
+    "probe_fill",
+    "probe_create_context",
+    "probe_transform"
   ],
   "outputBuffers": {
     "probe_fill": {
@@ -14,6 +16,25 @@
       "lifetime": "call",
       "empty": "null",
       "writtenOn": "success"
+    },
+    "probe_transform": {
+      "pointer": 3,
+      "capacity": 1,
+      "written": 5,
+      "successCode": 0,
+      "unit": "bytes",
+      "lifetime": "call",
+      "empty": "null",
+      "writtenOn": "success"
+    }
+  },
+  "inputBuffers": {
+    "probe_transform": {
+      "pointer": 2,
+      "length": 4,
+      "unit": "bytes",
+      "lifetime": "call",
+      "empty": "null"
     }
   }
 }

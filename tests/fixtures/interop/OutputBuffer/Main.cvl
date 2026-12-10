@@ -4,7 +4,7 @@
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64.
-/// Memory Layout: native fixture owns four writable bytes for the entire test.
+/// Memory Layout: native fixture owns four writable bytes and the context for the entire test.
 /// </remarks>
 using OutputProbe;
 
@@ -52,6 +52,32 @@ unsafe int Main()
     if (!unwritten.Called || unwritten.Valid || unwritten.Status != 0 || unwritten.Written != 0)
     {
         return 7;
+    }
+
+    val context = CreateContextTyped();
+    byte input = (byte)40;
+    val combined = TransformBuffer(data, 1, &input, 1, context, 0);
+    if (!combined.Called || !combined.Valid || combined.Status != 0 || combined.Written != 1 || *data != (byte)42)
+    {
+        return 8;
+    }
+
+    val invalidInput = TransformBuffer(data, 1, (byte*)null, 1, context, 0);
+    if (invalidInput.Called || invalidInput.Valid)
+    {
+        return 9;
+    }
+
+    val emptyInput = TransformBuffer(data, 0, &input, 0, context, 0);
+    if (!emptyInput.Called || !emptyInput.Valid || emptyInput.Written != 0)
+    {
+        return 10;
+    }
+
+    val nativeFailure = TransformBuffer(data, 1, &input, 1, context, -6);
+    if (!nativeFailure.Called || nativeFailure.Valid || nativeFailure.Status != -6 || nativeFailure.Written != 0)
+    {
+        return 11;
     }
 
     return 0;

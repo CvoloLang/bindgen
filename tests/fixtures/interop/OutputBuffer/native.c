@@ -37,3 +37,31 @@ int probe_fill(unsigned char *data, int capacity, int *written)
             return -8;
     }
 }
+
+struct buffer_context
+{
+    int offset;
+};
+
+static buffer_context context = { 2 };
+
+buffer_context *probe_create_context(void)
+{
+    return &context;
+}
+
+int probe_transform(buffer_context *token, int capacity, const unsigned char *source, unsigned char *data, int length, int *written, int status)
+{
+    if (token != &context || capacity < length || length < 0 ||
+        (capacity == 0 && data != NULL) || (length == 0 && source != NULL))
+        return -9;
+
+    if (status != 0)
+        return status;
+
+    for (int index = 0; index < length; index++)
+        data[index] = (unsigned char)(source[index] + token->offset);
+
+    *written = length;
+    return 0;
+}

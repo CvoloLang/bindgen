@@ -187,7 +187,7 @@ jobs:
           work="$RUNNER_TEMP/generated-output-buffer"
           mkdir -p "$work/app"
           clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/app/native.o"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace OutputProbe --strip-prefix probe_ --library native --library-linux ./native.o --target x86_64-unknown-linux-gnu --contract "$fixture/contract.json" --out "$work/bindings"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace OutputProbe --strip-prefix probe_ --library native --library-linux ./native.o --target x86_64-unknown-linux-gnu --contract "$fixture/contract.json" --typed-handles --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp "$fixture/Main.cvl" "$work/app/"
           cd "$work/app"

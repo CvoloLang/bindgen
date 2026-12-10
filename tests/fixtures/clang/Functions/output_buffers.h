@@ -16,4 +16,10 @@ int fill_wrong_count(unsigned char *data, int capacity, unsigned int *written);
 void fill_void(unsigned char *data, int capacity, int *written);
 int fill_variadic(unsigned char *data, int capacity, int *written, ...);
 
+typedef struct buffer_context buffer_context;
+
+buffer_context *create_context(void);
+int transform_bytes(buffer_context *context, int capacity, const unsigned char *source, unsigned char *data, int length, int *written, int status);
+int fill_unknown(unsigned char *data, int capacity, int *written, int *unknown);
+
 #endif

@@ -3248,6 +3248,55 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CombinesInputAndOutputBufferContractsWithAdditionalParameters(bool typedHandles)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-combined-buffer-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var symbols = new[] { "create_context", "transform_bytes", "fill_unknown" };
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 7,
+                symbols,
+                inputBuffers = new Dictionary<string, object>
+                {
+                    ["transform_bytes"] = new { pointer = 2, length = 4, unit = "bytes", lifetime = "call", empty = "null" }
+                },
+                outputBuffers = new Dictionary<string, object>
+                {
+                    ["transform_bytes"] = new { pointer = 3, capacity = 1, written = 5, successCode = 0, unit = "bytes", lifetime = "call", empty = "null", writtenOn = "success" },
+                    ["fill_unknown"] = new { pointer = 0, capacity = 1, written = 2, successCode = 0, unit = "bytes", lifetime = "call", empty = "null", writtenOn = "success" }
+                }
+            }));
+
+            var result = await GenerateAsync("Functions", "output_buffers.h", contractPath: path, typedHandles: typedHandles);
+            var ordinary = await GenerateAsync("Functions", "output_buffers.h", symbols: string.Join(";", symbols), typedHandles: typedHandles);
+            AssertSuccessful(result);
+            AssertSuccessful(ordinary);
+
+            var source = result.Output!.Files.Single(file => file.RelativePath == "output-buffers.cvl").Content;
+            var contextType = typedHandles ? "BufferContextHandle" : "void*";
+            var contextArgument = typedHandles ? "(void*)Fixture.BufferContextHandleAddress(context)" : "context";
+            Assert.Contains($"TransformBytesBuffer(byte* data, int capacity, byte* source, int length, {contextType} context, int statusValue)", source);
+            Assert.Contains("length < 0 || (length > 0 && source == null)", source);
+            Assert.Contains("inputData = (byte*)null;", source);
+            Assert.Contains($"val status = Fixture.Native.TransformBytes({contextArgument}, capacity, inputData, destination, length, &written, statusValue);", source);
+            Assert.DoesNotContain("FillUnknownBuffer", source);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("invoke", 0, 1, 1, true, null)]
     [InlineData("invoke_reversed", 1, 0, 0, true, null)]
     [InlineData("invoke_alias_context", 0, 1, 1, true, null)]
