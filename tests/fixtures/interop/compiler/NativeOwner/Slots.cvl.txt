@@ -1,0 +1,42 @@
+/// <summary>
+/// Feature: generated release helpers clear an owned direct-return address
+/// exactly once and do not invoke the C release function for an empty slot.
+/// </summary>
+using SlotProbe;
+
+unsafe int Main()
+{
+    var nint address = (nint)Create(0);
+    ReleaseCreateSlot(&address);
+    if (address != 0 || Created() != 0 || Destroyed() != 0)
+    {
+        return 1;
+    }
+
+    address = (nint)Create(1);
+    if (address == 0 || Created() != 1 || Destroyed() != 0)
+    {
+        return 2;
+    }
+
+    ReleaseCreateSlot(&address);
+    if (address != 0 || Destroyed() != 1)
+    {
+        return 3;
+    }
+
+    ReleaseCreateSlot(&address);
+    if (Created() != 1 || Destroyed() != 1)
+    {
+        return 4;
+    }
+
+    address = (nint)Create(1);
+    ReleaseCreateSlot(&address);
+    if (address != 0 || Created() != 2 || Destroyed() != 2)
+    {
+        return 5;
+    }
+
+    return 0;
+}

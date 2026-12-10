@@ -44,7 +44,7 @@ public sealed partial class CvoloPackageEmitter
         {
             output.Add(layout.ApiFile(request), EmitApi(model, request, profile, diagnostics));
 
-            if (contract is not null && contract.OwnedOutputs.Count != 0)
+            if (contract is not null && (contract.OwnedOutputs.Count != 0 || contract.OwnedReturns.Count != 0))
             {
                 var ownership = EmitOwnershipSlots(model, request, profile, diagnostics, contract);
                 if (ownership is not null)

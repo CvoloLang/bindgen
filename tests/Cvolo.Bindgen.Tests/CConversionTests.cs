@@ -2076,8 +2076,19 @@ public sealed class CConversionTests
             AssertSuccessful(result);
             Assert.Equal("2", result.Model!.Metadata["selection.contract.version"]);
             Assert.Equal(release, result.Model.Metadata["ownership.return." + acquire]);
+
+            var helper = result.Output!.Files.Single(file => file.RelativePath == "ownership-slots.cvl").Content;
+            var name = acquire == "create_item" ? "ReleaseCreateItemSlot" : "ReleaseCreateAliasSlot";
+            Assert.Contains($"public unsafe void {name}(nint* slot)", helper);
+            Assert.Contains("if (*slot == 0)", helper);
+            Assert.Contains("return;", helper);
+            Assert.Contains("Fixture.Native.ReleaseItem((void*)*slot);", helper);
+            Assert.Contains("*slot = 0;", helper);
+            Assert.DoesNotContain("val status", helper);
+
             var ordinary = await GenerateAsync("Functions", "owned_returns.h", symbols: acquire + ";" + release);
             AssertSuccessful(ordinary);
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "ownership-slots.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));

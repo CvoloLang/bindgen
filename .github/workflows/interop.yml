@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -78,38 +78,76 @@ jobs:
           cd "$work"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
           "$work/bin/Release/compiler-recursive-types"
-      - name: Verify native resource move and destruction
+      - name: Verify native resource scope cleanup and move
         if: matrix.case == 'compiler-native-owner'
         shell: bash
         run: |
           set -euo pipefail
           fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/NativeOwner"
-          work="$RUNNER_TEMP/compiler-native-owner"
-          mkdir -p "$work"
-          cp "$fixture/Owner.cvl" "$fixture/Main.cvl" "$work/"
-          clang -std=c11 -c "$fixture/native.c" -o "$work/native.o"
-          "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
-          "$work/bin/Release/compiler-native-owner"
-          for scenario in MoveFail PrivateFieldFail; do
-            negative="$RUNNER_TEMP/native-owner-$scenario"
-            mkdir -p "$negative"
-            cp "$fixture/Owner.cvl" "$negative/"
-            cp "$fixture/$scenario.cvl.txt" "$negative/Main.cvl"
-            cp "$work/native.o" "$negative/"
-            if "$RUNNER_TEMP/cvolo/Cvolo" build "$negative" --configuration Release > "$negative/build.log" 2>&1; then
-              cat "$negative/build.log"
-              echo "Expected $scenario to be rejected."
-              exit 1
+          result=0
+          for scenario in Scope Main; do
+            work="$RUNNER_TEMP/native-owner-$scenario"
+            mkdir -p "$work"
+            cp "$fixture/Owner.cvl" "$work/"
+            if [[ "$scenario" == Scope ]]; then
+              cp "$fixture/Scope.cvl.txt" "$work/Main.cvl"
+            else
+              cp "$fixture/Main.cvl" "$work/Main.cvl"
             fi
-            cat "$negative/build.log"
-            case "$scenario" in
-              MoveFail) grep -q CVL4138 "$negative/build.log" ;;
-              PrivateFieldFail) grep -q CVL1032 "$negative/build.log" ;;
-            esac
+            clang -std=c11 -c "$fixture/native.c" -o "$work/native.o"
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release && "$work/bin/Release/native-owner-$scenario"; then
+              echo "$scenario passed"
+            else
+              status=$?
+              echo "::error::Native owner $scenario failed with exit code $status"
+              result=1
+            fi
           done
+          exit "$result"
+      - name: Verify native owner compile-time safety
+        if: ${{ !cancelled() && matrix.case == 'compiler-native-owner' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/NativeOwner"
+          result=0
+          for scenario in MoveFail PrivateFieldFail; do
+            work="$RUNNER_TEMP/native-owner-$scenario"
+            mkdir -p "$work"
+            cp "$fixture/Owner.cvl" "$work/"
+            cp "$fixture/$scenario.cvl.txt" "$work/Main.cvl"
+            clang -std=c11 -c "$fixture/native.c" -o "$work/native.o"
+            case "$scenario" in
+              MoveFail) diagnostic=CVL4138 ;;
+              PrivateFieldFail) diagnostic=CVL1032 ;;
+            esac
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release > "$work/build.log" 2>&1; then
+              echo "::error::Expected $scenario to be rejected."
+              result=1
+            elif ! grep -q "$diagnostic" "$work/build.log"; then
+              echo "::error::$scenario did not report $diagnostic."
+              result=1
+            fi
+            cat "$work/build.log"
+          done
+          exit "$result"
       - name: Build generator
         if: "!startsWith(matrix.case, 'compiler-')"
         run: dotnet build src/Cvolo.Bindgen -c Release
+      - name: Compile and run generated owned return slot helpers
+        if: matrix.case == 'generated-owned-slots'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/NativeOwner"
+          work="$RUNNER_TEMP/generated-owned-slots"
+          mkdir -p "$work/app"
+          clang -std=c11 -c "$fixture/native.c" -o "$work/app/native.o"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace SlotProbe --strip-prefix probe_ --library native --library-linux ./native.o --contract "$fixture/ownership.json" --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp "$fixture/Slots.cvl.txt" "$work/app/Main.cvl"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
       - name: Generate bindings and prepare native fixture
         if: matrix.case == 'generated-sources' || matrix.case == 'generated-package'
         shell: bash

@@ -12,12 +12,12 @@ public sealed partial class CvoloPackageEmitter
 {
     /// <summary>
     /// Emits explicitly unsafe slot release helpers for the initial opaque
-    /// pointer and int-status ABI subset. Clearing one caller-owned slot
+    /// pointer ABI subset with void or int-status releases. Clearing one caller-owned slot
     /// does not invalidate copies, children or borrowed pointers.
     /// </summary>
     private static string? EmitOwnershipSlots(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract)
     {
-        var writer = Header(request, "Optional owned output slot release helpers.");
+        var writer = Header(request, "Optional owned resource slot release helpers.");
         writer.Line($"namespace {request.Namespace};");
         writer.Line();
 
@@ -87,6 +87,39 @@ public sealed partial class CvoloPackageEmitter
 
             writer.Line();
             writer.Line("    return status;");
+            writer.Line("}");
+            writer.Line();
+            emitted = true;
+        }
+
+        foreach (var (acquire, releaseName) in contract.OwnedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            var factory = model.Find<FunctionDeclaration>(acquire)!;
+            var release = model.Find<FunctionDeclaration>(releaseName)!;
+            var parameter = NativeAbiTypeLowering.Map(release.Parameters[0].Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics);
+            var result = NativeAbiTypeLowering.Map(release.ReturnType, model, profile.TypeMapper, TypeUsage.Return, diagnostics);
+            if (parameter.Text != "void*" || result.Text != "void")
+                continue;
+
+            var name = UniqueTypeName("Release" + profile.Naming.Function(factory) + "Slot", "Function", names);
+            writer.Line("/// <summary>");
+            writer.Line($"/// Releases a resource acquired by {acquire} and clears the address slot.");
+            writer.Line("/// An empty slot is a no-op.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <remarks>");
+            writer.Line("/// The slot must be writable, non-null and exclusively owned by the caller.");
+            writer.Line("/// Release all children and stop using borrowed views and address copies before calling.");
+            writer.Line("/// This helper is not an ownership type and cannot check aliases or resource dependencies.");
+            writer.Line("/// </remarks>");
+            writer.Line($"public unsafe void {name}(nint* slot)");
+            writer.Line("{");
+            writer.Line("    if (*slot == 0)");
+            writer.Line("    {");
+            writer.Line("        return;");
+            writer.Line("    }");
+            writer.Line();
+            writer.Line($"    {request.Namespace}.Native.{profile.Naming.NativeFunction(release)}((void*)*slot);");
+            writer.Line("    *slot = 0;");
             writer.Line("}");
             writer.Line();
             emitted = true;
