@@ -429,9 +429,9 @@ public sealed partial class CvoloPackageEmitter
                     if (function.IsVariadic)
                         parameters.Add("...");
 
-                    // Variadic functions have no forwarding wrapper, so the raw import is their public API.
-                    var visibility = request.EmitWrappers && !function.IsVariadic ? "internal" : "public";
-                    writer.Line($"    {visibility} {ret} {rawName}({string.Join(", ", parameters)});");
+                    // Cvolo rejects public extern functions (CVL1033).
+                    // Raw imports remain callable within the consuming package.
+                    writer.Line($"    internal {ret} {rawName}({string.Join(", ", parameters)});");
                 }
                 writer.Line("}");
                 writer.Line();
@@ -472,7 +472,7 @@ public sealed partial class CvoloPackageEmitter
             if (function.IsVariadic)
             {
                 diagnostics.Warning(DiagnosticIds.VariadicWrapperSkipped,
-                    $"Public wrapper for variadic function '{function.NativeName}' was skipped; the raw Native declaration is still generated.", function.Location);
+                    $"Public wrapper for variadic function '{function.NativeName}' was skipped; the internal raw Native declaration is still generated for same-package calls.", function.Location);
                 continue;
             }
 

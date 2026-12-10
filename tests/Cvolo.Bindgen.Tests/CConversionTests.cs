@@ -2230,10 +2230,12 @@ public sealed class CConversionTests
         Assert.DoesNotContain("FastCall(", GetOutput(result, "Native"));
     }
 
-    [Fact]
-    public async Task RetainsExternalAndVariadicDeclarations()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetainsExternalAndVariadicDeclarations(bool emitWrappers)
     {
-        var result = await GenerateAsync("Functions", "linkage.h");
+        var result = await GenerateAsync("Functions", "linkage.h", emitWrappers: emitWrappers);
         AssertSuccessful(result);
 
         var model = result.Model!;
@@ -2242,11 +2244,20 @@ public sealed class CConversionTests
         Assert.True(model.Find<FunctionDeclaration>("log_message")!.IsVariadic);
         var native = GetOutput(result, "Native");
         Assert.Contains("internal int PublicFunction(int value);", native);
-        Assert.Contains("public int LogMessage(char* format, ...);", native);
+        Assert.Contains("internal int LogMessage(char* format, ...);", native);
+        Assert.DoesNotContain("public int LogMessage(", native);
+        Assert.DoesNotContain("public int PublicFunction(", native);
         Assert.Contains("[ImportName(\"log_message\")]", native);
         Assert.DoesNotContain("InternalHelper", native);
-        Assert.DoesNotContain("LogMessage(", GetOutput(result, "Api"));
-        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.VariadicWrapperSkipped);
+        if (emitWrappers)
+        {
+            Assert.DoesNotContain("LogMessage(", GetOutput(result, "Api"));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.VariadicWrapperSkipped);
+        }
+        else
+        {
+            Assert.DoesNotContain(result.Output!.Files, file => file.RelativePath == "FixtureApi.cvl");
+        }
     }
 
     [Theory]
@@ -3210,10 +3221,11 @@ public sealed class CConversionTests
             }
 
             Assert.DoesNotContain(disabled.Output!.Files, output => output.RelativePath == "FixtureApi.cvl");
-            // The raw imports are public with --no-wrappers, but the type
-            // signatures, native names, metadata and constants remain intact.
+            // Raw imports retain internal visibility in both modes.
+            // Disabling wrappers does not change the native ABI.
             var enabledNative = GetOutput(enabled, "Native");
             var disabledNative = GetOutput(disabled, "Native");
+            Assert.Equal(enabledNative, disabledNative);
             foreach (var signature in new[] { "void* CreateOwner()", "void DestroyOwner(void* value)", "byte* ReadText(void* value, int index)", "void Advance(int flags, void* value)" })
             {
                 Assert.Contains(signature, enabledNative);
