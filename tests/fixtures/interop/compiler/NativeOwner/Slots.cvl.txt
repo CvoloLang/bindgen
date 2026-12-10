@@ -56,5 +56,11 @@ unsafe int Main()
         return 8;
     }
 
+    string text = "Aé";
+    if (TextTypedString(text) != 3 || TextTypedString("") != 0)
+    {
+        return 9;
+    }
+
     return 0;
 }

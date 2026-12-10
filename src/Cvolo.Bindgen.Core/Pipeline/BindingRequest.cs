@@ -39,6 +39,12 @@ public sealed record BindingRequest
     /// These are non-owning values, not lifetime-managed resources.
     /// </summary>
     public bool TypedHandles { get; init; }
+
+    /// <summary>
+    /// Explicit native function:parameter-index entries for call-scoped C strings.
+    /// The caller declares that the input is read-only UTF-8 and is not retained.
+    /// </summary>
+    public string? CStringInputs { get; init; }
     public bool AllowPartial { get; init; } = false;
 
     /// <summary>

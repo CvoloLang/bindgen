@@ -143,7 +143,7 @@ jobs:
           work="$RUNNER_TEMP/generated-owned-slots"
           mkdir -p "$work/app"
           clang -std=c11 -c "$fixture/native.c" -o "$work/app/native.o"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace SlotProbe --strip-prefix probe_ --library native --library-linux ./native.o --contract "$fixture/ownership.json" --typed-handles --out "$work/bindings"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace SlotProbe --strip-prefix probe_ --library native --library-linux ./native.o --contract "$fixture/ownership.json" --typed-handles --cstring-inputs probe_text:0 --out "$work/bindings"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp "$fixture/Slots.cvl.txt" "$work/app/Main.cvl"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
@@ -211,7 +211,7 @@ jobs:
           echo "Native SQLite baseline passed"
           selection=()
           if [[ "${{ matrix.case }}" == "sqlite-core" ]]; then
-            selection=(--contract tests/fixtures/interop/sqlite-core.json --typed-handles)
+            selection=(--contract tests/fixtures/interop/sqlite-core.json --typed-handles --cstring-inputs sqlite3_open:0)
           fi
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/sqlite3.h" --api c --namespace SQLite --library sqlite3 --library-linux ./libsqlite3.so --strip-prefix sqlite3_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"

@@ -20,12 +20,14 @@ internal static partial class HighLevelApiStage
     /// </summary>
     private static string? EmitTypedHandles(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
     {
+        var stringInputs = ReadCStringInputs(request, model, profile, diagnostics);
         var adapters = new List<(FunctionDeclaration Function, BindingDeclaration? Result, BindingDeclaration?[] Parameters, int? OutputIndex)>();
         foreach (var function in DistinctByName(model.Functions))
         {
             if (!function.HasPrototype || function.IsVariadic || function.CallingConvention != CallingConvention.C)
                 continue;
 
+            stringInputs.TryGetValue(function.NativeName, out var stringParameters);
             var result = GetOpaqueHandle(function.ReturnType, model);
             var parameters = function.Parameters.Select(parameter => GetOpaqueHandle(parameter.Type, model)).ToArray();
             int? outputIndex = null;
@@ -44,7 +46,7 @@ internal static partial class HighLevelApiStage
                 result = outputHandle;
             }
 
-            if (result is null && parameters.All(parameter => parameter is null))
+            if (result is null && parameters.All(parameter => parameter is null) && stringParameters is null)
                 continue;
 
             if (outputIndex is null && !SupportsHandleAdapterPosition(function.ReturnType, result, model, profile, TypeUsage.Return, diagnostics))
@@ -52,10 +54,20 @@ internal static partial class HighLevelApiStage
 
             if (function.Parameters.Where((parameter, index) => index != outputIndex &&
                 !SupportsHandleAdapterPosition(parameter.Type, parameters[index], model, profile, TypeUsage.Parameter, diagnostics) &&
-                !(outputIndex is not null && IsPrimitivePointerArgument(parameter.Type))).Any())
+                !(outputIndex is not null && IsPrimitivePointerArgument(parameter.Type)) &&
+                !(stringParameters?.Contains(index) ?? false)).Any())
                 continue;
 
             adapters.Add((function, result, parameters, outputIndex));
+        }
+
+        foreach (var (functionName, indices) in stringInputs)
+        {
+            var adapter = adapters.SingleOrDefault(adapter => adapter.Function.NativeName == functionName);
+            if (adapter.Function is null || adapter.Function.Parameters.Where((parameter, index) =>
+                index != adapter.OutputIndex && !indices.Contains(index) &&
+                adapter.Parameters[index] is null && parameter.Type is not PrimitiveType).Any())
+                throw new InvalidDataException($"C string input '{functionName}' requires a supported adapter without additional raw pointer arguments.");
         }
 
         if (adapters.Count == 0)
@@ -176,6 +188,9 @@ internal static partial class HighLevelApiStage
 
             writer.Line("}");
             writer.Line();
+
+            if (stringInputs.TryGetValue(function.NativeName, out var stringParameters))
+                EmitCStringAdapter(writer, request, profile, names, function, name, returnType, declarations, outputIndex, stringParameters);
         }
 
         if (contract is not null)

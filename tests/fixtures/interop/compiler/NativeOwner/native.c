@@ -42,3 +42,18 @@ int probe_destroyed(void)
 {
     return destroyed;
 }
+
+int probe_text(const char* value)
+{
+    if (!value)
+        return -1;
+
+    const unsigned char* bytes = (const unsigned char*)value;
+    if (bytes[0] == 0)
+        return 0;
+
+    if (bytes[0] == 0x41 && bytes[1] == 0xC3 && bytes[2] == 0xA9 && bytes[3] == 0)
+        return 3;
+
+    return -2;
+}

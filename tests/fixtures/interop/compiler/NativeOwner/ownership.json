@@ -4,7 +4,8 @@
         "probe_create",
         "probe_destroy",
         "probe_created",
-        "probe_destroyed"
+        "probe_destroyed",
+        "probe_text"
     ],
     "ownedReturns": {
         "probe_create": "probe_destroy"

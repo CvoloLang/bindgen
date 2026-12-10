@@ -2415,7 +2415,7 @@ public sealed class CConversionTests
                 }
                 """);
 
-            var result = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true);
+            var result = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true, cStringInputs: "open_database:0");
             var ordinary = await GenerateAsync("Functions", "typed_handles.h", contractPath: path);
             AssertSuccessful(result);
             AssertSuccessful(ordinary);
@@ -2425,6 +2425,9 @@ public sealed class CConversionTests
             Assert.Contains("public DatabaseHandle Handle;", helper);
             Assert.Contains("public int Status;", helper);
             Assert.Contains("public unsafe OpenDatabaseTypedResult OpenDatabaseTyped(char* filename)", helper);
+            Assert.Contains("public unsafe OpenDatabaseTypedResult OpenDatabaseTypedString(string filename)", helper);
+            Assert.Contains("return Fixture.OpenDatabaseTyped((char*)filename);", helper);
+            Assert.DoesNotContain("PrepareQueryTypedString", helper);
             Assert.Contains("var nint address = 0;", helper);
             Assert.Contains("val status = Fixture.OpenDatabase(filename, &address);", helper);
             Assert.Contains("return OpenDatabaseTypedResult { Status: status, Handle: handle };", helper);
@@ -2513,6 +2516,55 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task ExplicitCStringInputsGenerateAdaptersWithoutContract()
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, cStringInputs: "text_length:0;text_compare:0;text_compare:1");
+        var ordinary = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true);
+        AssertSuccessful(result);
+        AssertSuccessful(ordinary);
+
+        var helper = result.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+        Assert.Contains("public unsafe int TextLengthTypedString(string value)", helper);
+        Assert.Contains("return Fixture.TextLengthTyped((char*)value);", helper);
+        Assert.Contains("public unsafe int TextCompareTypedString(string left, string right)", helper);
+        Assert.Contains("return Fixture.TextCompareTyped((char*)left, (char*)right);", helper);
+        Assert.DoesNotContain("WriteTextTypedString", helper);
+        Assert.DoesNotContain("ReadBytesTypedString", helper);
+        Assert.DoesNotContain("TextLengthTypedString", ordinary.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content);
+        foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+        {
+            Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+        }
+    }
+
+    [Theory]
+    [InlineData("missing:0", "expected an available native function")]
+    [InlineData("text_length:-1", "expected an available native function")]
+    [InlineData("text_length:1", "expected an available native function")]
+    [InlineData("text_length:0;text_length:0", "Duplicate C string input")]
+    [InlineData("write_text:0", "requires a direct const char*")]
+    [InlineData("read_bytes:0", "requires a direct const char*")]
+    [InlineData("text_with_buffer:0", "without additional raw pointer arguments")]
+    [InlineData("variadic_text:0", "without additional raw pointer arguments")]
+    public async Task RejectsUnsupportedCStringInputs(string input, string message)
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, cStringInputs: input);
+        Assert.False(result.Success);
+        Assert.Null(result.Output);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure && diagnostic.Message.Contains(message));
+    }
+
+    [Fact]
+    public async Task CStringInputsRequireTypedHandles()
+    {
+        var result = await GenerateAsync("Functions", "typed_handles.h", cStringInputs: "text_length:0");
+        Assert.False(result.Success);
+        Assert.Null(result.Output);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+            diagnostic.Message.Contains("--cstring-inputs requires --typed-handles"));
+    }
+
+    [Fact]
     public async Task TypedHandlesRequirePublicWrappers()
     {
         var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, emitWrappers: false);
@@ -2526,10 +2578,10 @@ public sealed class CConversionTests
     /// Runs the real Clang frontend and emitter against an independent header.
     /// No generated files are written to the source tree.
     /// </summary>
-    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true)
+    private static async Task<BindingResult> GenerateAsync(string category, string fileName, string target = "x86_64-unknown-linux-gnu", bool allowPartial = false, bool previewLayout = false, string? clangArgs = null, string? symbols = null, string? contractPath = null, bool typedHandles = false, bool emitWrappers = true, string? cStringInputs = null)
     {
         var input = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Clang", category, fileName);
-        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers };
+        var request = new BindingRequest { InputPath = input, OutputDirectory = "unused", Namespace = "Fixture", Target = target, AllowPartial = allowPartial, PreviewLayout = previewLayout, ClangArgs = clangArgs, Symbols = symbols, ContractPath = contractPath, TypedHandles = typedHandles, EmitWrappers = emitWrappers, CStringInputs = cStringInputs };
         var pipeline = new BindingPipeline(new BindingSourceRegistry([new ClangBindingSource()]),
             new BindingProfileRegistry([new CHeaderProfileProvider()]), new CvoloPackageEmitter());
         return await pipeline.RunAsync(request, writeOutput: false);

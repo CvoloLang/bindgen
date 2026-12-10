@@ -10,7 +10,7 @@ using SQLite;
 unsafe int Main()
 {
     // A failed open can still produce a database requiring close.
-    val failed = OpenTyped((char*)"/dev/null/bindgen.db");
+    val failed = OpenTypedString("/dev/null/bindgen.db");
     if (failed.Status == SqliteOk || Sqlite3HandleAddress(failed.Handle) == 0)
     {
         if (Sqlite3HandleAddress(failed.Handle) != 0)
@@ -26,7 +26,8 @@ unsafe int Main()
         return 2;
     }
 
-    val opened = OpenTyped((char*)":memory:");
+    string filename = ":memory:";
+    val opened = OpenTypedString(filename);
     val database = opened.Handle;
     if (opened.Status != SqliteOk || Sqlite3HandleAddress(database) == 0)
     {

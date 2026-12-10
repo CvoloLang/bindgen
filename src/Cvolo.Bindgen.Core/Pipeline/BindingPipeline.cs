@@ -21,6 +21,9 @@ public sealed class BindingPipeline(
         var diagnostics = new DiagnosticBag();
         try
         {
+            if (request.CStringInputs is not null && !request.TypedHandles)
+                throw new InvalidOperationException("--cstring-inputs requires --typed-handles.");
+
             if (request.TypedHandles && !request.EmitWrappers)
                 throw new InvalidOperationException("--typed-handles requires wrappers; it cannot be combined with --no-wrappers.");
 
