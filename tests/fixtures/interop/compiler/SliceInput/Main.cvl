@@ -1,0 +1,83 @@
+/// <summary>
+/// Feature: borrow a caller-owned byte slice during a native pointer-and-length
+/// call without moving its storage or indexing an empty slice.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64, pinned SDK 0.0.21-alpha.
+/// The native function reads only during the call and never retains the pointer.
+/// </remarks>
+[LibraryImport("native", linux: "./native.o")]
+extern "C"
+{
+    [ImportName("probe_bytes")]
+    internal int NativeBytes(byte* data, int length);
+}
+
+/// <summary>
+/// Candidate lowering for a call-scoped, read-only native byte buffer.
+/// An empty slice is represented by a null pointer and zero length.
+/// </summary>
+unsafe int ReadBytes(ref byte[] values)
+{
+    val length = values.Length;
+    if (length == 0)
+    {
+        return NativeBytes(null, 0);
+    }
+
+    return NativeBytes(&values[0], length);
+}
+
+int Main()
+{
+    var byte[] buffer = heap byte[4];
+    buffer[0] = (byte)65;
+    buffer[1] = (byte)0;
+    buffer[2] = (byte)255;
+    buffer[3] = (byte)66;
+
+    unsafe
+    {
+        if (ReadBytes(ref buffer) != 4)
+        {
+            return 1;
+        }
+
+        if (ReadBytes(ref buffer) != 4)
+        {
+            return 2;
+        }
+    }
+
+    if (buffer.Length != 4 || buffer[0] != (byte)65 || buffer[1] != (byte)0 ||
+        buffer[2] != (byte)255 || buffer[3] != (byte)66)
+    {
+        return 3;
+    }
+
+    // The caller still owns and can mutate the original allocation.
+    buffer[3] = (byte)67;
+    unsafe
+    {
+        if (ReadBytes(ref buffer) != 5)
+        {
+            return 4;
+        }
+    }
+
+    var byte[] empty = heap byte[0];
+    unsafe
+    {
+        if (ReadBytes(ref empty) != 0)
+        {
+            return 5;
+        }
+    }
+
+    if (empty.Length != 0)
+    {
+        return 6;
+    }
+
+    return 0;
+}

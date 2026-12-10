@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -131,6 +131,19 @@ jobs:
             cat "$work/build.log"
           done
           exit "$result"
+      - name: Verify borrowed slice arguments at the native ABI
+        if: matrix.case == 'compiler-slice-input'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/SliceInput"
+          work="$RUNNER_TEMP/compiler-slice-input"
+          mkdir -p "$work"
+          cp "$fixture/Main.cvl" "$work/"
+          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/native.o"
+          cd "$work"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
+          "$work/bin/Release/compiler-slice-input"
       - name: Build generator
         if: "!startsWith(matrix.case, 'compiler-')"
         run: dotnet build src/Cvolo.Bindgen -c Release
