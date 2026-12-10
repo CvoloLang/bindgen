@@ -12,7 +12,7 @@ namespace Cvolo.Bindgen.Core.Pipeline;
 /// Reads explicit native API selection and bounded ownership declarations.
 /// Unknown properties and unsupported semantics are rejected rather than ignored.
 /// </summary>
-internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs, IReadOnlyDictionary<string, NativeResourceParent> ResourceParents)
+internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns, IReadOnlyDictionary<string, NativeOwnedOutput> OwnedOutputs, IReadOnlyDictionary<string, NativeResourceParent> ResourceParents, IReadOnlyDictionary<string, NativeBorrowedReturn> BorrowedReturns)
 {
     public static async Task<NativeApiContract> ReadAsync(string path, CancellationToken cancellationToken)
     {
@@ -28,6 +28,7 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         var ownedReturns = new Dictionary<string, string>(StringComparer.Ordinal);
         var ownedOutputs = new Dictionary<string, NativeOwnedOutput>(StringComparer.Ordinal);
         var resourceParents = new Dictionary<string, NativeResourceParent>(StringComparer.Ordinal);
+        var borrowedReturns = new Dictionary<string, NativeBorrowedReturn>(StringComparer.Ordinal);
         foreach (var property in root.EnumerateObject())
         {
             if (!properties.Add(property.Name))
@@ -36,8 +37,8 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             switch (property.Name)
             {
                 case "version":
-                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3 or 4))
-                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2, 3 or 4.");
+                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2 or 3 or 4 or 5))
+                        throw new InvalidDataException("Unsupported native API contract version; expected 1, 2, 3, 4 or 5.");
 
                     break;
 
@@ -79,13 +80,17 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
                     ReadResourceParents(property.Value, resourceParents);
                     break;
 
+                case "borrowedReturns":
+                    ReadBorrowedReturns(property.Value, borrowedReturns);
+                    break;
+
                 default:
                     throw new InvalidDataException($"Unknown native API contract property '{property.Name}'.");
             }
         }
 
         if (version == 0)
-            throw new InvalidDataException("Native API contract requires version 1, 2, 3 or 4.");
+            throw new InvalidDataException("Native API contract requires version 1, 2, 3, 4 or 5.");
 
         if (symbols.Count == 0)
             throw new InvalidDataException("Native API contract requires at least one symbol.");
@@ -108,6 +113,12 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         if (version == 4 && resourceParents.Count == 0)
             throw new InvalidDataException("Native API contract version 4 requires at least one resource parent.");
 
+        if (version < 5 && properties.Contains("borrowedReturns"))
+            throw new InvalidDataException("Native API contract borrowedReturns requires version 5.");
+
+        if (version == 5 && borrowedReturns.Count == 0)
+            throw new InvalidDataException("Native API contract version 5 requires at least one borrowed return.");
+
         var selected = symbols.ToHashSet(StringComparer.Ordinal);
         foreach (var (acquire, release) in ownedReturns)
         {
@@ -125,7 +136,8 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
         }
 
         CheckResourceParentGraph(resourceParents, ownedReturns, ownedOutputs);
-        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs, resourceParents);
+        CheckBorrowedReturns(borrowedReturns, ownedReturns, ownedOutputs, selected);
+        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns, ownedOutputs, resourceParents, borrowedReturns);
     }
 
     /// <summary>
@@ -165,6 +177,11 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             ValidateResourceParent(model, child, parent);
         }
 
+        foreach (var (borrow, definition) in BorrowedReturns)
+        {
+            ValidateBorrowedReturn(model, borrow, definition);
+        }
+
         model.Metadata["selection.contract.version"] = Version.ToString(CultureInfo.InvariantCulture);
         foreach (var (acquire, release) in OwnedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
@@ -186,6 +203,17 @@ internal sealed partial record NativeApiContract(int Version, string Symbols, IR
             var prefix = "ownership.parent." + child + ".";
             model.Metadata[prefix + "acquire"] = parent.Acquire;
             model.Metadata[prefix + "parameter"] = parent.Parameter.ToString(CultureInfo.InvariantCulture);
+        }
+
+        foreach (var (borrow, definition) in BorrowedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            var prefix = "ownership.borrow." + borrow + ".";
+            model.Metadata[prefix + "owner"] = definition.Owner;
+            model.Metadata[prefix + "parameter"] = definition.Parameter.ToString(CultureInfo.InvariantCulture);
+            foreach (var (invalidate, parameter) in definition.InvalidatedBy.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                model.Metadata[prefix + "invalidatedBy." + invalidate] = parameter.ToString(CultureInfo.InvariantCulture);
+            }
         }
     }
 

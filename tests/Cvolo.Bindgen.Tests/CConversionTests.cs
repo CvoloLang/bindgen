@@ -1962,7 +1962,14 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":5,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":6,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":5,"symbols":["read_item"]}""", "requires at least one borrowed return")]
+    [InlineData("""{"version":4,"symbols":["read_item"],"borrowedReturns":{},"resourceParents":{"read_item":{"acquire":"open","parameter":0}}}""", "borrowedReturns requires version 5")]
+    [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":[]}""", "borrowedReturns must be an object")]
+    [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":{"read_item":{"owner":"open","owner":"open"}}}""", "Duplicate borrowed return property")]
+    [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":{"read_item":{"unknown":0}}}""", "Unknown borrowed return property")]
+    [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":{"read_item":{"owner":"open","parameter":-1}}}""", "nonnegative owner parameter index")]
+    [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":{"read_item":{"owner":"open","parameter":0,"invalidatedBy":{"close":0,"close":1}}}}""", "Duplicate borrow invalidation function")]
     [InlineData("""{"version":4,"symbols":["read_item"]}""", "requires at least one resource parent")]
     [InlineData("""{"version":1,"symbols":["read_item"],"resourceParents":{}}""", "resourceParents requires version 4")]
     [InlineData("""{"version":4,"symbols":["read_item"],"resourceParents":[]}""", "resourceParents must be an object")]
@@ -2241,6 +2248,80 @@ public sealed class CConversionTests
             Assert.Null(result.Output);
             Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
                 diagnostic.Message.Contains("Resource parent cycle"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("read_text", "create_owner", 0, "destroy_owner", "advance", 1, null)]
+    [InlineData("read_text", "open_owner", 0, "close_owner", "advance", 1, null)]
+    [InlineData("read_const_owner", "create_owner", 0, "destroy_owner", "read_const_owner", 0, null)]
+    [InlineData("read_mutable", "create_owner", 0, "destroy_owner", "advance", 1, "typed read-only single-level pointer")]
+    [InlineData("read_scalar", "create_owner", 0, "destroy_owner", "advance", 1, "typed read-only single-level pointer")]
+    [InlineData("read_nested", "create_owner", 0, "destroy_owner", "advance", 1, "typed read-only single-level pointer")]
+    [InlineData("read_other", "create_owner", 0, "destroy_owner", "advance", 1, "typed native owner pointer")]
+    [InlineData("read_text", "create_owner", 1, "destroy_owner", "advance", 1, "typed native owner pointer")]
+    [InlineData("read_text", "create_owner", 2, "destroy_owner", "advance", 1, "out of range")]
+    [InlineData("read_text", "create_owner", 0, "destroy_owner", "advance", 0, "typed native owner pointer")]
+    [InlineData("read_text", "create_owner", 0, "destroy_owner", "change_other", 0, "typed native owner pointer")]
+    [InlineData("read_text", "create_owner", 0, "destroy_owner", "advance", 2, "out of range")]
+    [InlineData("read_text", "create_owner", 0, "destroy_owner", "missing", 0, "must be selected")]
+    [InlineData("read_text", "create_owner", 0, "close_owner", "advance", 1, "must invalidate on owner release")]
+    [InlineData("read_text", "not_owned", 0, "destroy_owner", "advance", 1, "requires an owned acquisition")]
+    [InlineData("create_owner", "create_owner", 0, "destroy_owner", "advance", 1, "both ownership and a borrowed return")]
+    [InlineData("read_text", "create_owner", 0, "destroy_owner", "advance_variadic", 0, "nonvariadic C prototype")]
+    public async Task ValidatesBorrowedReturnsAgainstNativeTypes(string borrow, string owner, int parameter, string release, string invalidator, int index, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-borrow-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var symbols = new[] { "create_owner", "destroy_owner", "open_owner", "close_owner", "read_text",
+                "read_const_owner", "read_mutable", "read_scalar", "read_nested", "read_other", "advance", "change_other", "advance_variadic" };
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 5,
+                symbols,
+                ownedReturns = new Dictionary<string, string> { ["create_owner"] = "destroy_owner" },
+                ownedOutputs = new Dictionary<string, object>
+                {
+                    ["open_owner"] = new { parameter = 0, successCode = 0, release = "close_owner", releaseSuccessCode = 0, releaseConsumes = "onSuccess" }
+                },
+                borrowedReturns = new Dictionary<string, object>
+                {
+                    [borrow] = new { owner, parameter, invalidatedBy = new Dictionary<string, int> { [release] = 0, [invalidator] = index } }
+                }
+            });
+            await File.WriteAllTextAsync(path, json);
+
+            var result = await GenerateAsync("Functions", "borrowed_returns.h", contractPath: path);
+            if (message is not null)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                    diagnostic.Message.Contains(message));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var metadata = result.Model!.Metadata;
+            var prefix = "ownership.borrow." + borrow + ".";
+            Assert.Equal("5", metadata["selection.contract.version"]);
+            Assert.Equal(owner, metadata[prefix + "owner"]);
+            Assert.Equal("0", metadata[prefix + "parameter"]);
+            Assert.Equal("0", metadata[prefix + "invalidatedBy." + release]);
+            Assert.Equal(index.ToString(System.Globalization.CultureInfo.InvariantCulture), metadata[prefix + "invalidatedBy." + invalidator]);
+
+            var ordinary = await GenerateAsync("Functions", "borrowed_returns.h", symbols: string.Join(";", symbols));
+            AssertSuccessful(ordinary);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
         }
         finally
         {

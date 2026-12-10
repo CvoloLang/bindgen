@@ -224,3 +224,28 @@ Version 4 adds `resourceParents`, describing a single owned parent per child acq
 The child and parent must both have explicit ownership declarations (owned return or owned output). The zero-based child input parameter must match the parent's native pointer type before Cvolo ABI lowering; distinct opaque types and untyped void pointers cannot establish identity. The input cannot be the child's output slot. Self-dependencies and indirect cycles are rejected. The declared policy is that the parent must remain alive until all owned children have been released, including children acquired on an error if the output is non-null. The model retains the acquisition and parameter under `ownership.parent.<child>.acquire` and `ownership.parent.<child>.parameter`.
 
 The SQLite core integration contract now declares that a prepared statement depends on its connection. Versions 1–3 remain compatible. This metadata does not enforce release order at runtime, count children, or prevent aliasing and does not generate wrappers. Borrowed pointers, invalidation by other operations, multiple parents and alternative acquisition families are not described by this schema.
+
+### Borrowed pointer returns (version 5)
+
+Version 5 adds `borrowedReturns`, for nullable, single-level typed pointers to const native data. They do not transfer ownership to the caller. Each declaration names an owned acquisition, the zero-based owner input parameter, and an explicit map of invalidating functions to their owner argument indices.
+
+```json
+"borrowedReturns": {
+    "sqlite3_column_text": {
+        "owner": "sqlite3_prepare_v2",
+        "parameter": 0,
+        "invalidatedBy": {
+            "sqlite3_step": 0,
+            "sqlite3_reset": 0,
+            "sqlite3_finalize": 0,
+            "sqlite3_column_text": 0,
+            "sqlite3_column_int": 0,
+            "sqlite3_bind_int": 0
+        }
+    }
+}
+```
+
+All named functions must be selected nonvariadic C prototypes and each owner parameter must match the acquired native pointer type before opaque type lowering. The owner's release at argument zero is mandatory. Every listed invocation conservatively invalidates previous borrows of the same resource instance regardless of status, including an unsuccessful release; a new borrow returned by that invocation is not the previous borrow. Duplicate, unknown and conflicting ownership declarations are rejected. Model metadata uses `ownership.borrow.<function>.owner`, `.parameter` and `.invalidatedBy.<function>`.
+
+The SQLite core contract adds column_text and reset to its selected surface. The [SQLite documentation](https://www.sqlite.org/c3ref/column_blob.html) describes invalidation by result conversions, stepping, resetting and finalizing; this contract conservatively also invalidates previous views on other selected column or bind operations on that statement. It does not prove invalidation coverage outside the selected surface, model the required SQLITE_ROW state, ensure thread safety, handle callbacks or external aliases, or generate a safe borrowed view. No memory is freed or copied by this contract. Existing native API generation is unchanged for the same selection; versions 1–4 remain supported.

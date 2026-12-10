@@ -1,5 +1,5 @@
 {
-    "version": 4,
+    "version": 5,
     "symbols": [
         "sqlite3_open",
         "sqlite3_close",
@@ -7,6 +7,8 @@
         "sqlite3_bind_int",
         "sqlite3_step",
         "sqlite3_column_int",
+        "sqlite3_column_text",
+        "sqlite3_reset",
         "sqlite3_finalize",
         "sqlite3_libversion_number",
         "SQLITE_OK",
@@ -33,6 +35,20 @@
         "sqlite3_prepare_v2": {
             "acquire": "sqlite3_open",
             "parameter": 0
+        }
+    },
+    "borrowedReturns": {
+        "sqlite3_column_text": {
+            "owner": "sqlite3_prepare_v2",
+            "parameter": 0,
+            "invalidatedBy": {
+                "sqlite3_step": 0,
+                "sqlite3_reset": 0,
+                "sqlite3_finalize": 0,
+                "sqlite3_column_text": 0,
+                "sqlite3_column_int": 0,
+                "sqlite3_bind_int": 0
+            }
         }
     }
 }
