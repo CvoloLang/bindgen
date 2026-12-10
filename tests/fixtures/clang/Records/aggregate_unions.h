@@ -59,6 +59,9 @@ union bits
 
 union number bump_number(union number value);
 union large bump_large(union large value);
+typedef union large large_alias;
+large_alias bump_large_alias(large_alias value);
+void bump_large_in_place(union large* value);
 struct nested bump_nested(struct nested value);
 number_alias bump_alias(number_alias value);
 union sse bump_sse(union sse value);

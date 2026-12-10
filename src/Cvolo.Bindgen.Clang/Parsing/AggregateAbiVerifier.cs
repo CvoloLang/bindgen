@@ -191,6 +191,12 @@ internal static class AggregateAbiVerifier
         if (layout is not { } value)
             return false;
 
+        // The alpha compiler rejects ordinary Cvolo function parameters
+        // and returns of large unions (CVL4116/CVL4117), including the
+        // generated forwarding wrapper. Do not substitute pointer ABI.
+        if (forCall && record is UnionDeclaration && value.Size > 16)
+            return false;
+
         if (!forCall || value.Size > 16)
             return true;
 

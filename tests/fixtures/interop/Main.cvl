@@ -288,10 +288,10 @@ int Main()
         return 36;
     }
 
-    LargeUnion largeUnion = LargeUnion { Info: info };
-    val largeUnionOut = BumpLargeUnion(largeUnion);
-    if (sizeof<LargeUnion>() != 32 || largeUnionOut.Info.A != 2 || largeUnionOut.Info.G != 14 ||
-        largeUnionOut.Info.B != 2 || largeUnion.Info.A != 1 || largeUnion.Info.G != 7)
+    var LargeUnion largeUnion = LargeUnion { Info: info };
+    BumpLargeUnionInPlace(&largeUnion);
+    if (sizeof<LargeUnion>() != 32 || largeUnion.Info.A != 2 || largeUnion.Info.G != 14 ||
+        largeUnion.Info.B != 2 || info.A != 1 || info.G != 7)
     {
         return 37;
     }

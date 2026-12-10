@@ -2991,13 +2991,13 @@ public sealed class CConversionTests
         AssertSuccessful(result);
         var model = result.Model!;
 
-        foreach (var name in new[] { "bump_number", "bump_large", "bump_nested", "bump_alias" })
+        foreach (var name in new[] { "bump_number", "bump_nested", "bump_alias" })
         {
             Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
         }
 
-        foreach (var name in new[] { "bump_sse", "bump_split", "bump_packed", "bump_aligned", "bump_bits" })
+        foreach (var name in new[] { "bump_large", "bump_large_alias", "bump_sse", "bump_split", "bump_packed", "bump_aligned", "bump_bits" })
         {
             Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
             Assert.Null(model.Find<FunctionDeclaration>(name));
@@ -3017,7 +3017,8 @@ public sealed class CConversionTests
             Assert.Contains("Number Payload;", types);
             var native = GetOutput(result, "Native");
             Assert.Contains("Number BumpNumber(Number value);", native);
-            Assert.Contains("Large BumpLarge(Large value);", native);
+            Assert.DoesNotContain("BumpLarge(", native);
+            Assert.Contains("BumpLargeInPlace(Large* value)", native);
         }
     }
 
@@ -3025,12 +3026,25 @@ public sealed class CConversionTests
     public async Task UnionAggregateCallsPassStrictValidation()
     {
         var result = await GenerateAsync("Records", "aggregate_unions.h",
-            symbols: "bump_number;bump_large;bump_nested;bump_alias");
+            symbols: "bump_number;bump_nested;bump_alias;bump_large_in_place");
         AssertSuccessful(result);
-        foreach (var name in new[] { "bump_number", "bump_large", "bump_nested", "bump_alias" })
+        foreach (var name in new[] { "bump_number", "bump_nested", "bump_alias" })
         {
             Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
         }
+    }
+
+    [Theory]
+    [InlineData("bump_large")]
+    [InlineData("bump_large_alias")]
+    public async Task RejectsDirectLargeUnionTransportInPinnedSdk(string symbol)
+    {
+        var result = await GenerateAsync("Records", "aggregate_unions.h", symbols: symbol);
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        Assert.False(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + symbol));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains($"'{symbol}'"));
     }
 
     [Fact]

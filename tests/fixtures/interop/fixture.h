@@ -170,6 +170,6 @@ typedef union
 } fixture_large_union;
 
 fixture_number fixture_bump_number(fixture_number value);
-fixture_large_union fixture_bump_large_union(fixture_large_union value);
+void fixture_bump_large_union_in_place(fixture_large_union* value);
 
 #endif

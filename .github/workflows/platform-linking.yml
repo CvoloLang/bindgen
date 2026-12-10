@@ -1,0 +1,121 @@
+name: Native platform linking
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Directory.*.props'
+      - 'tests/fixtures/interop/StaticArchive/**'
+      - '.github/workflows/platform-linking.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-archive:
+    name: static-archive-${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: native libs/windows/archive_fixture.lib
+          - rid: osx-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            archive: native libs/macos/libarchive_fixture.a
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Ensure native toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows -and -not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm -y --no-progress
+            $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
+            $env:PATH = "$llvm;$env:PATH"
+            $llvm | Out-File -Append $env:GITHUB_PATH
+          }
+          clang --version
+      - name: Install pinned Cvolo SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = '0.0.21-alpha'
+          $rid = '${{ matrix.rid }}'
+          $extension = if ($IsWindows) { 'zip' } else { 'tar.gz' }
+          $name = "cvolo-compiler-$version-$rid.$extension"
+          $release = "https://github.com/IgorShaposhnikov/Cvolo/releases/download/v$version"
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          $checksums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS'
+          Invoke-WebRequest "$release/$name" -OutFile $archive
+          Invoke-WebRequest "$release/SHA256SUMS" -OutFile $checksums
+          $pattern = '^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($name) + '$'
+          $matchesForArchive = @(Get-Content -LiteralPath $checksums | Where-Object { $_ -match $pattern })
+          if ($matchesForArchive.Count -ne 1) { throw "Missing or ambiguous checksum for $name" }
+          $expected = ($matchesForArchive[0] -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Checksum mismatch for $name" }
+          $sdk = Join-Path $env:RUNNER_TEMP 'cvolo'
+          New-Item -ItemType Directory -Path $sdk | Out-Null
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath $archive -DestinationPath $sdk
+          } else {
+            tar -xzf $archive -C $sdk
+          }
+          $compiler = Join-Path $sdk $(if ($IsWindows) { 'Cvolo.exe' } else { 'Cvolo' })
+          $reported = (& $compiler --version | Out-String).Trim()
+          if ($reported -cne "Cvolo $version") { throw "Unexpected SDK version: $reported" }
+      - name: Build Bindgen
+        run: dotnet build src/Cvolo.Bindgen -c Release
+      - name: Build native archive and verify generated source linking
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $fixture = Join-Path $env:GITHUB_WORKSPACE 'tests/fixtures/interop/StaticArchive'
+          $work = Join-Path $env:RUNNER_TEMP 'static-platform'
+          $app = Join-Path $work 'app'
+          $objects = Join-Path $work 'objects'
+          $library = Join-Path $app '${{ matrix.archive }}'
+          New-Item -ItemType Directory -Force -Path $objects, (Split-Path -Parent $library) | Out-Null
+          $target = '${{ matrix.target }}'
+          $native = Join-Path $objects 'native.o'
+          $support = Join-Path $objects 'support.o'
+          clang -target $target -std=c11 -Wall -Wextra -Werror -c (Join-Path $fixture 'native.c') -o $native
+          clang -target $target -std=c11 -Wall -Wextra -Werror -c (Join-Path $fixture 'support.c') -o $support
+          if ($IsWindows) {
+            $archiver = Join-Path (Split-Path (Get-Command clang).Source) 'llvm-ar.exe'
+            & $archiver rcs $library $native $support
+          } else {
+            ar rcs $library $native $support
+          }
+          $baseline = Join-Path $work $(if ($IsWindows) { 'baseline.exe' } else { 'baseline' })
+          clang -target $target -std=c11 -Wall -Wextra -Werror (Join-Path $fixture 'baseline.c') $library -o $baseline
+          & $baseline
+          Remove-Item -LiteralPath $objects -Recurse
+          $bindings = Join-Path $work 'bindings'
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate (Join-Path $fixture 'native.h') --api c --namespace ArchiveFixture --strip-prefix archive_ --library archive_fixture --library-win './native libs/windows/archive_fixture.lib' --library-linux './native libs/linux/libarchive_fixture.a' --library-mac './native libs/macos/libarchive_fixture.a' --target $target --out $bindings
+          Copy-Item (Join-Path $bindings '*.cvl') -Destination $app
+          Copy-Item (Join-Path $fixture 'Main.cvl') -Destination $app
+          $compiler = Join-Path $env:RUNNER_TEMP $(if ($IsWindows) { 'cvolo/Cvolo.exe' } else { 'cvolo/Cvolo' })
+          Push-Location $app
+          try {
+            & $compiler build $app --configuration Release
+            $program = Join-Path $app $(if ($IsWindows) { 'bin/Release/app.exe' } else { 'bin/Release/app' })
+            & $program
+            Move-Item -LiteralPath $library -Destination $work
+            & $program
+          } finally {
+            Pop-Location
+          }
