@@ -16,9 +16,9 @@ public sealed partial class CvoloPackageEmitter
     /// scalar/opaque-pointer signatures. The original public wrappers and
     /// native imports remain unchanged; no struct crosses the C ABI.
     /// </summary>
-    private static string? EmitTypedHandles(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names)
+    private static string? EmitTypedHandles(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract)
     {
-        var adapters = new List<(FunctionDeclaration Function, BindingDeclaration? Result, BindingDeclaration?[] Parameters)>();
+        var adapters = new List<(FunctionDeclaration Function, BindingDeclaration? Result, BindingDeclaration?[] Parameters, int? OutputIndex)>();
         foreach (var function in DistinctByName(model.Functions))
         {
             if (!function.HasPrototype || function.IsVariadic || function.CallingConvention != CallingConvention.C)
@@ -26,17 +26,34 @@ public sealed partial class CvoloPackageEmitter
 
             var result = GetOpaqueHandle(function.ReturnType, model);
             var parameters = function.Parameters.Select(parameter => GetOpaqueHandle(parameter.Type, model)).ToArray();
+            int? outputIndex = null;
+            if (contract is not null && contract.OwnedOutputs.TryGetValue(function.NativeName, out var output))
+            {
+                // Only an explicitly declared write-only acquisition slot can
+                // be replaced by local zero-initialized storage. Ordinary T**
+                // parameters may be in/out or arrays and must remain raw.
+                if (function.ReturnType is not PrimitiveType { Kind: PrimitiveKind.Int } ||
+                    function.Parameters[output.Parameter].Type is not PointerType { IsConst: false } slot ||
+                    GetOpaqueHandle(slot.ElementType, model) is not { } outputHandle ||
+                    profile.TypeMapper.Map(slot, model, TypeUsage.Parameter, diagnostics).Text != "nint*")
+                    continue;
+
+                outputIndex = output.Parameter;
+                result = outputHandle;
+            }
+
             if (result is null && parameters.All(parameter => parameter is null))
                 continue;
 
-            if (!SupportsHandleAdapterPosition(function.ReturnType, result, model, profile, TypeUsage.Return, diagnostics))
+            if (outputIndex is null && !SupportsHandleAdapterPosition(function.ReturnType, result, model, profile, TypeUsage.Return, diagnostics))
                 continue;
 
-            if (function.Parameters.Where((parameter, index) =>
-                !SupportsHandleAdapterPosition(parameter.Type, parameters[index], model, profile, TypeUsage.Parameter, diagnostics)).Any())
+            if (function.Parameters.Where((parameter, index) => index != outputIndex &&
+                !SupportsHandleAdapterPosition(parameter.Type, parameters[index], model, profile, TypeUsage.Parameter, diagnostics) &&
+                !(outputIndex is not null && IsPrimitivePointerArgument(parameter.Type))).Any())
                 continue;
 
-            adapters.Add((function, result, parameters));
+            adapters.Add((function, result, parameters, outputIndex));
         }
 
         if (adapters.Count == 0)
@@ -83,17 +100,25 @@ public sealed partial class CvoloPackageEmitter
             writer.Line();
         }
 
-        foreach (var (function, result, parameters) in adapters)
+        foreach (var (function, result, parameters, outputIndex) in adapters)
         {
             var returnType = result is not null ? handles[result] : profile.TypeMapper.Map(function.ReturnType, model, TypeUsage.Return, diagnostics).Text;
             var name = UniqueTypeName(profile.Naming.Function(function) + "Typed", "Function", names);
+            var localNames = function.Parameters.Select(profile.Naming.Parameter).ToHashSet(StringComparer.Ordinal);
+            var address = UniqueTypeName("address", "Value", localNames);
+            var status = UniqueTypeName("status", "Value", localNames);
+            var handleValue = UniqueTypeName("handle", "Value", localNames);
             var declarations = new List<string>();
             var arguments = new List<string>();
             for (var index = 0; index < function.Parameters.Count; index++)
             {
                 var parameter = function.Parameters[index];
                 var parameterName = profile.Naming.Parameter(parameter);
-                if (parameters[index] is { } handle)
+                if (index == outputIndex)
+                {
+                    arguments.Add("&" + address);
+                }
+                else if (parameters[index] is { } handle)
                 {
                     declarations.Add($"{handles[handle]} {parameterName}");
                     arguments.Add($"(void*){parameterName}.Address");
@@ -107,15 +132,40 @@ public sealed partial class CvoloPackageEmitter
             }
 
             var call = $"{request.Namespace}.{profile.Naming.Function(function)}({string.Join(", ", arguments)})";
+            if (outputIndex is not null)
+            {
+                var resultType = UniqueTypeName(name + "Result", "Type", names);
+                writer.Line("/// <summary>");
+                writer.Line("/// Native status and output handle, including non-null handles returned on failure.");
+                writer.Line("/// </summary>");
+                writer.Line($"public struct {resultType}");
+                writer.Line("{");
+                writer.Line("    public int Status;");
+                writer.Line($"    public {returnType} Handle;");
+                writer.Line("}");
+                writer.Line();
+                returnType = resultType;
+            }
+
             writer.Line("/// <summary>");
             writer.Line($"/// Calls {function.NativeName} using nominal non-owning handle values.");
             writer.Line("/// </summary>");
             writer.Line("/// <remarks>");
             writer.Line("/// The caller is responsible for validity, ownership, nullability and release ordering.");
+            if (outputIndex is not null)
+                writer.Line("/// Check both status and handle. Any nonzero output address must be released according to the native contract.");
+
             writer.Line("/// </remarks>");
             writer.Line($"public unsafe {returnType} {name}({string.Join(", ", declarations)})");
             writer.Line("{");
-            if (result is not null)
+            if (outputIndex is not null)
+            {
+                writer.Line($"    var nint {address} = 0;");
+                writer.Line($"    val {status} = {call};");
+                writer.Line($"    {handles[result!]} {handleValue}(Address: {address});");
+                writer.Line($"    return {returnType} {{ Status: {status}, Handle: {handleValue} }};");
+            }
+            else if (result is not null)
                 writer.Line($"    return {returnType} {{ Address: (nint){call} }};");
             else if (returnType == "void")
                 writer.Line($"    {call};");
@@ -156,6 +206,16 @@ public sealed partial class CvoloPackageEmitter
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Allows unchanged primitive pointers and primitive pointer slots in
+    /// owned-output adapters (for example SQL text and a tail pointer).
+    /// Additional opaque output slots, callbacks and aggregates stay raw.
+    /// </summary>
+    private static bool IsPrimitivePointerArgument(BindingType type)
+    {
+        return type is PointerType { ElementType: PrimitiveType or PointerType { ElementType: PrimitiveType } };
     }
 
     /// <summary>

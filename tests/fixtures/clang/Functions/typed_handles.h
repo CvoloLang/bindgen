@@ -14,3 +14,7 @@ int prepare(database* value, statement** result);
 int raw(void* value);
 int variadic(database* value, ...);
 int statement_handle(void);
+int open_database(const char* filename, database** result);
+int close_database_status(database* value);
+int prepare_query(database* value, const char* query, int status, statement** result, const char** tail);
+int finalize_statement(statement* value);

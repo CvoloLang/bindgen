@@ -235,7 +235,8 @@ jobs:
               exit 1
             fi
             cat "$work/wrong-handle.log"
-            grep -q CVL4084 "$work/wrong-handle.log"
+            grep -q CVL1078 "$work/wrong-handle.log"
+            grep -q "No overload of function .*StepTyped.* matches argument types" "$work/wrong-handle.log"
           fi
       - name: Compile and run real miniaudio bindings
         if: matrix.case == 'miniaudio'

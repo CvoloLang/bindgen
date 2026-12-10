@@ -61,7 +61,7 @@ public sealed partial class CvoloPackageEmitter
 
             if (request.TypedHandles && !diagnostics.HasErrors)
             {
-                var handles = EmitTypedHandles(model, request, profile, diagnostics, helperNames);
+                var handles = EmitTypedHandles(model, request, profile, diagnostics, helperNames, contract);
                 if (handles is not null)
                     output.Add("typed-handles.cvl", handles);
             }

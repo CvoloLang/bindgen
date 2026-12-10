@@ -1,6 +1,6 @@
 /// <summary>
 /// Feature: a database handle cannot be passed as a statement handle.
-/// Expected diagnostic: CVL4084.
+/// Expected diagnostic: CVL1078.
 /// </summary>
 using SQLite;
 

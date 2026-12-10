@@ -2397,6 +2397,53 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task TypedOwnedOutputsPreserveStatusAndAddressWithoutChangingAbi()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-typed-output-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 3,
+                    "symbols": ["open_database", "close_database_status", "prepare_query", "finalize_statement", "prepare"],
+                    "ownedOutputs": {
+                        "open_database": { "parameter": 1, "successCode": 0, "release": "close_database_status", "releaseSuccessCode": 0, "releaseConsumes": "onSuccess" },
+                        "prepare_query": { "parameter": 3, "successCode": 0, "release": "finalize_statement", "releaseSuccessCode": 0, "releaseConsumes": "always" }
+                    }
+                }
+                """);
+
+            var result = await GenerateAsync("Functions", "typed_handles.h", contractPath: path, typedHandles: true);
+            var ordinary = await GenerateAsync("Functions", "typed_handles.h", contractPath: path);
+            AssertSuccessful(result);
+            AssertSuccessful(ordinary);
+
+            var helper = result.Output!.Files.Single(file => file.RelativePath == "typed-handles.cvl").Content;
+            Assert.Contains("public struct OpenDatabaseTypedResult", helper);
+            Assert.Contains("public DatabaseHandle Handle;", helper);
+            Assert.Contains("public int Status;", helper);
+            Assert.Contains("public unsafe OpenDatabaseTypedResult OpenDatabaseTyped(char* filename)", helper);
+            Assert.Contains("var nint address = 0;", helper);
+            Assert.Contains("val status = Fixture.OpenDatabase(filename, &address);", helper);
+            Assert.Contains("return OpenDatabaseTypedResult { Status: status, Handle: handle };", helper);
+            Assert.Contains("public unsafe PrepareQueryTypedResult PrepareQueryTyped(DatabaseHandle value, char* query, int status, nint* tail)", helper);
+            Assert.Contains("val statusValue = Fixture.PrepareQuery((void*)value.Address, query, status, &address, tail);", helper);
+            Assert.Contains("return PrepareQueryTypedResult { Status: statusValue, Handle: handle };", helper);
+            Assert.DoesNotContain("PrepareTyped(", helper);
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "typed-handles.cvl");
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task TypedHandlesRequirePublicWrappers()
     {
         var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, emitWrappers: false);

@@ -1,6 +1,6 @@
 /// <summary>
-/// Feature: distinct nominal handles wrap SQLite database and statement
-/// addresses without changing native calls or transferring ownership.
+/// Feature: typed SQLite acquisitions preserve both status and native output,
+/// including failed and empty acquisitions, without changing the C ABI.
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
@@ -9,45 +9,94 @@ using SQLite;
 
 unsafe int Main()
 {
-    var nint databaseAddress = 0;
-    if (Open((char*)":memory:", &databaseAddress) != SqliteOk || databaseAddress == 0)
+    // A failed open can still produce a database requiring close.
+    val failed = OpenTyped((char*)"/dev/null/bindgen.db");
+    if (failed.Status == SqliteOk || Sqlite3HandleAddress(failed.Handle) == 0)
     {
-        ReleaseOpenSlot(&databaseAddress);
+        if (Sqlite3HandleAddress(failed.Handle) != 0)
+        {
+            CloseTyped(failed.Handle);
+        }
+
         return 1;
     }
 
-    val database = Sqlite3HandleFromAddress(databaseAddress);
-    var nint statementAddress = 0;
-    if (PrepareV2((void*)Sqlite3HandleAddress(database), (char*)"SELECT ?1 + 2", -1, &statementAddress, null) != SqliteOk || statementAddress == 0)
+    if (CloseTyped(failed.Handle) != SqliteOk)
     {
-        ReleasePrepareV2Slot(&statementAddress);
-        ReleaseOpenSlot(&databaseAddress);
         return 2;
     }
 
-    val statement = StmtHandleFromAddress(statementAddress);
-    var int result = 0;
-    if (StmtHandleAddress(statement) != statementAddress || BindIntTyped(statement, 1, 40) != SqliteOk)
+    val opened = OpenTyped((char*)":memory:");
+    val database = opened.Handle;
+    if (opened.Status != SqliteOk || Sqlite3HandleAddress(database) == 0)
     {
-        result = 3;
+        if (Sqlite3HandleAddress(database) != 0)
+        {
+            CloseTyped(database);
+        }
+
+        return 3;
+    }
+
+    val empty = PrepareV2Typed(database, (char*)"", -1, null);
+    if (empty.Status != SqliteOk || StmtHandleAddress(empty.Handle) != 0)
+    {
+        if (StmtHandleAddress(empty.Handle) != 0)
+        {
+            FinalizeTyped(empty.Handle);
+        }
+
+        CloseTyped(database);
+        return 4;
+    }
+
+    val invalid = PrepareV2Typed(database, (char*)"SELECT FROM", -1, null);
+    if (invalid.Status == SqliteOk || StmtHandleAddress(invalid.Handle) != 0)
+    {
+        if (StmtHandleAddress(invalid.Handle) != 0)
+        {
+            FinalizeTyped(invalid.Handle);
+        }
+
+        CloseTyped(database);
+        return 5;
+    }
+
+    val prepared = PrepareV2Typed(database, (char*)"SELECT ?1 + 2", -1, null);
+    val statement = prepared.Handle;
+    if (prepared.Status != SqliteOk || StmtHandleAddress(statement) == 0)
+    {
+        if (StmtHandleAddress(statement) != 0)
+        {
+            FinalizeTyped(statement);
+        }
+
+        CloseTyped(database);
+        return 6;
+    }
+
+    var int result = 0;
+    if (BindIntTyped(statement, 1, 40) != SqliteOk)
+    {
+        result = 7;
     }
     else if (StepTyped(statement) != SqliteRow || ColumnIntTyped(statement, 0) != 42)
     {
-        result = 4;
+        result = 8;
     }
     else if (StepTyped(statement) != SqliteDone)
     {
-        result = 5;
+        result = 9;
     }
 
     if (FinalizeTyped(statement) != SqliteOk && result == 0)
     {
-        result = 6;
+        result = 10;
     }
 
     if (CloseTyped(database) != SqliteOk && result == 0)
     {
-        result = 7;
+        result = 11;
     }
 
     return result;
