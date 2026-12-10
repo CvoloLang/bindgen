@@ -252,5 +252,21 @@ int Main()
         return 32;
     }
 
+    MixedFloat mixedFloat(Value: 1.5f, Count: 37);
+    val mixedFloatOut = BumpMixedFloat(mixedFloat);
+    if (mixedFloatOut.Value != -3.0f || mixedFloatOut.Count != 42 ||
+        mixedFloat.Value != 1.5f || mixedFloat.Count != 37)
+    {
+        return 33;
+    }
+
+    LargeDouble largeDouble(A: 1.25, B: -2.5, C: 4.75);
+    val largeDoubleOut = BumpLargeDouble(largeDouble);
+    if (largeDoubleOut.A != 1.75 || largeDoubleOut.B != 5.0 || largeDoubleOut.C != 3.5 ||
+        largeDouble.A != 1.25 || largeDouble.B != -2.5 || largeDouble.C != 4.75)
+    {
+        return 34;
+    }
+
     return 0;
 }

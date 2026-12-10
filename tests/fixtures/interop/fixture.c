@@ -177,3 +177,18 @@ fixture_enum_box fixture_update_enum_box(fixture_enum_box value)
 
     return value;
 }
+
+fixture_mixed_float fixture_bump_mixed_float(fixture_mixed_float value)
+{
+    value.value *= -2.0f;
+    value.count += 5;
+    return value;
+}
+
+fixture_large_double fixture_bump_large_double(fixture_large_double value)
+{
+    value.a += 0.5;
+    value.b *= -2.0;
+    value.c -= 1.25;
+    return value;
+}

@@ -134,4 +134,20 @@ typedef struct
 
 fixture_enum_box fixture_update_enum_box(fixture_enum_box value);
 
+typedef struct
+{
+    float value;
+    int count;
+} fixture_mixed_float;
+
+typedef struct
+{
+    double a;
+    double b;
+    double c;
+} fixture_large_double;
+
+fixture_mixed_float fixture_bump_mixed_float(fixture_mixed_float value);
+fixture_large_double fixture_bump_large_double(fixture_large_double value);
+
 #endif

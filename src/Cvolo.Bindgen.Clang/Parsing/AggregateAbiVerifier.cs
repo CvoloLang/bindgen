@@ -176,21 +176,26 @@ internal static class AggregateAbiVerifier
     /// <summary>
     /// Checks natural storage recursively before classifying the actual
     /// argument or result. An embedded record does not cross the call
-    /// boundary separately. Global storage keeps the flat integer policy.
+    /// boundary separately. A single SysV eightbyte must contain an
+    /// INTEGER-class member; larger supported records use MEMORY transport.
+    /// Global storage keeps the flat integer policy.
     /// </summary>
     private static bool TryBuildLayoutChecks(StructDeclaration record, string spelling, BindingModel model, IReadOnlyDictionary<string, string> recordSpellings, List<string> checks, bool forCall = true)
     {
         var active = new HashSet<string>(StringComparer.Ordinal);
-        var measured = new Dictionary<string, (long Size, int Alignment)>(StringComparer.Ordinal);
+        var measured = new Dictionary<string, (long Size, int Alignment, bool HasIntegerClass)>(StringComparer.Ordinal);
         var layout = CheckRecord(record, spelling);
         if (layout is not { } value)
             return false;
 
-        return !forCall || value.Size is 1 or 2 or 4 or 8 || value.Size > 16;
+        if (!forCall || value.Size > 16)
+            return true;
+
+        return value.Size is 1 or 2 or 4 or 8 && value.HasIntegerClass;
 
         // Check each nested record once per root and reject cycles by value.
         // Pointer targets are never visited as embedded storage.
-        (long Size, int Alignment)? CheckRecord(StructDeclaration current, string nativeSpelling)
+        (long Size, int Alignment, bool HasIntegerClass)? CheckRecord(StructDeclaration current, string nativeSpelling)
         {
             if (measured.TryGetValue(current.NativeName, out var cached))
                 return cached;
@@ -205,6 +210,7 @@ internal static class AggregateAbiVerifier
             {
                 long offset = 0;
                 var alignment = 1;
+                var hasIntegerClass = false;
                 foreach (var field in current.Fields)
                 {
                     if (field.IsBitField || field.BitWidth is not null)
@@ -218,6 +224,7 @@ internal static class AggregateAbiVerifier
                     checks.Add($"__builtin_offsetof({nativeSpelling}, {field.Name}) == {offset}");
                     offset += fieldLayout.Size;
                     alignment = Math.Max(alignment, fieldLayout.Alignment);
+                    hasIntegerClass |= fieldLayout.HasIntegerClass;
                     // The compiler's aggregate layout uses int sizes.
                     if (offset > int.MaxValue)
                         return null;
@@ -229,7 +236,7 @@ internal static class AggregateAbiVerifier
 
                 checks.Add($"sizeof({nativeSpelling}) == {totalSize}");
                 checks.Add($"_Alignof({nativeSpelling}) == {alignment}");
-                var result = (totalSize, alignment);
+                var result = (totalSize, alignment, hasIntegerClass);
                 measured.Add(current.NativeName, result);
                 return result;
             }
@@ -242,7 +249,7 @@ internal static class AggregateAbiVerifier
         // Array elements have the same natural storage rules as embedded
         // fields. Verify their width and alignment independently of the
         // containing array's extent; never classify an element as a call.
-        (long Size, int Alignment)? CheckField(BindingType fieldType, string access, bool allowArray = true)
+        (long Size, int Alignment, bool HasIntegerClass)? CheckField(BindingType fieldType, string access, bool allowArray = true)
         {
             var type = forCall ? ResolveFieldAlias(fieldType, model) : fieldType;
             if (forCall && type is NamedType enumName &&
@@ -265,10 +272,20 @@ internal static class AggregateAbiVerifier
                 PrimitiveType { Kind: PrimitiveKind.Short or PrimitiveKind.UShort } => 2L,
                 PrimitiveType { Kind: PrimitiveKind.Int or PrimitiveKind.UInt } => 4L,
                 PrimitiveType { Kind: PrimitiveKind.Long or PrimitiveKind.ULong or PrimitiveKind.LongLong or PrimitiveKind.ULongLong } => 8L,
+                PrimitiveType { Kind: PrimitiveKind.Float } when forCall => 4L,
+                PrimitiveType { Kind: PrimitiveKind.Double } when forCall => 8L,
                 PointerType pointer when forCall && IsSupportedDataPointer(pointer, model) => 8L,
                 _ => 0L
             };
             var alignment = (int)size;
+            var floatingPoint = type is PrimitiveType { Kind: PrimitiveKind.Float or PrimitiveKind.Double };
+            var hasIntegerClass = size > 0 && !floatingPoint;
+            if (forCall && floatingPoint)
+            {
+                var nativeType = type is PrimitiveType { Kind: PrimitiveKind.Float } ? "float" : "double";
+                checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {nativeType})");
+            }
+
             if (forCall && type is NamedType named &&
                 model.Find<StructDeclaration>(named.Name) is { } child)
             {
@@ -278,6 +295,7 @@ internal static class AggregateAbiVerifier
 
                 size = childLayout.Size;
                 alignment = childLayout.Alignment;
+                hasIntegerClass = childLayout.HasIntegerClass;
                 checks.Add($"__builtin_types_compatible_p(__typeof__({access}), {childSpelling})");
             }
             else if (forCall && allowArray && type is ArrayType array &&
@@ -295,6 +313,7 @@ internal static class AggregateAbiVerifier
 
                 size = element.Size * length;
                 alignment = element.Alignment;
+                hasIntegerClass = element.HasIntegerClass;
             }
 
             if (size <= 0)
@@ -304,7 +323,7 @@ internal static class AggregateAbiVerifier
             if (forCall)
                 checks.Add($"_Alignof(__typeof__({access})) == {alignment}");
 
-            return (size, alignment);
+            return (size, alignment, hasIntegerClass);
         }
     }
 

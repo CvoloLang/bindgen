@@ -2909,6 +2909,57 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", true)]
+    [InlineData("x86_64-pc-windows-msvc", false)]
+    [InlineData("aarch64-unknown-linux-gnu", false)]
+    public async Task ClassifiesFloatingPointAggregateCalls(string target, bool verified)
+    {
+        var result = await GenerateAsync("Records", "aggregate_floating.h", target, allowPartial: true);
+        AssertSuccessful(result);
+        var model = result.Model!;
+
+        foreach (var name in new[] { "bump_mixed", "bump_nested_mixed", "bump_large_float", "bump_large_double", "bump_large_array" })
+        {
+            Assert.Equal(verified, model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Equal(verified, model.Find<FunctionDeclaration>(name) is not null);
+        }
+
+        foreach (var name in new[] { "bump_pure_float", "bump_pure_double", "bump_pure_array", "bump_nested_pure", "bump_split", "bump_pure_split", "bump_packed" })
+        {
+            Assert.False(model.Metadata.ContainsKey("abi.aggregate.verified." + name));
+            Assert.Null(model.Find<FunctionDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.False(model.Metadata.ContainsKey("abi.global.verified.mixed_global"));
+        Assert.Null(model.Find<GlobalDeclaration>("mixed_global"));
+
+        if (verified)
+        {
+            var types = GetOutput(result, "Types");
+            Assert.Contains("RealWord Value;", types);
+            Assert.Contains("double A;", types);
+            Assert.Contains("double[3] Values;", types);
+            var native = GetOutput(result, "Native");
+            Assert.Contains("Mixed BumpMixed(Mixed value);", native);
+            Assert.Contains("LargeDouble BumpLargeDouble(LargeDouble value);", native);
+        }
+    }
+
+    [Fact]
+    public async Task FloatingPointAggregateCallsPassStrictValidation()
+    {
+        var result = await GenerateAsync("Records", "aggregate_floating.h",
+            symbols: "bump_mixed;bump_nested_mixed;bump_large_float;bump_large_double;bump_large_array");
+        AssertSuccessful(result);
+        foreach (var name in new[] { "bump_mixed", "bump_nested_mixed", "bump_large_float", "bump_large_double", "bump_large_array" })
+        {
+            Assert.True(result.Model!.Metadata.ContainsKey("abi.aggregate.verified." + name));
+        }
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("-fshort-enums")]
     public async Task EnumAggregateCallsPassStrictValidation(string? clangArgs)
