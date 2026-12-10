@@ -1,0 +1,32 @@
+/// <summary>
+/// Feature: generated libpng bindings report the native version and
+/// distinguish valid PNG signatures from invalid signatures.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. libpng 1.6.48.
+/// Memory Layout: caller-owned eight-byte buffers.
+/// </remarks>
+using LibPng;
+
+unsafe int Main()
+{
+    if (AccessVersionNumber() != 10648U)
+    {
+        return 1;
+    }
+
+    byte[8] signature = { (byte)137, (byte)80, (byte)78, (byte)71, (byte)13, (byte)10, (byte)26, (byte)10 };
+    byte[8] invalid = { (byte)0, (byte)0, (byte)0, (byte)0, (byte)0, (byte)0, (byte)0, (byte)0 };
+
+    if (SigCmp(&signature[0], (nuint)0, (nuint)8) != 0)
+    {
+        return 2;
+    }
+
+    if (SigCmp(&invalid[0], (nuint)0, (nuint)8) == 0)
+    {
+        return 3;
+    }
+
+    return 0;
+}
