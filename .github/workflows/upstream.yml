@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [glfw, stb_image, miniaudio, sqlite, zlib, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        library: [glfw, stb_image, miniaudio, sqlite, zlib, libcurl, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -60,6 +60,15 @@ jobs:
               curl --fail --silent --show-error --location --retry 3 "$upstream/zlib.h" -o "$input/zlib.h"
               curl --fail --silent --show-error --location --retry 3 "$upstream/zconf.h" -o "$input/zconf.h"
               args=("$input/zlib.h" --api c --namespace Zlib --library z --strip-prefix z_ --target x86_64-unknown-linux-gnu)
+              ;;
+            libcurl)
+              source="$input/curl"
+              mkdir -p "$source"
+              git -C "$source" init
+              git -C "$source" fetch --depth=1 https://github.com/curl/curl.git 57495c64871d18905a0941db9196ef90bafe9a29
+              git -C "$source" checkout --detach FETCH_HEAD
+              test "$(git -C "$source" rev-parse HEAD)" = 57495c64871d18905a0941db9196ef90bafe9a29
+              args=("$source/include/curl/curl.h" --api c --namespace Curl --library curl --strip-prefix curl_ --target x86_64-unknown-linux-gnu)
               ;;
             opengl)
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
@@ -119,4 +128,29 @@ jobs:
               assert expected_fields <= fields, f"Missing z_stream fields: {expected_fields - fields}"
               assert all(item["NativeName"] not in {"deflateInit", "inflateInit"} for item in model["Functions"]), \
                   "Function-like initialization macros are not imported symbols"
+          if sys.argv[2] == "libcurl":
+              def require(collection, expected):
+                  names = {item["NativeName"] for item in model[collection]}
+                  assert expected <= names, f"Missing libcurl {collection}: {expected - names}"
+
+              require("Functions", {
+                  "curl_version", "curl_global_init", "curl_global_init_mem",
+                  "curl_global_cleanup", "curl_version_info", "curl_free",
+                  "curl_easy_escape", "curl_easy_unescape",
+                  "curl_slist_append", "curl_slist_free_all",
+                  "curl_mime_init", "curl_mime_data_cb", "curl_mime_free",
+                  "curl_share_init", "curl_share_setopt", "curl_share_cleanup",
+              })
+              require("Callbacks", {
+                  "curl_write_callback", "curl_read_callback", "curl_xferinfo_callback",
+                  "curl_malloc_callback", "curl_free_callback", "curl_realloc_callback",
+                  "curl_strdup_callback", "curl_calloc_callback", "curl_lock_function",
+                  "curl_unlock_function",
+              })
+              require("Constants", {"CURL_GLOBAL_ALL", "CURL_GLOBAL_DEFAULT"})
+              functions = {item["NativeName"]: item for item in model["Functions"]}
+              assert functions["curl_share_setopt"]["IsVariadic"], "Variadic share API lost its ABI flag"
+              # curl.h includes additional public headers. The frontend does
+              # not import arbitrary included functions; exercise the symbols
+              # declared by this entry header rather than claiming full SDK coverage.
           PY
