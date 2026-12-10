@@ -1,0 +1,82 @@
+/// <summary>
+/// Feature: moving an owning value in safe code releases its native resource
+/// exactly once, including transfer to a by-value parameter and early return.
+/// </summary>
+using NativeOwnerProbe;
+
+int Consume(Owner owner)
+{
+    if (!IsValid(ref owner))
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
+int Main()
+{
+    {
+        val empty = Acquire(0);
+        if (IsValid(ref empty))
+        {
+            return 1;
+        }
+    }
+
+    unsafe
+    {
+        if (Created() != 0 || Destroyed() != 0)
+        {
+            return 2;
+        }
+    }
+
+    {
+        val original = Acquire(1);
+        if (!IsValid(ref original))
+        {
+            return 3;
+        }
+
+        val moved = original;
+        if (Consume(moved) != 0)
+        {
+            return 4;
+        }
+
+        unsafe
+        {
+            if (Created() != 1 || Destroyed() != 1)
+            {
+                return 5;
+            }
+        }
+    }
+
+    unsafe
+    {
+        if (Created() != 1 || Destroyed() != 1)
+        {
+            return 6;
+        }
+    }
+
+    {
+        val owner = Acquire(1);
+        if (!IsValid(ref owner))
+        {
+            return 7;
+        }
+    }
+
+    unsafe
+    {
+        if (Created() != 2 || Destroyed() != 2)
+        {
+            return 8;
+        }
+    }
+
+    return 0;
+}

@@ -1,0 +1,62 @@
+/// <summary>
+/// Feature: a native pointer can be encapsulated in a ResourceMove value
+/// whose destructor calls the matching C release operation.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. No raw address escapes the owning type.
+/// </remarks>
+namespace NativeOwnerProbe;
+
+[LibraryImport("native", linux: "./native.o")]
+extern "C"
+{
+    [ImportName("probe_create")]
+    internal void* NativeCreate(int available);
+
+    [ImportName("probe_destroy")]
+    internal void NativeDestroy(void* value);
+
+    [ImportName("probe_created")]
+    internal int NativeCreated();
+
+    [ImportName("probe_destroyed")]
+    internal int NativeDestroyed();
+}
+
+public struct Owner
+{
+    private nint Address;
+}
+
+public extension Owner
+{
+    [UnsafeBody]
+    ~Owner()
+    {
+        if (Address != 0)
+        {
+            NativeDestroy((void*)Address);
+        }
+    }
+}
+
+[UnsafeBody]
+public Owner Acquire(int available)
+{
+    return Owner { Address = (nint)NativeCreate(available) };
+}
+
+public bool IsValid(ref Owner owner)
+{
+    return owner.Address != 0;
+}
+
+public unsafe int Created()
+{
+    return NativeCreated();
+}
+
+public unsafe int Destroyed()
+{
+    return NativeDestroyed();
+}

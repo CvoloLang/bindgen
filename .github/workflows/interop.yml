@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -78,6 +78,35 @@ jobs:
           cd "$work"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
           "$work/bin/Release/compiler-recursive-types"
+      - name: Verify native resource move and destruction
+        if: matrix.case == 'compiler-native-owner'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/NativeOwner"
+          work="$RUNNER_TEMP/compiler-native-owner"
+          mkdir -p "$work"
+          cp "$fixture/Owner.cvl" "$fixture/Main.cvl" "$work/"
+          clang -std=c11 -c "$fixture/native.c" -o "$work/native.o"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
+          "$work/bin/Release/compiler-native-owner"
+          for scenario in MoveFail PrivateFieldFail; do
+            negative="$RUNNER_TEMP/native-owner-$scenario"
+            mkdir -p "$negative"
+            cp "$fixture/Owner.cvl" "$negative/"
+            cp "$fixture/$scenario.cvl.txt" "$negative/Main.cvl"
+            cp "$work/native.o" "$negative/"
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$negative" --configuration Release > "$negative/build.log" 2>&1; then
+              cat "$negative/build.log"
+              echo "Expected $scenario to be rejected."
+              exit 1
+            fi
+            cat "$negative/build.log"
+            case "$scenario" in
+              MoveFail) grep -q CVL4138 "$negative/build.log" ;;
+              PrivateFieldFail) grep -q CVL1032 "$negative/build.log" ;;
+            esac
+          done
       - name: Build generator
         if: "!startsWith(matrix.case, 'compiler-')"
         run: dotnet build src/Cvolo.Bindgen -c Release

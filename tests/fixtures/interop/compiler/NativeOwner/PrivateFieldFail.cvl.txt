@@ -1,0 +1,11 @@
+/// <summary>
+/// Feature: reject construction of a native owner with an arbitrary address
+/// from another source file. Expected diagnostic: CVL1032.
+/// </summary>
+using NativeOwnerProbe;
+
+int Main()
+{
+    Owner owner(Address: 123);
+    return 0;
+}

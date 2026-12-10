@@ -1,0 +1,18 @@
+/// <summary>
+/// Feature: reject access to a native owner after a safe ownership transfer.
+/// Expected diagnostic: CVL4138.
+/// </summary>
+using NativeOwnerProbe;
+
+int Main()
+{
+    val original = Acquire(1);
+    val moved = original;
+
+    if (IsValid(ref original))
+    {
+        return 1;
+    }
+
+    return 0;
+}
