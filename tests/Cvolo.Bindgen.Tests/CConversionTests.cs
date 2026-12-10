@@ -3155,6 +3155,24 @@ public sealed class CConversionTests
             Assert.Equal("bytes", result.Model.Metadata[prefix + "unit"]);
             Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
             Assert.Equal("null", result.Model.Metadata[prefix + "empty"]);
+            if (function is "read_bytes" or "read_reversed")
+            {
+                var helper = result.Output!.Files.Single(file => file.RelativePath == "input-buffers.cvl").Content;
+                var name = function == "read_bytes" ? "ReadBytes" : "ReadReversed";
+                var type = function == "read_bytes" ? "byte*" : "char*";
+                var arguments = function == "read_bytes" ? "source, length" : "length, source";
+                Assert.Contains($"public unsafe {name}BufferResult {name}Buffer({type} data, int length)", helper);
+                Assert.Contains("if (length < 0 || (length > 0 && data == null))", helper);
+                Assert.Contains($"source = ({type})null;", helper);
+                Assert.Contains($"val value = Fixture.Native.{name}({arguments});", helper);
+                Assert.Contains("Called: false, Value: 0", helper);
+                Assert.Contains("Called: true, Value: value", helper);
+            }
+
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "input-buffers.cvl");
+            var disabled = await GenerateAsync("Functions", "input_buffers.h", contractPath: path, emitWrappers: false);
+            AssertSuccessful(disabled);
+            Assert.DoesNotContain(disabled.Output!.Files, file => file.RelativePath == "input-buffers.cvl");
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));

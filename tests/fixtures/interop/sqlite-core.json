@@ -1,5 +1,5 @@
 {
-    "version": 5,
+    "version": 6,
     "symbols": [
         "sqlite3_open",
         "sqlite3_close",
@@ -12,6 +12,7 @@
         "sqlite3_reset",
         "sqlite3_finalize",
         "sqlite3_libversion_number",
+        "sqlite3_keyword_check",
         "SQLITE_OK",
         "SQLITE_ROW",
         "SQLITE_DONE"
@@ -51,6 +52,15 @@
                 "sqlite3_bind_int": 0,
                 "sqlite3_column_bytes": 0
             }
+        }
+    },
+    "inputBuffers": {
+        "sqlite3_keyword_check": {
+            "pointer": 0,
+            "length": 1,
+            "unit": "bytes",
+            "lifetime": "call",
+            "empty": "null"
         }
     }
 }

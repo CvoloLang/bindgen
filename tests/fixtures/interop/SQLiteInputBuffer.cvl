@@ -1,0 +1,47 @@
+/// <summary>
+/// Feature: the generated input buffer adapter checks SQLite keywords with
+/// an explicit byte length and distinguishes invalid arguments from results.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64. SQLite amalgamation 3.46.1.
+/// Memory Layout: string literals remain readable throughout each native call.
+/// </remarks>
+using SQLite;
+
+unsafe int Main()
+{
+    char* text = (char*)"SELECT extra";
+    val keyword = KeywordCheckBuffer(text, 6);
+    if (!keyword.Called || keyword.Value == 0)
+    {
+        return 1;
+    }
+
+    val longer = KeywordCheckBuffer(text, 7);
+    if (!longer.Called || longer.Value != 0)
+    {
+        return 2;
+    }
+
+    val ordinary = KeywordCheckBuffer((char*)"not_a_keyword", 13);
+    if (!ordinary.Called || ordinary.Value != 0)
+    {
+        return 3;
+    }
+
+    val empty = KeywordCheckBuffer(text, 0);
+    val nullEmpty = KeywordCheckBuffer((char*)null, 0);
+    if (!empty.Called || empty.Value != 0 || !nullEmpty.Called || nullEmpty.Value != 0)
+    {
+        return 4;
+    }
+
+    val negative = KeywordCheckBuffer(text, -1);
+    val missing = KeywordCheckBuffer((char*)null, 1);
+    if (negative.Called || negative.Value != 0 || missing.Called || missing.Value != 0)
+    {
+        return 5;
+    }
+
+    return 0;
+}

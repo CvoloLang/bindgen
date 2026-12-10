@@ -7,6 +7,14 @@ int main(void)
         return 1;
     }
 
+    if (!sqlite3_keyword_check("SELECT extra", 6) ||
+        sqlite3_keyword_check("SELECT extra", 7) ||
+        sqlite3_keyword_check("not_a_keyword", 13) ||
+        sqlite3_keyword_check(0, 0))
+    {
+        return 9;
+    }
+
     sqlite3* database = 0;
     if (sqlite3_open(":memory:", &database) != SQLITE_OK || !database)
     {
