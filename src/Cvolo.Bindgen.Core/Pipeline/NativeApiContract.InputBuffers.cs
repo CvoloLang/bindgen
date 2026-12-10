@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Models.Types;
 
 namespace Cvolo.Bindgen.Core.Pipeline;
