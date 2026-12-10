@@ -334,6 +334,28 @@ The `compiler-native-owner` interoperability case isolates the Cvolo SDK facilit
 
 The `generated-owned-slots` workflow compiles and executes the direct-return helpers against the independent native counter fixture, without relying on compiler-managed destruction. The compiler owner probe runs scope cleanup, move/parameter transfer and negative builds independently; a failed runtime check does not skip the negative checks or turn the job green. SDK 0.0.21-alpha previously compiled the owner probe but returned exit code 5 (the acquisition/destruction counters did not match immediately after by-value transfer). Automatic owning types remain disabled until these guarantees are verified.
 
+### Input buffer contracts (version 6)
+
+Version 6 adds `inputBuffers` for one read-only byte buffer per selected function:
+
+```json
+{
+  "version": 6,
+  "symbols": ["read_bytes"],
+  "inputBuffers": {
+    "read_bytes": {
+      "pointer": 0,
+      "length": 1,
+      "unit": "bytes",
+      "lifetime": "call",
+      "empty": "null"
+    }
+  }
+}
+```
+
+The zero-based parameter indices must be distinct. The first subset requires a nonvariadic C prototype, a single-level pointer to const char, signed char or unsigned char, and a native signed int byte count, including resolved typedefs. The explicit policy declares that the pointer is not retained after the call and that null with length zero is accepted. No encoding, ownership, allocation or output-buffer semantics are inferred. Version 6 requires at least one input buffer; versions 1–5 remain compatible. Validated metadata uses `buffer.input.<function>.<field>`. This is contract validation only: no slice adapter is emitted until the compiler capability gate succeeds, and native declarations remain unchanged.
+
 ### Explicit-length borrowed byte copies
 
 With wrappers enabled, a validated borrowed-return contract containing a directly mapped `byte*`, `sbyte*` or `char*` result emits one `borrowed-bytes.cvl` helper per package, using the existing name-collision policy. `TryCopyBorrowedBytes(byte* source, int byteCount, byte* destination, int capacity)` copies exactly the supplied signed 32-bit length, rejects negative lengths, insufficient capacity and nonempty null pointers before writing, and accepts a zero-byte copy. The caller must supply the real source extent, a valid nonoverlapping writable destination, and keep the borrowed source valid for the duration of the call. The helper is unsafe, does not infer lengths or encodings, and does not allocate, decode, append a terminator, or transfer ownership. No new JSON schema is required. Other borrowed types and contract-free generation are unchanged.

@@ -2680,7 +2680,13 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":6,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":7,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":6,"symbols":["read_item"]}""", "requires at least one input buffer")]
+    [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":{},"inputBuffers":{}}""", "requires at least one borrowed return")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"inputBuffers":{}}""", "inputBuffers requires version 6")]
+    [InlineData("""{"version":6,"symbols":["read_item"],"inputBuffers":{"read_item":{"pointer":0,"length":0,"unit":"bytes","lifetime":"call","empty":"null"}}}""", "distinct nonnegative")]
+    [InlineData("""{"version":6,"symbols":["read_item"],"inputBuffers":{"read_item":{"pointer":0,"length":1,"unit":"bytes","lifetime":"retained","empty":"null"}}}""", "requires unit bytes, lifetime call and empty null")]
+    [InlineData("""{"version":6,"symbols":["read_item"],"inputBuffers":{"other":{"pointer":0,"length":1,"unit":"bytes","lifetime":"call","empty":"null"}}}""", "must be selected")]
     [InlineData("""{"version":5,"symbols":["read_item"]}""", "requires at least one borrowed return")]
     [InlineData("""{"version":4,"symbols":["read_item"],"borrowedReturns":{},"resourceParents":{"read_item":{"acquire":"open","parameter":0}}}""", "borrowedReturns requires version 5")]
     [InlineData("""{"version":5,"symbols":["read_item"],"borrowedReturns":[]}""", "borrowedReturns must be an object")]
@@ -3074,6 +3080,62 @@ public sealed class CConversionTests
             var ordinary = await GenerateAsync("Functions", "borrowed_returns.h", symbols: string.Join(";", symbols));
             AssertSuccessful(ordinary);
             Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "borrowed-bytes.cvl");
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("read_bytes", 0, 1, true, null)]
+    [InlineData("read_reversed", 1, 0, true, null)]
+    [InlineData("read_alias", 0, 1, true, null)]
+    [InlineData("write_bytes", 0, 1, false, "read-only single-level byte pointer")]
+    [InlineData("read_words", 0, 1, false, "read-only single-level byte pointer")]
+    [InlineData("read_unsigned", 0, 1, false, "native int byte count")]
+    [InlineData("read_nested", 0, 1, false, "read-only single-level byte pointer")]
+    [InlineData("read_variadic", 0, 1, false, "nonvariadic C prototype")]
+    [InlineData("read_bytes", 0, 2, false, "out of range")]
+    public async Task ValidatesInputBufferContracts(string function, int pointer, int length, bool success, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-input-buffer-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 6,
+                symbols = new[] { function },
+                inputBuffers = new Dictionary<string, object>
+                {
+                    [function] = new { pointer, length, unit = "bytes", lifetime = "call", empty = "null" }
+                }
+            }));
+
+            var result = await GenerateAsync("Functions", "input_buffers.h", contractPath: path);
+            if (!success)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains(message!));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var ordinary = await GenerateAsync("Functions", "input_buffers.h", symbols: function);
+            AssertSuccessful(ordinary);
+            var prefix = "buffer.input." + function + ".";
+            Assert.Equal("6", result.Model!.Metadata["selection.contract.version"]);
+            Assert.Equal(pointer.ToString(), result.Model.Metadata[prefix + "pointer"]);
+            Assert.Equal(length.ToString(), result.Model.Metadata[prefix + "length"]);
+            Assert.Equal("bytes", result.Model.Metadata[prefix + "unit"]);
+            Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
+            Assert.Equal("null", result.Model.Metadata[prefix + "empty"]);
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
