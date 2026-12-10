@@ -233,6 +233,7 @@ jobs:
           dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/zlib.h" --api c --namespace Zlib --library z --library-linux ./libz.so --strip-prefix z_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp tests/fixtures/interop/Zlib.cvl "$work/app/Main.cvl"
+          clang -std=c11 -Wall -Wextra -Werror -c tests/fixtures/interop/zlib_buffers.c -o "$work/app/zlib_buffers.o"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"

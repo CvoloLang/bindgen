@@ -4,7 +4,7 @@
 /// </summary>
 /// <remarks>
 /// Compiler Target: Linux x64. zlib 1.3.1.
-/// Native caller-owned buffers are allocated and released through libc.
+/// Native caller-owned buffers are allocated and released by test support.
 /// No handwritten zlib declarations or semantic adapters are used.
 /// </remarks>
 using Zlib;
@@ -12,13 +12,17 @@ using Zlib;
 [LibraryImport("c")]
 extern "C"
 {
-    [ImportName("malloc")]
+    int memcmp(void* left, void* right, nuint count);
+}
+
+[LibraryImport("zlib_buffers", linux: "./zlib_buffers.o")]
+extern "C"
+{
+    [ImportName("fixture_zlib_allocate")]
     void* AllocateNativeBuffer(nuint count);
 
-    [ImportName("free")]
+    [ImportName("fixture_zlib_release")]
     void ReleaseNativeBuffer(void* buffer);
-
-    int memcmp(void* left, void* right, nuint count);
 }
 
 unsafe int CheckRoundTrip(byte* compressed, byte* decoded)
