@@ -2273,6 +2273,8 @@ public sealed class CConversionTests
         Assert.DoesNotContain("public int LogMessage(", native);
         Assert.DoesNotContain("public int PublicFunction(", native);
         Assert.Contains("[ImportName(\"log_message\")]", native);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.VariadicArgumentPromotions &&
+            diagnostic.Message.Contains("'log_message'") && diagnostic.Message.Contains("default argument promotions"));
         Assert.DoesNotContain("InternalHelper", native);
         if (emitWrappers)
         {

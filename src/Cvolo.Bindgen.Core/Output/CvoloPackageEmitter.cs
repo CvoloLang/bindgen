@@ -427,7 +427,11 @@ public sealed partial class CvoloPackageEmitter
                     var parameters = function.Parameters.Select(p =>
                         $"{NativeAbiTypeLowering.Map(p.Type, model, profile.TypeMapper, TypeUsage.Parameter, diagnostics).Text} {profile.Naming.Parameter(p)}").ToList();
                     if (function.IsVariadic)
+                    {
                         parameters.Add("...");
+                        diagnostics.Warning(DiagnosticIds.VariadicArgumentPromotions,
+                            $"Native variadic function '{function.NativeName}' requires C default argument promotions at the call site. Cvolo 0.0.21-alpha does not reliably promote float or narrow integers; pass explicitly promoted values (double, int or uint as required by the target C ABI). Fixed parameters retain their declared types.", function.Location);
+                    }
 
                     // Cvolo rejects public extern functions (CVL1033).
                     // Raw imports remain callable within the consuming package.

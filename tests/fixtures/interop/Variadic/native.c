@@ -42,6 +42,18 @@ int probe_check(int scenario, ...)
             valid = narrow == 250 && real == 3.5;
             break;
         }
+        case 6:
+            valid = va_arg(arguments, int) == -123;
+            break;
+        case 7:
+            valid = va_arg(arguments, double) == 3.5;
+            break;
+        case 8:
+            valid = va_arg(arguments, int) == 60000;
+            break;
+        case 9:
+            valid = va_arg(arguments, int) == 250;
+            break;
     }
 
     va_end(arguments);

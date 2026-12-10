@@ -1,0 +1,52 @@
+/// <summary>
+/// Feature: native variadic arguments undergo C default argument promotions
+/// independently of generated declarations.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64 (System V ABI).
+/// The handwritten import isolates compiler call lowering.
+/// </remarks>
+[LibraryImport("native", linux: "./native.o")]
+extern "C"
+{
+    internal int probe_check(int scenario, ...);
+}
+
+unsafe int Main()
+{
+    sbyte negative = (sbyte)-123;
+    float real = 3.5f;
+    ushort wide = (ushort)60000;
+    byte narrow = (byte)250;
+
+    if (probe_check(6, (int)negative) != 1 ||
+        probe_check(7, (double)real) != 1 ||
+        probe_check(8, (int)wide) != 1 ||
+        probe_check(9, (int)narrow) != 1)
+    {
+        return 16;
+    }
+
+    var int failures = 0;
+    if (probe_check(6, negative) != 1)
+    {
+        failures = failures + 1;
+    }
+
+    if (probe_check(7, real) != 1)
+    {
+        failures = failures + 2;
+    }
+
+    if (probe_check(8, wide) != 1)
+    {
+        failures = failures + 4;
+    }
+
+    if (probe_check(9, narrow) != 1)
+    {
+        failures = failures + 8;
+    }
+
+    return failures;
+}

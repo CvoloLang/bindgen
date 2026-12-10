@@ -14,4 +14,5 @@ public static class DiagnosticIds
     public const string PointerIndirectionErased = "CVLX2009";
     public const string PartialAbiSkipped = "CVLX2010";
     public const string UnverifiedLayoutPreview = "CVLX2011";
+    public const string VariadicArgumentPromotions = "CVLX2012";
 }

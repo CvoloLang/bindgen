@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, compiler-variadic-promotions, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -193,6 +193,24 @@ jobs:
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"
+      - name: Verify compiler default C argument promotions
+        if: matrix.case == 'compiler-variadic-promotions'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/Variadic"
+          work="$RUNNER_TEMP/compiler-variadic-promotions"
+          mkdir -p "$work/app"
+          clang -std=c11 -Wall -Wextra -Werror "$fixture/native.c" "$fixture/baseline.c" -o "$work/native-baseline"
+          "$work/native-baseline"
+          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/app/native.o"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/VariadicPromotions/Main.cvl" "$work/app/"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          result=0
+          "$work/app/bin/Release/app" || result=$?
+          echo "Promotion failure mask: $result (1=sbyte, 2=float, 4=ushort, 8=byte; 16=explicit promotion failure)"
+          exit "$result"
       - name: Compile and run generated variadic native imports
         if: matrix.case == 'generated-variadic'
         shell: bash
