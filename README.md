@@ -404,6 +404,34 @@ Version 8 adds one explicit call-scoped callback per selected native function:
 
 For `typedef int (*visit_callback)(int value, void *context);` and `int invoke(visit_callback callback, void *context);`, the first two indices refer to the enclosing function and the third to the callback signature. The initial subset requires a named C callback parameter, nonvariadic C signatures, and mutable single-level void pointers at both userdata positions (including resolved context typedefs). The callback must be non-null. The author declares that every invocation runs on the calling thread, passes the supplied context unchanged, and finishes before the enclosing native call returns; neither address is retained. The caller must keep the callback and context valid, respect native nullability of userdata, and not allow exceptions to cross the FFI boundary. Reentrancy and invocation counts are not inferred. Callback and userdata indices cannot overlap buffer or owned-output positions. Version 8 requires at least one callback, and previous versions remain supported. Metadata is stored under `callback.call.<function>.<field>`. No closure allocation, trampolines, registration, cancellation or automatic lifetime enforcement is emitted. This is signature validation and metadata only.
 
+### Persistent callback contracts (version 9)
+
+Version 9 adds a bounded registration-token contract:
+
+```json
+{
+  "version": 9,
+  "symbols": ["subscribe", "unsubscribe"],
+  "persistentCallbacks": {
+    "subscribe": {
+      "callback": 0,
+      "userdata": 1,
+      "callbackUserdata": 1,
+      "unregister": "unsubscribe",
+      "unregisterSuccessCode": 0,
+      "lifetime": "registration",
+      "thread": "registration",
+      "callbackNull": "forbidden",
+      "registerFailure": "notRetained",
+      "unregisterFailure": "retained",
+      "quiescence": "onSuccess"
+    }
+  }
+}
+```
+
+The first subset requires a registration function with exactly a named C callback and mutable void pointer userdata, returning a mutable pointer to a named native struct or union registration token. Null means registration failed, with no surviving callback or context retention. The distinct selected unregister function accepts exactly the same native token type (before opaque lowering) and returns native int status. The caller keeps both addresses valid from entry to registration until successful unregister, including any calls made during registration or unregister. All callbacks execute on the registration thread and receive the original userdata; registration and unregister must be called on that thread, and unregister must not be invoked reentrantly from the callback. On failure to unregister the token remains valid and registration remains active. On success the token is consumed and all callback invocations have completed with no future invocations possible. These are explicit native-library guarantees, not facts established by C signatures. The initial subset excludes shared unregister functions, overlapping callback/buffer/ownership contracts on the registration pair, replacement setters, tokenless registration, cross-thread dispatch and other lifetime policies. No automatic context storage, cancellation, safe wrapper or runtime ownership enforcement is emitted. Metadata uses `callback.persistent.<function>.<field>`. Previous versions remain accepted; version 9 requires at least one persistent callback.
+
 ### Explicit-length borrowed byte copies
 
 With wrappers enabled, a validated borrowed-return contract containing a directly mapped `byte*`, `sbyte*` or `char*` result emits one `borrowed-bytes.cvl` helper per package, using the existing name-collision policy. `TryCopyBorrowedBytes(byte* source, int byteCount, byte* destination, int capacity)` copies exactly the supplied signed 32-bit length, rejects negative lengths, insufficient capacity and nonempty null pointers before writing, and accepts a zero-byte copy. The caller must supply the real source extent, a valid nonoverlapping writable destination, and keep the borrowed source valid for the duration of the call. The helper is unsafe, does not infer lengths or encodings, and does not allocate, decode, append a terminator, or transfer ownership. No new JSON schema is required. Other borrowed types and contract-free generation are unchanged.

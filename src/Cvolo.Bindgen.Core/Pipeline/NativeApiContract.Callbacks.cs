@@ -66,28 +66,30 @@ internal sealed partial record NativeApiContract
 
     /// <summary>
     /// Requires a named C callback with matching mutable void pointer
-    /// context positions. Signature checks cannot prove synchronous invocation.
+    /// context positions. Signature checks cannot prove invocation or retention policies.
     /// </summary>
-    private static void ValidateCallCallback(BindingModel model, string name, NativeCallCallback contract)
+    private static FunctionDeclaration ValidateCallbackSignature(BindingModel model, string name, int callbackIndex, int userdataIndex, int callbackUserdataIndex)
     {
         if (model.Find<FunctionDeclaration>(name) is not { } function ||
             !function.HasPrototype || function.IsVariadic || function.CallingConvention != CallingConvention.C)
             throw new InvalidDataException($"Callback '{name}' requires an available nonvariadic C prototype.");
 
-        if (contract.Callback >= function.Parameters.Count || contract.Userdata >= function.Parameters.Count)
+        if (callbackIndex >= function.Parameters.Count || userdataIndex >= function.Parameters.Count)
             throw new InvalidDataException($"Callback '{name}' parameter index is out of range.");
 
-        if (function.Parameters[contract.Callback].Type is not NamedType named ||
+        if (function.Parameters[callbackIndex].Type is not NamedType named ||
             model.Find<CallbackDeclaration>(named.Name) is not { } callback ||
             callback.IsVariadic || callback.CallingConvention != CallingConvention.C)
             throw new InvalidDataException($"Callback '{name}' requires a named nonvariadic C callback parameter.");
 
-        if (contract.CallbackUserdata >= callback.Parameters.Count)
+        if (callbackUserdataIndex >= callback.Parameters.Count)
             throw new InvalidDataException($"Callback '{name}' callbackUserdata index is out of range.");
 
-        if (!IsCallbackContext(function.Parameters[contract.Userdata].Type, model) ||
-            !IsCallbackContext(callback.Parameters[contract.CallbackUserdata].Type, model))
+        if (!IsCallbackContext(function.Parameters[userdataIndex].Type, model) ||
+            !IsCallbackContext(callback.Parameters[callbackUserdataIndex].Type, model))
             throw new InvalidDataException($"Callback '{name}' requires mutable void pointer userdata in both signatures.");
+
+        return function;
     }
 
     /// <summary>

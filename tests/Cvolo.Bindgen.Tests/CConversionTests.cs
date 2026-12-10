@@ -2680,7 +2680,13 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":9,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":10,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":9,"symbols":["read_item"]}""", "requires at least one persistent callback")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"persistentCallbacks":{}}""", "persistentCallbacks requires version 9")]
+    [InlineData("""{"version":9,"symbols":["read_item"],"persistentCallbacks":{"read_item":{"callback":0,"userdata":0,"callbackUserdata":1}}}""", "distinct nonnegative")]
+    [InlineData("""{"version":9,"symbols":["read_item"],"persistentCallbacks":{"read_item":{"callback":0,"userdata":1,"callbackUserdata":1}}}""", "exact unregister identifier")]
+    [InlineData("""{"version":9,"symbols":["read_item"],"persistentCallbacks":{"read_item":{"callback":0,"userdata":1,"callbackUserdata":1,"unregister":"stop","unregisterSuccessCode":0}}}""", "requires registration lifetime/thread")]
+    [InlineData("""{"version":9,"symbols":["read_item"],"persistentCallbacks":{"read_item":{"callback":0,"userdata":1,"callbackUserdata":1,"unregister":"stop","unregisterSuccessCode":0,"lifetime":"registration","thread":"registration","callbackNull":"forbidden","registerFailure":"notRetained","unregisterFailure":"retained","quiescence":"onSuccess"}}}""", "must both be selected")]
     [InlineData("""{"version":8,"symbols":["read_item"]}""", "requires at least one callback")]
     [InlineData("""{"version":1,"symbols":["read_item"],"callbacks":{}}""", "callbacks requires version 8")]
     [InlineData("""{"version":8,"symbols":["read_item"],"callbacks":{"read_item":{"callback":0,"userdata":0,"callbackUserdata":1}}}""", "distinct nonnegative")]
@@ -3269,6 +3275,75 @@ public sealed class CConversionTests
             Assert.Equal("call", result.Model.Metadata[prefix + "lifetime"]);
             Assert.Equal("caller", result.Model.Metadata[prefix + "thread"]);
             Assert.Equal("forbidden", result.Model.Metadata[prefix + "callbackNull"]);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("subscribe", "unsubscribe", 0, 1, 1, true, null)]
+    [InlineData("subscribe_reversed", "unsubscribe_alias", 1, 0, 0, true, null)]
+    [InlineData("subscribe", "unsubscribe_other", 0, 1, 1, false, "exactly the registration token type")]
+    [InlineData("subscribe", "unsubscribe_void", 0, 1, 1, false, "native int status")]
+    [InlineData("subscribe", "unsubscribe_const", 0, 1, 1, false, "exactly the registration token type")]
+    [InlineData("subscribe", "unsubscribe_extra", 0, 1, 1, false, "exactly the registration token type")]
+    [InlineData("subscribe", "unsubscribe_variadic", 0, 1, 1, false, "nonvariadic C prototype")]
+    [InlineData("subscribe_raw", "unsubscribe", 0, 1, 1, false, "typed registration token pointer")]
+    [InlineData("subscribe_extra", "unsubscribe", 0, 1, 1, false, "exactly callback and userdata parameters")]
+    [InlineData("subscribe", "unsubscribe", 0, 1, 0, false, "mutable void pointer userdata")]
+    public async Task ValidatesPersistentCallbackContracts(string function, string unregister, int callback, int userdata, int callbackUserdata, bool success, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-persistent-callback-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var symbols = new[] { function, unregister };
+            await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 9,
+                symbols,
+                persistentCallbacks = new Dictionary<string, object>
+                {
+                    [function] = new
+                    {
+                        callback, userdata, callbackUserdata, unregister, unregisterSuccessCode = 0,
+                        lifetime = "registration", thread = "registration", callbackNull = "forbidden",
+                        registerFailure = "notRetained", unregisterFailure = "retained", quiescence = "onSuccess"
+                    }
+                }
+            }));
+
+            var result = await GenerateAsync("Functions", "persistent_callbacks.h", contractPath: path);
+            if (!success)
+            {
+                Assert.False(result.Success);
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains(message!));
+                return;
+            }
+
+            AssertSuccessful(result);
+            var ordinary = await GenerateAsync("Functions", "persistent_callbacks.h", symbols: string.Join(";", symbols));
+            AssertSuccessful(ordinary);
+            var prefix = "callback.persistent." + function + ".";
+            Assert.Equal("9", result.Model!.Metadata["selection.contract.version"]);
+            Assert.Equal(callback.ToString(), result.Model.Metadata[prefix + "callback"]);
+            Assert.Equal(userdata.ToString(), result.Model.Metadata[prefix + "userdata"]);
+            Assert.Equal(callbackUserdata.ToString(), result.Model.Metadata[prefix + "callbackUserdata"]);
+            Assert.Equal(unregister, result.Model.Metadata[prefix + "unregister"]);
+            Assert.Equal("0", result.Model.Metadata[prefix + "unregisterSuccessCode"]);
+            Assert.Equal("registration", result.Model.Metadata[prefix + "lifetime"]);
+            Assert.Equal("registration", result.Model.Metadata[prefix + "thread"]);
+            Assert.Equal("forbidden", result.Model.Metadata[prefix + "callbackNull"]);
+            Assert.Equal("notRetained", result.Model.Metadata[prefix + "registerFailure"]);
+            Assert.Equal("retained", result.Model.Metadata[prefix + "unregisterFailure"]);
+            Assert.Equal("onSuccess", result.Model.Metadata[prefix + "quiescence"]);
             foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
             {
                 Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
