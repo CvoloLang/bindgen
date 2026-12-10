@@ -3,6 +3,9 @@
 #include "multi_header_external.h"
 
 #define INCLUDED_MACRO 29
+#define LIBRARY_REDEFINED 7
+#define LIBRARY_FOREIGN 11
+#define LIBRARY_REMOVED 12
 typedef int (*library_callback)(int);
 typedef enum
 {

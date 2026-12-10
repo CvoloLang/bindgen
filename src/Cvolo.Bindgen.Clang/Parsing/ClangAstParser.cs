@@ -13,10 +13,9 @@ using Cvolo.Bindgen.Core.Naming;
 
 namespace Cvolo.Bindgen.Clang.Parsing;
 
-internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
+internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics, IReadOnlySet<string>? selectedHeaders = null)
 {
     private readonly string _mainFile = NormalizePath(mainFile);
-    private readonly HashSet<string> _selectedHeaders = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private string? _declarationFile;
     private readonly Dictionary<string, string> _anonymousNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonElement> _recordNodes = new(StringComparer.Ordinal);
@@ -43,7 +42,6 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
             return model;
 
         _isCpp = isCpp;
-        SelectHeaders(request.IncludeHeaders, children);
         var includedTypedefs = ReadNativeTypedefs(children, model);
         IndexTagNodes(children);
         BuildAnonymousNameMap(children);
@@ -98,47 +96,6 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
         }
 
         return resolved;
-    }
-
-    /// <summary>
-    /// Selects only explicitly named declaration files from the existing
-    /// translation unit. Never adds includes or recursively imports a directory.
-    /// Require each additional header to appear in Clang's declaration AST
-    /// so a typo or an inactive conditional include cannot silently succeed.
-    /// </summary>
-    private void SelectHeaders(string? headers, JsonElement nodes)
-    {
-        _selectedHeaders.Add(_mainFile);
-        if (headers is null)
-            return;
-
-        var entries = headers.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (entries.Length == 0)
-            throw new InvalidOperationException("--include-headers requires at least one included header path.");
-
-        var directory = Path.GetDirectoryName(_mainFile)!;
-        var pending = new HashSet<string>(_selectedHeaders.Comparer);
-        foreach (var entry in entries)
-        {
-            var path = Path.GetFullPath(entry, directory);
-            if (!File.Exists(path))
-                throw new FileNotFoundException($"Included declaration header '{path}' was not found.", path);
-
-            if (_selectedHeaders.Add(path))
-                pending.Add(path);
-        }
-
-        string? currentFile = null;
-        foreach (var node in nodes.EnumerateArray())
-        {
-            currentFile = ResolveFile(node, currentFile);
-            if (currentFile is not null && !GetBool(node, "isImplicit") &&
-                GetString(node, "kind") is "FunctionDecl" or "VarDecl" or "RecordDecl" or "EnumDecl" or "TypedefDecl")
-                pending.Remove(currentFile);
-        }
-
-        if (pending.Count > 0)
-            throw new InvalidOperationException($"Included declaration headers not present in the Clang AST: {string.Join(", ", pending.OrderBy(path => path, StringComparer.Ordinal))}.");
     }
 
     /// <summary>
@@ -1326,7 +1283,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics)
 
     private bool IsSelectedHeader(string? file)
     {
-        return file is not null && _selectedHeaders.Contains(file);
+        return selectedHeaders is null ? IsMainFile(file) : file is not null && selectedHeaders.Contains(file);
     }
 
     private bool IsMainFile(string? file)

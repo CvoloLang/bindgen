@@ -818,8 +818,11 @@ public sealed class CConversionTests
         Assert.Null(model.Find<FunctionDeclaration>("external_function"));
         Assert.Null(model.Find<FunctionDeclaration>("library_internal"));
         Assert.Null(model.Find<StructDeclaration>("external_record"));
-        Assert.Null(model.Find<ConstantDeclaration>("INCLUDED_MACRO"));
+        var included = model.Find<ConstantDeclaration>("INCLUDED_MACRO")!;
+        Assert.Equal("29", included.EvaluatedValue);
+        Assert.EndsWith("multi_header_types.h", included.Location!.FilePath);
         Assert.NotNull(model.Find<ConstantDeclaration>("ENTRY_MACRO"));
+        Assert.Null(baseline.Model.Find<ConstantDeclaration>("INCLUDED_MACRO"));
 
         var types = GetOutput(result, "Types");
         Assert.Contains("struct LibraryRecord", types);
@@ -829,6 +832,49 @@ public sealed class CConversionTests
         Assert.Contains("LibraryResult LibraryRead(LibraryRecord* value)", api);
         Assert.DoesNotContain("ExternalFunction(", api);
         Assert.DoesNotContain("LibraryInternal(", api);
+    }
+
+    [Fact]
+    public async Task ExportsActiveMacrosFromSelectedHeadersIncludingMacroOnlyFiles()
+    {
+        var result = await GenerateAsync("Types", "multi_header.h",
+            includeHeaders: "multi_header_types.h;multi_header_constants.h");
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var expected = new (string Name, string Value)[]
+        {
+            ("ENTRY_MACRO", "17"),
+            ("INCLUDED_MACRO", "29"),
+            ("LIBRARY_LIMIT", "42"),
+            ("LIBRARY_WIDE", "64"),
+            ("LIBRARY_REDEFINED", "31")
+        };
+        foreach (var (name, value) in expected)
+        {
+            Assert.Equal(value, model.Find<ConstantDeclaration>(name)!.EvaluatedValue);
+        }
+
+        Assert.Equal(new PrimitiveType(PrimitiveKind.ULong), model.Find<ConstantDeclaration>("LIBRARY_WIDE")!.Type);
+        Assert.EndsWith("multi_header_constants.h", model.Find<ConstantDeclaration>("LIBRARY_LIMIT")!.Location!.FilePath);
+        Assert.EndsWith("multi_header_constants.h", model.Find<ConstantDeclaration>("LIBRARY_REDEFINED")!.Location!.FilePath);
+        Assert.Contains("public string LibraryLabel()", GetOutput(result, "Constants"));
+        Assert.Contains("return \"multi-header\";", GetOutput(result, "Constants"));
+
+        foreach (var name in new[] { "LIBRARY_REMOVED", "LIBRARY_FOREIGN", "LIBRARY_INACTIVE", "EXTERNAL_BASE", "LIBRARY_TEMPORARY", "LIBRARY_FUNCTION" })
+        {
+            Assert.Null(model.Find<ConstantDeclaration>(name));
+        }
+    }
+
+    [Fact]
+    public async Task SelectsMacroOnlyHeaderConstantByNativeName()
+    {
+        var result = await GenerateAsync("Types", "multi_header.h", symbols: "LIBRARY_LIMIT",
+            includeHeaders: "multi_header_constants.h");
+        AssertSuccessful(result);
+        Assert.Equal("LIBRARY_LIMIT", Assert.Single(result.Model!.Constants).NativeName);
+        Assert.Empty(result.Model.Functions);
     }
 
     [Fact]
@@ -847,7 +893,7 @@ public sealed class CConversionTests
     [Theory]
     [InlineData(";", "requires at least one")]
     [InlineData("missing.h", "was not found")]
-    [InlineData("included_array_types.h", "not present in the Clang AST")]
+    [InlineData("included_array_types.h", "not present in the Clang preprocessor trace")]
     public async Task RejectsUnavailableIncludedDeclarationHeaders(string headers, string message)
     {
         var result = await GenerateAsync("Types", "multi_header.h", includeHeaders: headers);

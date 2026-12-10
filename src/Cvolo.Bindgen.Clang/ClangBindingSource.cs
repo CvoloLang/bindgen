@@ -33,7 +33,8 @@ public sealed class ClangBindingSource : IBindingSource
         var result = await ClangProcess.RunAsync(request.ClangPath, args, cancellationToken);
         ClangProcess.ThrowIfFailed(result, "dumping the Clang AST");
 
-        var model = await new ClangAstParser(input, diagnostics).ParseAsync(result.StdOut, request, isCpp, cancellationToken);
+        var selected = request.IncludeHeaders is null ? null : await SelectedHeaderMacros.ReadAsync(request, cancellationToken);
+        var model = await new ClangAstParser(input, diagnostics, selected?.Headers).ParseAsync(result.StdOut, request, isCpp, cancellationToken);
         model.Metadata["api"] = "c";
 
         var compilerMacros = await MacroCollector.ReadCompilerMacrosAsync(request, cancellationToken);
@@ -65,7 +66,7 @@ public sealed class ClangBindingSource : IBindingSource
                 model.Metadata["target"] = triple.StdOut.Trim();
         }
 
-        model.AddRange(await MacroCollector.CollectAsync(request, model, isCpp, diagnostics, cancellationToken));
+        model.AddRange(await MacroCollector.CollectAsync(request, model, isCpp, diagnostics, cancellationToken, selected));
         return model;
     }
 }

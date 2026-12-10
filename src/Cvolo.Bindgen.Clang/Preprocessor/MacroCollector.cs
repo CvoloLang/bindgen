@@ -15,13 +15,19 @@ internal static partial class MacroCollector
         BindingModel model,
         bool isCpp,
         DiagnosticBag diagnostics,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SelectedHeaderMacros? selected = null)
     {
-        var sourceText = await File.ReadAllTextAsync(request.InputPath, cancellationToken);
-        var sourceNames = GetObjectMacroNames(sourceText, isCpp);
-        var sourceDocs = ReadSourceDocumentation(sourceText);
-        if (sourceNames.Count == 0)
-            return [];
+        var sourceNames = new HashSet<string>(StringComparer.Ordinal);
+        var sourceDocs = new Dictionary<string, Documentation>(StringComparer.Ordinal);
+        if (selected is null)
+        {
+            var sourceText = await File.ReadAllTextAsync(request.InputPath, cancellationToken);
+            sourceNames = GetObjectMacroNames(sourceText, isCpp);
+            sourceDocs = ReadSourceDocumentation(sourceText);
+            if (sourceNames.Count == 0)
+                return [];
+        }
 
         var args = BuildBaseArguments(request);
         args.AddRange(["-dM", "-E", request.InputPath]);
@@ -50,6 +56,27 @@ internal static partial class MacroCollector
 
             var value = match.Groups["value"].Value.Trim();
             values[name] = value;
+        }
+
+        if (selected is not null)
+        {
+            // -dM is the final active table. The trace supplies candidate
+            // origins; do not export a stale replacement from that trace.
+            foreach (var (name, definition) in selected.Definitions)
+            {
+                if (values.TryGetValue(name, out var value) && value == definition.Value)
+                    sourceNames.Add(name);
+            }
+
+            foreach (var file in selected.Headers)
+            {
+                var docs = ReadSourceDocumentation(await File.ReadAllTextAsync(file, cancellationToken));
+                foreach (var (name, documentation) in docs)
+                {
+                    if (sourceNames.Contains(name) && selected.Definitions[name].File == file)
+                        sourceDocs[name] = documentation;
+                }
+            }
         }
 
         // Resolve dependency chains: ABI tokens like APIENTRY -> __stdcall and
@@ -82,7 +109,8 @@ internal static partial class MacroCollector
         var declarations = values.Where(pair => sourceNames.Contains(pair.Key) && valid.Contains(pair.Key))
             .Select(pair => new ConstantDeclaration(pair.Key, pair.Value)
             {
-                Documentation = sourceDocs.GetValueOrDefault(pair.Key)
+                Documentation = sourceDocs.GetValueOrDefault(pair.Key),
+                Location = selected is null ? null : new SourceLocation(selected.Definitions[pair.Key].File, 0, 0)
             }).ToArray();
 
         if (isCpp)
