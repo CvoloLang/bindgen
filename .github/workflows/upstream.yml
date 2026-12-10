@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [glfw, stb_image, miniaudio, sqlite, zlib, libcurl, libcurl-multi-header, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        library: [glfw, stb_image, miniaudio, sqlite, zlib, libcurl, libcurl-multi-header, libpng, opengl, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -72,6 +72,13 @@ jobs:
               if [ "$LIBRARY" = libcurl-multi-header ]; then
                 args+=(--include-headers 'easy.h;multi.h;curlver.h')
               fi
+              ;;
+            libpng)
+              upstream="https://raw.githubusercontent.com/pnggroup/libpng/ea127968204cc5d10f3fc9250c306b9e8cbd9b80"
+              curl --fail --silent --show-error --location --retry 3 "$upstream/png.h" -o "$input/png.h"
+              curl --fail --silent --show-error --location --retry 3 "$upstream/pngconf.h" -o "$input/pngconf.h"
+              curl --fail --silent --show-error --location --retry 3 "$upstream/scripts/pnglibconf.h.prebuilt" -o "$input/pnglibconf.h"
+              args=("$input/png.h" --api c --namespace LibPng --library png16 --strip-prefix png_ --target x86_64-unknown-linux-gnu --include-headers 'pngconf.h;pnglibconf.h')
               ;;
             opengl)
               curl --fail --silent --show-error --location https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/xml/gl.xml -o "$input/gl.xml"
@@ -176,4 +183,50 @@ jobs:
               else:
                   assert not easy_multi.intersection(functions), "Included functions were imported without opt-in"
               assert "printf" not in functions and "malloc" not in functions, "Unrelated system declarations were imported"
+          if sys.argv[2] == "libpng":
+              def require(collection, expected):
+                  declarations = {item["NativeName"]: item for item in model[collection]}
+                  assert expected <= declarations.keys(), f"Missing libpng {collection}: {expected - declarations.keys()}"
+                  return declarations
+
+              functions = require("Functions", {
+                  "png_access_version_number", "png_create_read_struct", "png_create_write_struct",
+                  "png_create_info_struct", "png_destroy_read_struct", "png_destroy_write_struct",
+                  "png_read_info", "png_read_image", "png_write_info", "png_write_image",
+                  "png_get_IHDR", "png_set_IHDR", "png_set_read_fn", "png_set_write_fn",
+                  "png_set_mem_fn", "png_set_error_fn", "png_set_longjmp_fn",
+                  "png_image_begin_read_from_memory", "png_image_finish_read",
+                  "png_image_write_to_memory", "png_image_free",
+              })
+              require("Callbacks", {
+                  "png_error_ptr", "png_rw_ptr", "png_flush_ptr", "png_malloc_ptr",
+                  "png_free_ptr", "png_longjmp_ptr", "png_progressive_row_ptr",
+              })
+              aliases = require("Aliases", {
+                  "png_uint_32", "png_bytep", "png_const_bytep", "png_bytepp",
+                  "png_const_charp", "png_alloc_size_t", "png_structp", "png_structpp",
+                  "png_infop", "png_infopp",
+              })
+              for name in ("png_uint_32", "png_bytep", "png_bytepp"):
+                  assert aliases[name]["Location"]["FilePath"] == "pngconf.h"
+              records = require("Structs", {
+                  "png_struct_def", "png_info_def", "png_image", "png_color_struct",
+                  "png_row_info_struct", "png_unknown_chunk_t",
+              })
+              for name in ("png_struct_def", "png_info_def"):
+                  assert records[name]["IsOpaque"], f"Private libpng record {name} must remain opaque"
+              image = records["png_image"]
+              assert not image["IsOpaque"], "Simplified API image record unexpectedly opaque"
+              fields = {field["Name"] for field in image["Fields"]}
+              assert {"opaque", "version", "width", "height", "format", "message"} <= fields
+              constants = require("Constants", {
+                  "PNG_LIBPNG_VER", "PNG_IMAGE_VERSION", "PNG_FORMAT_RGBA",
+                  "PNG_COLOR_TYPE_RGBA", "PNG_ZBUF_SIZE", "PNG_USER_WIDTH_MAX",
+              })
+              for name, value in (("PNG_LIBPNG_VER", "10648"), ("PNG_IMAGE_VERSION", "1"),
+                                  ("PNG_ZBUF_SIZE", "8192"), ("PNG_USER_WIDTH_MAX", "1000000")):
+                  assert constants[name]["EvaluatedValue"] == value, f"Wrong libpng constant {name}"
+              assert constants["PNG_ZBUF_SIZE"]["Location"]["FilePath"] == "pnglibconf.h"
+              assert "PNG_READ_SUPPORTED" not in constants, "Empty feature macro is not a numeric constant"
+              assert not {"malloc", "free", "fopen", "longjmp"}.intersection(functions), "Unrelated system declarations imported"
           PY
