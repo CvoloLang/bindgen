@@ -17,9 +17,12 @@ internal sealed class BorrowedByteEmitter : IHighLevelStep
         if (contract is null || contract.BorrowedReturns.Count == 0)
             return;
 
-        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, contract, context.Names);
+        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, contract, context.Names, out var copyName);
         if (source is not null)
+        {
             context.Output.Add("borrowed-bytes.cvl", source);
+            context.BorrowedByteCopyName = copyName;
+        }
     }
 
 
@@ -28,8 +31,9 @@ internal sealed class BorrowedByteEmitter : IHighLevelStep
     /// exposes a borrowed byte-sized pointer. Neither C pointer qualifiers
     /// nor ownership metadata establish encoding, extent or null termination.
     /// </summary>
-    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names)
+    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, NativeApiContract contract, HashSet<string> names, out string? copyName)
     {
+        copyName = null;
         var hasByteReturn = false;
         foreach (var function in model.Functions)
         {
@@ -48,6 +52,7 @@ internal sealed class BorrowedByteEmitter : IHighLevelStep
             return null;
 
         var name = UniqueTypeName("TryCopyBorrowedBytes", "Function", names);
+        copyName = name;
         var writer = Header(request, "Optional explicit-length borrowed byte copy helper.");
         writer.Line($"namespace {request.Namespace};");
         writer.Line();

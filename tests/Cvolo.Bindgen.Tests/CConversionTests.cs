@@ -2485,7 +2485,7 @@ public sealed class CConversionTests
             Assert.Contains("Fixture.ReleaseCreateOwnerSlot(&address);", typed);
             Assert.Contains("handle.Address = address;", typed);
 
-            var optionalFiles = new[] { "ownership-slots.cvl", "borrowed-bytes.cvl", "typed-handles.cvl" };
+            var optionalFiles = new[] { "ownership-slots.cvl", "borrowed-bytes.cvl", "typed-handles.cvl", "typed-borrowed-bytes.cvl" };
             foreach (var file in optionalFiles)
             {
                 Assert.Contains(enabled.Output!.Files, output => output.RelativePath == file);
@@ -2508,6 +2508,60 @@ public sealed class CConversionTests
             }
 
             Assert.Equal("create_owner", disabled.Model!.Metadata["ownership.borrow.read_text.owner"]);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TypedBorrowedCopiesUseAllocatedNamesAndDoNotExposeNativePointers()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-typed-borrowed-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 5,
+                    "symbols": ["create_owner", "destroy_owner", "read_text", "read_int_view", "advance", "try_copy_borrowed_bytes", "owner_handle_address", "try_copy_read_text_bytes"],
+                    "ownedReturns": { "create_owner": "destroy_owner" },
+                    "borrowedReturns": {
+                        "read_text": {
+                            "owner": "create_owner",
+                            "parameter": 0,
+                            "invalidatedBy": { "destroy_owner": 0, "advance": 1 }
+                        },
+                        "read_int_view": {
+                            "owner": "create_owner",
+                            "parameter": 0,
+                            "invalidatedBy": { "destroy_owner": 0 }
+                        }
+                    }
+                }
+                """);
+
+            var result = await GenerateAsync("Functions", "borrowed_returns.h", contractPath: path, typedHandles: true);
+            var ordinary = await GenerateAsync("Functions", "borrowed_returns.h", contractPath: path);
+            AssertSuccessful(result);
+            AssertSuccessful(ordinary);
+
+            var source = result.Output!.Files.Single(file => file.RelativePath == "typed-borrowed-bytes.cvl").Content;
+            Assert.Contains("public unsafe bool TryCopyReadTextBytesFunction(OwnerHandle value, int index, int byteCount, byte* destination, int capacity)", source);
+            Assert.Contains("val address = Fixture.OwnerHandleAddressFunction(value);", source);
+            Assert.Contains("if (address == 0)", source);
+            Assert.Contains("if (byteCount < 0 || capacity < 0 || byteCount > capacity || (byteCount != 0 && destination == null))", source);
+            Assert.Contains("val source = Fixture.ReadText((void*)address, index);", source);
+            Assert.Contains("if (source == null)", source);
+            Assert.Contains("return Fixture.TryCopyBorrowedBytesFunction(source, byteCount, destination, capacity);", source);
+            Assert.DoesNotContain("TryCopyReadIntViewBytes", source);
+            Assert.DoesNotContain("value.Address", source);
+            Assert.DoesNotContain(ordinary.Output!.Files, file => file.RelativePath == "typed-borrowed-bytes.cvl");
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
         }
         finally
         {

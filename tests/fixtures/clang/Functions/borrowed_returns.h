@@ -20,3 +20,5 @@ void advance(int flags, owner* value);
 void change_other(other* value);
 void advance_variadic(owner* value, ...);
 int try_copy_borrowed_bytes(void);
+int owner_handle_address(void);
+int try_copy_read_text_bytes(void);

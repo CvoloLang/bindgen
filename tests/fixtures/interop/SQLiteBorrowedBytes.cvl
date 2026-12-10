@@ -81,6 +81,32 @@ unsafe int Main()
         }
     }
 
+    if (result == 0)
+    {
+        val typed = StmtHandleFromAddress(statement);
+        val noOwner = StmtHandleFromAddress(0);
+        // The count is obtained for a column already in TEXT representation.
+        val count = ColumnBytesTyped(typed, 0);
+        *destination = (byte)0;
+        if (TryCopyColumnTextBytes(typed, 0, count, destination, 4) ||
+            TryCopyColumnTextBytes(typed, 0, -1, destination, 8) ||
+            TryCopyColumnTextBytes(typed, 0, count, null, 8) ||
+            TryCopyColumnTextBytes(noOwner, 0, count, destination, 8) ||
+            *destination != (byte)0 || *(destination + 5) != (byte)90)
+        {
+            result = 13;
+        }
+        else if (!TryCopyColumnTextBytes(typed, 0, count, destination, 8))
+        {
+            result = 14;
+        }
+        else if (TryCopyColumnTextBytes(typed, 1, 0, null, 0) ||
+            !TryCopyColumnTextBytes(typed, 2, 0, null, 0))
+        {
+            result = 15;
+        }
+    }
+
     if (ReleasePrepareV2Slot(&statement) != SqliteOk && result == 0)
     {
         result = 10;

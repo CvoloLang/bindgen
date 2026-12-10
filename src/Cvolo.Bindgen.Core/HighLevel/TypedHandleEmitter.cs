@@ -18,7 +18,7 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
         if (!context.Request.TypedHandles)
             return;
 
-        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, context.Names, context.Contract, context.ReleaseSlots);
+        var source = Emit(context.Model, context.Request, context.Profile, context.Diagnostics, context.Names, context.Contract, context.ReleaseSlots, context.Handles);
         if (source is not null)
             context.Output.Add("typed-handles.cvl", source);
     }
@@ -29,7 +29,7 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
     /// scalar/opaque-pointer signatures. The original public wrappers and
     /// native imports remain unchanged; no struct crosses the C ABI.
     /// </summary>
-    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots)
+    private static string? Emit(BindingModel model, BindingRequest request, BindingProfile profile, DiagnosticBag diagnostics, HashSet<string> names, NativeApiContract? contract, IReadOnlyDictionary<string, string> releaseSlots, Dictionary<BindingDeclaration, NominalHandleNames> publishedHandles)
     {
         var stringInputs = CStringInputAdapter.Read(request, model, profile, diagnostics);
         var adapters = TypedAdapterPlanner.Build(model, profile, diagnostics, contract, stringInputs);
@@ -51,6 +51,7 @@ internal sealed class TypedHandleEmitter : IHighLevelStep
         {
             var from = UniqueTypeName(name + "FromAddress", "Function", names);
             var address = UniqueTypeName(name + "Address", "Function", names);
+            publishedHandles.Add(declaration, new NominalHandleNames(name, address));
 
             writer.Line("/// <summary>");
             writer.Line($"/// Non-owning native address of {declaration.NativeName}. Copies do not transfer ownership.");

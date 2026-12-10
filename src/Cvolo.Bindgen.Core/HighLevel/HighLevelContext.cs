@@ -1,5 +1,6 @@
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Output;
 using Cvolo.Bindgen.Core.Pipeline;
 using Cvolo.Bindgen.Core.Profiles;
@@ -21,4 +22,21 @@ internal sealed class HighLevelContext(PreparedBinding prepared, BindingRequest 
     public NativeApiContract? Contract { get; } = contract;
     public HashSet<string> Names { get; } = HighLevelNames.Collect(prepared.Model, prepared.Profile);
     public Dictionary<string, string> ReleaseSlots { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The actual collision-resolved name of the emitted byte copy helper.
+    /// Null means no compatible helper was emitted.
+    /// </summary>
+    public string? BorrowedByteCopyName { get; set; }
+
+    /// <summary>
+    /// Handle types and public address accessors published by typed emission.
+    /// Consumers in other files must use the accessor, not the private field.
+    /// </summary>
+    public Dictionary<BindingDeclaration, NominalHandleNames> Handles { get; } = [];
 }
+
+/// <summary>
+/// Names allocated for a nominal handle and its public address accessor.
+/// </summary>
+internal sealed record NominalHandleNames(string Type, string AddressAccessor);
