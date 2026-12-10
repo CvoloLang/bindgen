@@ -17,7 +17,7 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 /// </summary>
 internal static class NativeRecordLayoutProbe
 {
-    private sealed record Candidate(string Name, string Spelling, IReadOnlyList<Field> Fields);
+    private sealed record Candidate(string Name, string Spelling, IReadOnlyList<Field> Fields, bool HasFlexibleTail = false);
 
     /// <summary>
     /// Measures complete nameable records in one syntax-only translation unit.
@@ -30,7 +30,24 @@ internal static class NativeRecordLayoutProbe
         var candidates = new List<Candidate>();
         foreach (var declaration in model.Declarations)
         {
-            if (!eligible.Contains(declaration.NativeName) || !probeSpellings.TryGetValue(declaration.NativeName, out var spelling))
+            if (!probeSpellings.TryGetValue(declaration.NativeName, out var spelling))
+                continue;
+
+            // Incomplete and zero-length arrays are not ordinary storage
+            // members, including when a typedef hides the array declarator.
+            if (declaration is StructDeclaration { Fields.Count: > 1 } structure &&
+                ResolveArray(structure.Fields[^1].Type, model) is { Length: null or <= 0 } tail)
+            {
+                if (request.MeasureLayout && tail.Length is null && structure.IsOpaque &&
+                    structure.Fields.All(field => !field.IsBitField && !field.IsAnonymous && field.Name.Length > 0))
+                {
+                    candidates.Add(new Candidate(structure.NativeName, spelling, structure.Fields, HasFlexibleTail: true));
+                }
+
+                continue;
+            }
+
+            if (!eligible.Contains(declaration.NativeName))
                 continue;
 
             IReadOnlyList<Field>? fields = declaration switch
@@ -40,7 +57,8 @@ internal static class NativeRecordLayoutProbe
                 _ => null
             };
 
-            if (fields is not null && fields.All(field => !field.IsAnonymous))
+            if (fields is not null && fields.All(field => !field.IsAnonymous &&
+                ResolveArray(field.Type, model) is not { Length: null or <= 0 }))
                 candidates.Add(new Candidate(declaration.NativeName, spelling, fields));
         }
 
@@ -70,10 +88,22 @@ internal static class NativeRecordLayoutProbe
                 .ToDictionary(node => node.GetProperty("name").GetString()!, ReadConstant, StringComparer.Ordinal);
 
             var layouts = new Dictionary<string, NativeRecordLayout>(StringComparer.Ordinal);
+            var flexibleLayouts = new Dictionary<string, NativeFlexibleArrayLayout>(StringComparer.Ordinal);
             for (var i = 0; i < candidates.Count; i++)
             {
                 var candidate = candidates[i];
                 var prefix = $"{probeName}_{i}";
+                if (candidate.HasFlexibleTail)
+                {
+                    if (TryReadFlexibleLayout(candidate, prefix, values) is { } flexible)
+                        flexibleLayouts.Add(candidate.Name, flexible);
+                    else
+                        diagnostics.Warning(DiagnosticIds.UnsupportedLayout,
+                            $"Incomplete native flexible array storage facts for '{candidate.Name}'; no flexible layout evidence was recorded.");
+
+                    continue;
+                }
+
                 if (TryReadLayout(candidate, prefix, values) is { } layout)
                 {
                     layouts[candidate.Name] = layout;
@@ -93,6 +123,13 @@ internal static class NativeRecordLayoutProbe
 
             foreach (var declaration in model.Declarations)
             {
+                if (declaration is StructDeclaration structure &&
+                    flexibleLayouts.TryGetValue(structure.NativeName, out var flexible))
+                {
+                    measured.Add(structure with { NativeFlexibleLayout = flexible });
+                    continue;
+                }
+
                 if (!layouts.TryGetValue(declaration.NativeName, out var layout))
                 {
                     measured.Add(declaration);
@@ -191,6 +228,16 @@ internal static class NativeRecordLayoutProbe
             source.AppendLine($"    {prefix}_size = sizeof({candidate.Spelling}),");
             source.AppendLine($"    {prefix}_align = _Alignof({candidate.Spelling}),");
 
+            if (candidate.HasFlexibleTail)
+            {
+                var name = candidate.Fields[^1].Name;
+                var expression = $"(({candidate.Spelling}*)0)->{name}[0]";
+                source.AppendLine($"    {prefix}_offset = __builtin_offsetof({candidate.Spelling}, {name}),");
+                source.AppendLine($"    {prefix}_element_size = sizeof({expression}),");
+                source.AppendLine($"    {prefix}_element_align = _Alignof(__typeof__({expression})),");
+                continue;
+            }
+
             for (var j = 0; j < candidate.Fields.Count; j++)
             {
                 var field = candidate.Fields[j];
@@ -204,6 +251,43 @@ internal static class NativeRecordLayoutProbe
 
         source.AppendLine("};");
         return source.ToString();
+    }
+
+    /// <summary>
+    /// Resolves only array aliases; pointer targets are not inline members.
+    /// An absent length differs from a GNU zero-length array extension.
+    /// </summary>
+    private static ArrayType? ResolveArray(BindingType type, BindingModel model)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (type is NamedType named && visited.Add(named.Name) &&
+            model.Find<AliasDeclaration>(named.Name) is { } alias)
+        {
+            type = alias.TargetType;
+        }
+
+        return type as ArrayType;
+    }
+
+    /// <summary>
+    /// Retains the independent sizeof, offsetof and element measurements.
+    /// Trailing padding may make sizeof larger than the member offset.
+    /// Packed placement need not satisfy the element's natural alignment.
+    /// </summary>
+    private static NativeFlexibleArrayLayout? TryReadFlexibleLayout(Candidate candidate, string prefix, IReadOnlyDictionary<string, long?> values)
+    {
+        if (!values.TryGetValue(prefix + "_size", out var sizeValue) || sizeValue is not long size || size <= 0 ||
+            !values.TryGetValue(prefix + "_align", out var alignValue) || alignValue is not long alignment ||
+            alignment <= 0 || (alignment & (alignment - 1)) != 0 || size % alignment != 0 ||
+            !values.TryGetValue(prefix + "_offset", out var offsetValue) || offsetValue is not long offset ||
+            offset < 0 || offset > size ||
+            !values.TryGetValue(prefix + "_element_size", out var elementSizeValue) || elementSizeValue is not long elementSize ||
+            elementSize <= 0 ||
+            !values.TryGetValue(prefix + "_element_align", out var elementAlignValue) || elementAlignValue is not long elementAlignment ||
+            elementAlignment <= 0 || (elementAlignment & (elementAlignment - 1)) != 0 || elementSize % elementAlignment != 0)
+            return null;
+
+        return new NativeFlexibleArrayLayout(size, alignment, candidate.Fields[^1].Name, offset, elementSize, elementAlignment);
     }
 
     /// <summary>

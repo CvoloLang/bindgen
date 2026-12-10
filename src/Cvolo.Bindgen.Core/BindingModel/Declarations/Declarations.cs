@@ -57,6 +57,14 @@ public sealed record NativeBitFieldLayout(string Name, long BitOffset, int? BitW
 public sealed record NativeBitRecordLayout(long Size, long Alignment, IReadOnlyList<NativeBitFieldLayout> Fields);
 
 /// <summary>
+/// Measured C flexible array storage in bytes. HeaderSize is sizeof the
+/// complete record, not the offset of its flexible member. ElementAlignment
+/// is the natural alignment of the element type, not its packed placement.
+/// These facts describe neither allocation extent nor an element count.
+/// </summary>
+public sealed record NativeFlexibleArrayLayout(long HeaderSize, long Alignment, string MemberName, long Offset, long ElementSize, long ElementAlignment);
+
+/// <summary>
 /// An INC 11.9 directive selected against native measurements.
 /// It remains a source preview until a supporting Cvolo SDK verifies it.
 /// </summary>
@@ -93,6 +101,8 @@ public sealed record StructDeclaration(
     public NativeRecordLayout? NativeLayout { get; init; }
 
     public NativeBitRecordLayout? NativeBitLayout { get; init; }
+
+    public NativeFlexibleArrayLayout? NativeFlexibleLayout { get; init; }
 
     /// <summary>
     /// Clang reports a maximum field alignment attribute without its numeric cap.

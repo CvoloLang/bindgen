@@ -2332,6 +2332,40 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", 8)]
+    [InlineData("x86_64-pc-windows-msvc", 4)]
+    [InlineData("aarch64-unknown-linux-gnu", 8)]
+    public async Task MeasuresFlexibleArrayStorageWithoutChangingEmission(string target, long longSize)
+    {
+        var normal = await GenerateAsync("Records", "flexible_layout.h", target);
+        var measured = await GenerateAsync("Records", "flexible_layout.h", target, measureLayout: true);
+        AssertSuccessful(normal);
+        AssertSuccessful(measured);
+
+        var model = measured.Model!;
+        AssertLayout("bytes", new NativeFlexibleArrayLayout(4, 4, "data", 4, 1, 1));
+        AssertLayout("padded", new NativeFlexibleArrayLayout(16, 8, "data", 9, 1, 1));
+        AssertLayout("numbers", new NativeFlexibleArrayLayout(longSize, longSize, "data", longSize, longSize, longSize));
+        AssertLayout("packed", new NativeFlexibleArrayLayout(1, 1, "data", 1, 4, 4));
+        Assert.Null(model.Find<StructDeclaration>("zero")!.NativeFlexibleLayout);
+        Assert.Null(model.Find<StructDeclaration>("fixed_array")!.NativeFlexibleLayout);
+        Assert.NotNull(model.Find<StructDeclaration>("fixed_array")!.NativeLayout);
+        Assert.Null(normal.Model!.Find<StructDeclaration>("bytes")!.NativeFlexibleLayout);
+
+        Assert.Equal(normal.Output!.Files.Select(file => (file.RelativePath, file.Content)),
+            measured.Output!.Files.Select(file => (file.RelativePath, file.Content)));
+
+        void AssertLayout(string name, NativeFlexibleArrayLayout expected)
+        {
+            var record = model.Find<StructDeclaration>(name)!;
+            Assert.True(record.IsOpaque);
+            Assert.Null(record.NativeLayout);
+            Assert.Null(record.PreviewLayout);
+            Assert.Equal(expected, record.NativeFlexibleLayout);
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", 8, 40, 3, 16)]
     [InlineData("x86_64-pc-windows-msvc", 12, 64, 5, 32)]
     [InlineData("aarch64-unknown-linux-gnu", 8, 40, 3, 16)]
