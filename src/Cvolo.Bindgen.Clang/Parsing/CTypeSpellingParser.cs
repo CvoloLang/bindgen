@@ -52,7 +52,11 @@ internal static partial class CTypeSpellingParser
             // The array is const-qualified when its element type is const,
             // not when a deeper pointee of an element happens to be const.
             pointerParts[0] = element.Split('*')[^1];
-            return ApplyPointerLayers(arrayType, pointerParts);
+            var pointerType = ApplyPointerLayers(arrayType, pointerParts);
+
+            // Dimensions inside the pointer group describe arrays of
+            // pointers, not dimensions of the pointed-to array.
+            return ApplyArrayDimensions(pointerType, arrayPointer.Groups["dimensions"].Value);
         }
 
         var parts = text.Split('*');
@@ -155,14 +159,23 @@ internal static partial class CTypeSpellingParser
             callbackType = new PointerType(callbackType, ContainsWord(callbackParts[i - 1], "const"));
         }
 
-        var dimensions = Regex.Matches(functionPointer.Groups["dimensions"].Value, @"\[\s*(?<length>\d*)\s*\]");
+        return ApplyArrayDimensions(callbackType, functionPointer.Groups["dimensions"].Value);
+    }
+
+    /// <summary>
+    /// Wraps an abstract declarator in its array dimensions from innermost
+    /// to outermost. Used for grouped data and function pointer declarators.
+    /// </summary>
+    private static BindingType ApplyArrayDimensions(BindingType type, string spelling)
+    {
+        var dimensions = Regex.Matches(spelling, @"\[\s*(?<length>\d*)\s*\]");
         foreach (var dimension in dimensions.Cast<Match>().Reverse())
         {
             var length = long.TryParse(dimension.Groups["length"].Value, out var size) ? (long?)size : null;
-            callbackType = new ArrayType(callbackType, length);
+            type = new ArrayType(type, length);
         }
 
-        return callbackType;
+        return type;
     }
 
     /// <summary>
@@ -445,7 +458,7 @@ internal static partial class CTypeSpellingParser
     [GeneratedRegex(@"^(?<base>.+?)\s*\[\s*(?<length>\d*)\s*\]$")]
     private static partial Regex ArrayRegex();
 
-    [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)\)$")]
+    [GeneratedRegex(@"^(?<element>.+?)\s*\(\s*(?<pointers>(?:\*\s*(?:(?:const|volatile|restrict|_Nonnull|_Nullable)\b\s*)*)+)(?<dimensions>(?:\[\s*\d*\s*\]\s*)*)\)$")]
     private static partial Regex ArrayPointerRegex();
 
     [GeneratedRegex(@"__attribute__\s*\(\((?<body>.*?)\)\)")]

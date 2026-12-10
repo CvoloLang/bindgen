@@ -162,6 +162,15 @@ public sealed class CConversionTests
         Assert.Equal(new ArrayType(new ArrayType(new ArrayType(integer, 4), 3), 2), fields.Fields[1].Type);
         Assert.Equal(new ArrayType(new PointerType(integer), 5), fields.Fields[2].Type);
         Assert.Equal(new PointerType(new ArrayType(integer, 4)), fields.Fields[3].Type);
+        Assert.Equal(new ArrayType(new PointerType(new ArrayType(integer, 3)), 2), fields.Fields[4].Type);
+        Assert.Equal(new ArrayType(new ArrayType(new PointerType(new ArrayType(integer, 3), IsConst: true), 4), 2), fields.Fields[5].Type);
+        Assert.Equal(new ArrayType(new PointerType(new PointerType(new ArrayType(integer, 6))), 5), fields.Fields[6].Type);
+        Assert.Equal(new ArrayType(new PointerType(new ArrayType(integer, 3)), 2), fields.Fields[7].Type);
+        Assert.Equal(new ArrayType(new PointerType(new ArrayType(integer, 3)), 2), model.Find<AliasDeclaration>("row_array")!.TargetType);
+        Assert.Equal(new PointerType(new PointerType(new ArrayType(integer, 3))),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_rows")!.Parameters).Type);
+        Assert.Equal(new PointerType(new PointerType(new ArrayType(integer, 3))),
+            Assert.Single(model.Find<FunctionDeclaration>("consume_row_array")!.Parameters).Type);
 
         Assert.Equal(new PointerType(new ArrayType(integer, 3)),
             Assert.Single(model.Find<FunctionDeclaration>("consume_matrix")!.Parameters).Type);
@@ -177,12 +186,19 @@ public sealed class CConversionTests
         Assert.Contains("int[4][3][2] Volume;", types);
         Assert.Contains("int*[5] Addresses;", types);
         Assert.Contains("int[4]* Row;", types);
+        Assert.Contains("int[3]*[2] Rows;", types);
+        Assert.Contains("int[3]*[4][2] ConstRows;", types);
+        Assert.Contains("nint*[5] Slots;", types);
+        Assert.Contains("int[3]*[2] Fixed;", types);
+        Assert.Contains("alias RowArray = int[3]*[2];", types);
 
         var native = GetOutput(result, "Native");
         Assert.Contains("ConsumeMatrix(int[3]* values)", native);
         Assert.Contains("ConsumeRow(int[4]* row)", native);
         Assert.Contains("ConsumeConstRow(int[4]* row)", native);
         Assert.Contains("ConsumeRowAddress(nint* row)", native);
+        Assert.Contains("ConsumeRows(nint* rows)", native);
+        Assert.Contains("ConsumeRowArray(nint* rows)", native);
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PointerIndirectionErased);
     }
 
