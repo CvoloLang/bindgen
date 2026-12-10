@@ -350,6 +350,72 @@ public sealed class CConversionTests
             diagnostic.Message.Contains($"'{alias}'"));
     }
 
+    [Theory]
+    [InlineData("x86_64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc")]
+    [InlineData("aarch64-unknown-linux-gnu")]
+    public async Task ResolvesIncludedNamedRecordPointerTypedefsWithoutImportingLayout(string target)
+    {
+        const string symbols = "create_context;read_context;use_context_slot;use_const_slot;get_payload;get_complete;use_outer";
+        var result = await GenerateAsync("Types", "included_record_pointer_types.h", target, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var context = new PointerType(new NamedType("external_context"));
+        Assert.Equal(context, model.Find<AliasDeclaration>("context_handle")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("external_context"), IsConst: true), model.Find<AliasDeclaration>("context_view")!.TargetType);
+        Assert.Equal(new PointerType(context), model.Find<AliasDeclaration>("context_slot")!.TargetType);
+        Assert.Equal(new PointerType(context, IsConst: true), model.Find<AliasDeclaration>("context_const_slot")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("external_payload")), model.Find<AliasDeclaration>("payload_pointer")!.TargetType);
+        Assert.Equal(new PointerType(new NamedType("external_complete")), model.Find<AliasDeclaration>("complete_pointer")!.TargetType);
+
+        Assert.Null(model.Find<StructDeclaration>("external_context"));
+        Assert.Null(model.Find<StructDeclaration>("external_complete"));
+        Assert.Null(model.Find<UnionDeclaration>("external_payload"));
+        Assert.Null(model.Find<AliasDeclaration>("unused_pointer"));
+        Assert.Null(model.Find<AliasDeclaration>("context_type"));
+        Assert.False(model.Find<StructDeclaration>("outer")!.IsOpaque);
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("alias ContextHandle = void*;", types);
+        Assert.Contains("alias ContextView = void*;", types);
+        Assert.Contains("alias ContextSlot = nint*;", types);
+        Assert.Contains("alias ContextConstSlot = nint*;", types);
+        Assert.Contains("alias PayloadPointer = void*;", types);
+        Assert.Contains("alias CompletePointer = void*;", types);
+        Assert.Contains("ContextHandle Context;", types);
+        Assert.Contains("PayloadPointer Payload;", types);
+        Assert.DoesNotContain("struct ExternalComplete", types);
+        Assert.DoesNotContain("union ExternalPayload", types);
+
+        var native = GetOutput(result, "Native");
+        Assert.Contains("ContextHandle CreateContext()", native);
+        Assert.Contains("ReadContext(ContextView value)", native);
+        Assert.Contains("UseContextSlot(ContextSlot value)", native);
+        Assert.Contains("UseConstSlot(ContextConstSlot value)", native);
+        Assert.Contains("PayloadPointer GetPayload()", native);
+        Assert.Contains("CompletePointer GetComplete()", native);
+        Assert.Contains("public unsafe ContextHandle CreateContext()", GetOutput(result, "Api"));
+    }
+
+    [Fact]
+    public async Task KeepsIncludedRecordByValueAndUnnamedRecordPointersUnsupported()
+    {
+        var byValue = await GenerateAsync("Types", "included_record_pointer_types.h", symbols: "bad_value");
+        Assert.False(byValue.Success);
+        Assert.NotNull(byValue.Model);
+        Assert.Null(byValue.Model.Find<StructDeclaration>("external_complete"));
+        Assert.Contains(byValue.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedLayout &&
+            diagnostic.Message.Contains("'bad_value'"));
+
+        var unnamed = await GenerateAsync("Types", "included_record_pointer_types.h", symbols: "bad_anonymous");
+        Assert.False(unnamed.Success);
+        Assert.NotNull(unnamed.Model);
+        Assert.Null(unnamed.Model.Find<AliasDeclaration>("anonymous_pointer"));
+        Assert.Contains(unnamed.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.UnsupportedType &&
+            diagnostic.Message.Contains("'anonymous_pointer'"));
+    }
+
     [Fact]
     public async Task PreservesPointerTypedefNamesAndSafety()
     {

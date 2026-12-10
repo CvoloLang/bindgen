@@ -7,9 +7,9 @@ namespace Cvolo.Bindgen.Clang.Parsing;
 
 /// <summary>
 /// Materializes referenced C pointer typedefs from included headers without
-/// importing unrelated declarations. Only ordinary pointers to supported
-/// primitive types are admitted; Clang's type tree supplies pointer depth
-/// and qualifiers hidden behind typedef chains.
+/// importing unrelated declarations. Ordinary pointers to supported
+/// primitives and named external opaque records are admitted; Clang's
+/// type tree supplies pointer depth and qualifiers hidden behind typedefs.
 /// </summary>
 internal static class IncludedPointerTypedefs
 {
@@ -27,6 +27,20 @@ internal static class IncludedPointerTypedefs
 
         var declared = model.Declarations.Where(declaration => declaration is AliasDeclaration or StructDeclaration or UnionDeclaration or EnumDeclaration or CallbackDeclaration)
             .Select(declaration => declaration.NativeName).ToHashSet(StringComparer.Ordinal);
+        // A NamedType shares one namespace for tags and typedefs in the
+        // binding model. Admit only external tags already marked opaque
+        // and not shadowed by a materialized type or scalar mapping.
+        var opaqueTags = declarations.EnumerateArray()
+            .Where(node => ReadString(node, "kind") == "RecordDecl")
+            .Where(node => ReadString(node, "name") is { Length: > 0 } name &&
+                !declared.Contains(name) && model.Metadata.ContainsKey("typedef.opaque." + name) &&
+                !model.Metadata.ContainsKey("typedef." + name))
+            .Where(node => ReadString(node, "tagUsed") is "struct" or "union")
+            .Where(node => ReadString(node, "id") is not null)
+            .GroupBy(node => ReadString(node, "id")!, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key,
+                group => (Name: ReadString(group.First(), "name")!, Tag: ReadString(group.First(), "tagUsed")!), StringComparer.Ordinal);
+
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var aliases = new List<AliasDeclaration>();
         foreach (var declaration in model.Declarations)
@@ -53,7 +67,7 @@ internal static class IncludedPointerTypedefs
                     if (HasAttributes(node) || !TryGetTypeChild(node, out var child))
                         break;
 
-                    var parsed = ReadType(child, attributed);
+                    var parsed = ReadType(child, attributed, opaqueTags);
                     if (parsed?.Type is PointerType resolvedPointer)
                         aliases.Add(new AliasDeclaration(named.Name, resolvedPointer));
 
@@ -80,9 +94,11 @@ internal static class IncludedPointerTypedefs
     /// Reads the actual type tree rather than desugaredQualType, which may
     /// retain a typedef name within a pointer. Qualifiers describe the
     /// current type; the enclosing pointer records its pointee's constness.
-    /// Unrecognized nodes, attributes and nonprimitive leaves are rejected.
+    /// External record leaves retain only a verified tag identity, never
+    /// fields or layout. Unrecognized nodes and attributes are rejected.
     /// </summary>
-    private static QualifiedType? ReadType(JsonElement node, HashSet<string> attributed)
+    private static QualifiedType? ReadType(JsonElement node, HashSet<string> attributed,
+        IReadOnlyDictionary<string, (string Name, string Tag)> opaqueTags)
     {
         var kind = ReadString(node, "kind");
         if (kind == "BuiltinType")
@@ -93,12 +109,24 @@ internal static class IncludedPointerTypedefs
             return CTypeSpellingParser.Parse(text) is PrimitiveType primitive ? new QualifiedType(primitive, false) : null;
         }
 
+        if (kind == "RecordType")
+        {
+            if (!node.TryGetProperty("decl", out var record) ||
+                ReadString(record, "id") is not { } recordId ||
+                !opaqueTags.TryGetValue(recordId, out var tag) ||
+                !node.TryGetProperty("type", out var spelling) ||
+                ReadString(spelling, "qualType") != $"{tag.Tag} {tag.Name}")
+                return null;
+
+            return new QualifiedType(new NamedType(tag.Name), false);
+        }
+
         if (kind == "TypedefType" &&
             (!node.TryGetProperty("decl", out var declaration) || ReadString(declaration, "id") is not { } id || attributed.Contains(id)))
             return null;
 
         if (kind is not ("QualType" or "TypedefType" or "ElaboratedType" or "ParenType" or "PointerType") ||
-            !TryGetTypeChild(node, out var child) || ReadType(child, attributed) is not { } inner)
+            !TryGetTypeChild(node, out var child) || ReadType(child, attributed, opaqueTags) is not { } inner)
             return null;
 
         if (kind == "PointerType")
