@@ -1,0 +1,5 @@
+LIBRARY shared_fixture
+EXPORTS
+    shared_add
+    shared_set_bias
+    shared_apply

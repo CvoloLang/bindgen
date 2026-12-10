@@ -3,7 +3,7 @@
 /// native callback and read/write the same global as the native functions.
 /// </summary>
 /// <remarks>
-/// Compiler Target: Linux x64.
+/// Compiler Target: Linux x64, Windows x64, macOS ARM64.
 /// The archive is a link-time input, not a runtime dependency.
 /// </remarks>
 using ArchiveFixture;

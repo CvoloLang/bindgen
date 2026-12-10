@@ -7,6 +7,7 @@ on:
       - 'src/**'
       - 'Directory.*.props'
       - 'tests/fixtures/interop/StaticArchive/**'
+      - 'tests/fixtures/interop/SharedLibrary/**'
       - '.github/workflows/platform-linking.yml'
   workflow_dispatch:
 
@@ -14,20 +15,30 @@ permissions:
   contents: read
 
 jobs:
-  static-archive:
-    name: static-archive-${{ matrix.rid }}
+  platform-linking:
+    name: ${{ matrix.kind }}-${{ matrix.rid }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - rid: win-x64
+          - kind: static-archive
+            rid: win-x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             archive: native libs/windows/archive_fixture.lib
-          - rid: osx-arm64
+          - kind: static-archive
+            rid: osx-arm64
             runner: macos-15
             target: aarch64-apple-darwin
             archive: native libs/macos/libarchive_fixture.a
+          - kind: shared-library
+            rid: win-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - kind: shared-library
+            rid: osx-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +90,7 @@ jobs:
       - name: Build Bindgen
         run: dotnet build src/Cvolo.Bindgen -c Release
       - name: Build native archive and verify generated source linking
+        if: matrix.kind == 'static-archive'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -115,6 +127,61 @@ jobs:
             $program = Join-Path $app $(if ($IsWindows) { 'bin/Release/app.exe' } else { 'bin/Release/app' })
             & $program
             Move-Item -LiteralPath $library -Destination $work
+            & $program
+          } finally {
+            Pop-Location
+          }
+      - name: Build shared library and verify generated source linking
+        if: matrix.kind == 'shared-library'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $fixture = Join-Path $env:GITHUB_WORKSPACE 'tests/fixtures/interop/SharedLibrary'
+          $work = Join-Path $env:RUNNER_TEMP 'shared-platform'
+          $app = Join-Path $work 'app'
+          $link = Join-Path $app 'native libs'
+          New-Item -ItemType Directory -Force -Path $link | Out-Null
+          $target = '${{ matrix.target }}'
+          $source = Join-Path $fixture 'native.c'
+          $runtimeName = if ($IsWindows) { 'shared_fixture.dll' } else { 'libshared_fixture.dylib' }
+          $runtime = Join-Path $link $runtimeName
+          if ($IsWindows) {
+            $library = Join-Path $link 'shared_fixture.lib'
+            $definition = Join-Path $fixture 'exports.def'
+            clang -target $target -std=c11 -Wall -Wextra -Werror -shared $source -Xlinker "/def:$definition" -Xlinker "/implib:$library" -o $runtime
+          } else {
+            $library = $runtime
+            clang -target $target -std=c11 -Wall -Wextra -Werror -dynamiclib $source -Xlinker -install_name -Xlinker "@loader_path/$runtimeName" -o $runtime
+          }
+          $baseline = Join-Path $work $(if ($IsWindows) { 'baseline.exe' } else { 'baseline' })
+          clang -target $target -std=c11 -Wall -Wextra -Werror (Join-Path $fixture 'baseline.c') $library -o $baseline
+          Copy-Item -LiteralPath $runtime -Destination $work
+          & $baseline
+          $bindings = Join-Path $work 'bindings'
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate (Join-Path $fixture 'native.h') --api c --namespace SharedFixture --strip-prefix shared_ --library shared_fixture --library-win './native libs/shared_fixture.lib' --library-linux './native libs/libshared_fixture.so' --library-mac './native libs/libshared_fixture.dylib' --target $target --out $bindings
+          Copy-Item (Join-Path $bindings '*.cvl') -Destination $app
+          Copy-Item (Join-Path $fixture 'Main.cvl') -Destination $app
+          $compiler = Join-Path $env:RUNNER_TEMP $(if ($IsWindows) { 'cvolo/Cvolo.exe' } else { 'cvolo/Cvolo' })
+          Push-Location $app
+          try {
+            & $compiler build $app --configuration Release
+            $program = Join-Path $app $(if ($IsWindows) { 'bin/Release/app.exe' } else { 'bin/Release/app' })
+            if ($IsWindows) {
+              $objdump = Join-Path (Split-Path (Get-Command clang).Source) 'llvm-objdump.exe'
+              $imports = (& $objdump -p $program | Out-String)
+              if ($imports -notmatch '(?im)DLL Name:\s*shared_fixture\.dll\s*$') {
+                throw 'Expected DLL import not found in PE import table.'
+              }
+            } else {
+              $imports = (& otool -L $program | Out-String)
+              if ($imports -notmatch '(?m)^\s+@loader_path/libshared_fixture\.dylib\s') {
+                throw 'Expected loader-relative dylib dependency not found.'
+              }
+            }
+            Copy-Item -LiteralPath $runtime -Destination (Split-Path -Parent $program)
+            # Deployment is independent of the original link-time directory.
+            Remove-Item -LiteralPath $link -Recurse
             & $program
           } finally {
             Pop-Location

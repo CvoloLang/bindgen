@@ -1,0 +1,31 @@
+/// <summary>
+/// Feature: generated shared-library bindings link and execute through
+/// a deployed dynamic library, preserving calls, callbacks and native state.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Windows x64, macOS ARM64.
+/// The library is loaded beside the executable, not from its link-time path.
+/// </remarks>
+using SharedFixture;
+
+unsafe "C" int DoubleValue(int value)
+{
+    return value * 2;
+}
+
+unsafe int Main()
+{
+    if (Add(35) != 42)
+    {
+        return 1;
+    }
+
+    SetBias(2);
+    Transform transform = &DoubleValue;
+    if (Apply(transform, 20) != 42 || Add(40) != 42)
+    {
+        return 2;
+    }
+
+    return 0;
+}
