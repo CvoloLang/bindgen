@@ -4,10 +4,12 @@ using Cvolo.Bindgen.Core.Models;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Pipeline;
 using Cvolo.Bindgen.Core.Profiles;
+using Cvolo.Bindgen.Core.Output;
+using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
-namespace Cvolo.Bindgen.Core.Output;
+namespace Cvolo.Bindgen.Core.HighLevel;
 
-public sealed partial class CvoloPackageEmitter
+internal static partial class HighLevelApiStage
 {
     /// <summary>
     /// Emits one explicit-length byte copy helper when the validated contract

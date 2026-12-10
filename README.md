@@ -53,6 +53,10 @@ dotnet run --project src/Cvolo.Bindgen -- inspect --help
 
 Use `--target` to specify a Clang target triple, `--clang-args` for semicolon-separated Clang arguments, and `--strip-prefix` to override native name prefix removal. Use `--extensions` to select OpenGL extensions and `--refpages` to supply a local OpenGL reference pages checkout.
 
+## Generation pipeline
+
+The native frontend and ABI validation produce a normalized `BindingModel`. The shared emission preparation lowers inline callbacks and allocates collision-safe names once. `CvoloPackageEmitter` emits the native package and ordinary thin forwarding wrappers. The independent `HighLevelApiStage` in `Cvolo.Bindgen.Core/HighLevel` then appends optional resource-slot helpers, borrowed byte copies and typed handle adapters using the same prepared model and naming policy. The stage is skipped on errors or with `--no-wrappers`; it does not alter native imports, the inspection model, or ABI layout. The pipeline writes the combined package once. These semantic adapters are not yet a complete safe high-level library, and the stage currently lives in the Core assembly rather than a separate project.
+
 ## Generated output
 
 The output contains a `.cvlproj` library project and `.cvl` files for types, constants, native declarations, metadata, wrappers, and a loader when applicable. Native symbol names are preserved. Use `--emit-model-json` to include the normalized binding model.

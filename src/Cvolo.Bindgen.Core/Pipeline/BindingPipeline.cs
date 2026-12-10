@@ -4,6 +4,7 @@ using Cvolo.Bindgen.Core.Mapping;
 using Cvolo.Bindgen.Core.Models.Declarations;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Output;
+using Cvolo.Bindgen.Core.HighLevel;
 using Cvolo.Bindgen.Core.Profiles;
 using Cvolo.Bindgen.Core.Sources;
 using Cvolo.Bindgen.Core.Validation;
@@ -86,7 +87,10 @@ public sealed class BindingPipeline(
             if (!diagnostics.HasErrors)
                 contract?.Validate(model);
 
-            var output = emitter.Emit(model, request, profile, diagnostics, diagnostics.HasErrors ? null : contract);
+            var prepared = CvoloPackageEmitter.Prepare(model, request, profile);
+            var output = emitter.EmitNativePackage(prepared, request, diagnostics);
+            HighLevelApiStage.Append(prepared, request, diagnostics, output, contract);
+
             if (writeOutput && !diagnostics.HasErrors)
                 output.WriteTo(request.OutputDirectory);
 

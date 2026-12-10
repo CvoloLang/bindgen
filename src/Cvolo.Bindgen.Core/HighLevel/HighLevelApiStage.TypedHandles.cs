@@ -6,10 +6,12 @@ using Cvolo.Bindgen.Core.Models.Metadata;
 using Cvolo.Bindgen.Core.Models.Types;
 using Cvolo.Bindgen.Core.Pipeline;
 using Cvolo.Bindgen.Core.Profiles;
+using Cvolo.Bindgen.Core.Output;
+using static Cvolo.Bindgen.Core.Output.CvoloEmissionUtilities;
 
-namespace Cvolo.Bindgen.Core.Output;
+namespace Cvolo.Bindgen.Core.HighLevel;
 
-public sealed partial class CvoloPackageEmitter
+internal static partial class HighLevelApiStage
 {
     /// <summary>
     /// Emits nominal Cvolo address values and adapters only for simple

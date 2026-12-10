@@ -2444,6 +2444,63 @@ public sealed class CConversionTests
     }
 
     [Fact]
+    public async Task SemanticApiStageCanBeDisabledWithoutChangingNativeImports()
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-semantic-stage-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            await File.WriteAllTextAsync(path, """
+                {
+                    "version": 5,
+                    "symbols": ["create_owner", "destroy_owner", "read_text", "advance"],
+                    "ownedReturns": { "create_owner": "destroy_owner" },
+                    "borrowedReturns": {
+                        "read_text": {
+                            "owner": "create_owner",
+                            "parameter": 0,
+                            "invalidatedBy": { "destroy_owner": 0, "advance": 1 }
+                        }
+                    }
+                }
+                """);
+
+            var enabled = await GenerateAsync("Functions", "borrowed_returns.h", contractPath: path, typedHandles: true);
+            var disabled = await GenerateAsync("Functions", "borrowed_returns.h", contractPath: path, emitWrappers: false);
+            AssertSuccessful(enabled);
+            AssertSuccessful(disabled);
+
+            var optionalFiles = new[] { "ownership-slots.cvl", "borrowed-bytes.cvl", "typed-handles.cvl" };
+            foreach (var file in optionalFiles)
+            {
+                Assert.Contains(enabled.Output!.Files, output => output.RelativePath == file);
+                Assert.DoesNotContain(disabled.Output!.Files, output => output.RelativePath == file);
+            }
+
+            Assert.DoesNotContain(disabled.Output!.Files, output => output.RelativePath == "FixtureApi.cvl");
+            // The raw imports are public with --no-wrappers, but the type
+            // signatures, native names, metadata and constants remain intact.
+            var enabledNative = GetOutput(enabled, "Native");
+            var disabledNative = GetOutput(disabled, "Native");
+            foreach (var signature in new[] { "void* CreateOwner()", "void DestroyOwner(void* value)", "byte* ReadText(void* value, int index)", "void Advance(int flags, void* value)" })
+            {
+                Assert.Contains(signature, enabledNative);
+                Assert.Contains(signature, disabledNative);
+            }
+            foreach (var kind in new[] { "Types", "Constants" })
+            {
+                Assert.Equal(GetOutput(enabled, kind), GetOutput(disabled, kind));
+            }
+
+            Assert.Equal("create_owner", disabled.Model!.Metadata["ownership.borrow.read_text.owner"]);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task TypedHandlesRequirePublicWrappers()
     {
         var result = await GenerateAsync("Functions", "typed_handles.h", typedHandles: true, emitWrappers: false);
