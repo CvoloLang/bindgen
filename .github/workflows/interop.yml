@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, compiler-variadic-promotions, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-static-archive, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, compiler-variadic-promotions, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-static-archive, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, zlib-static, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -297,7 +297,7 @@ jobs:
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"
       - name: Compile and run real zlib bindings
-        if: matrix.case == 'zlib' || matrix.case == 'zlib-core'
+        if: matrix.case == 'zlib' || matrix.case == 'zlib-core' || matrix.case == 'zlib-static'
         shell: bash
         run: |
           set -euo pipefail
@@ -308,25 +308,53 @@ jobs:
           git -C "$source" fetch --depth=1 https://github.com/madler/zlib.git 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
           git -C "$source" checkout --detach FETCH_HEAD
           test "$(git -C "$source" rev-parse HEAD)" = 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
+          library=./libz.so
+          configure_mode=--shared
+          if [[ "${{ matrix.case }}" == "zlib-static" ]]; then
+            library=./libz.a
+            configure_mode=--static
+          fi
           (
             cd "$source"
-            CC=clang ./configure --shared
+            CC=clang ./configure "$configure_mode"
             make -j2
           )
-          cp -a "$source"/libz.so* "$work/app/"
-          clang -std=c11 -Wall -Wextra -Werror -I"$source" tests/fixtures/interop/zlib_smoke.c -L"$work/app" -lz -o "$work/native-zlib"
-          LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-zlib"
+          if [[ "$library" == "./libz.a" ]]; then
+            cp "$source/libz.a" "$work/app/"
+            clang -std=c11 -Wall -Wextra -Werror -I"$source" tests/fixtures/interop/zlib_smoke.c "$work/app/libz.a" -o "$work/native-zlib"
+            "$work/native-zlib"
+            dynamic_entries=$(readelf -d "$work/native-zlib")
+            if grep -E 'NEEDED.*libz\.so' <<< "$dynamic_entries"; then
+              echo "::error::Static C baseline depends on shared zlib"
+              exit 1
+            fi
+          else
+            cp -a "$source"/libz.so* "$work/app/"
+            clang -std=c11 -Wall -Wextra -Werror -I"$source" tests/fixtures/interop/zlib_smoke.c -L"$work/app" -lz -o "$work/native-zlib"
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/native-zlib"
+          fi
           selection=()
           if [[ "${{ matrix.case }}" == "zlib-core" ]]; then
             selection=(--symbols 'zlibVersion;compressBound;compress2;uncompress;crc32;adler32;Z_OK;Z_BUF_ERROR;Z_BEST_COMPRESSION')
           fi
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/zlib.h" --api c --namespace Zlib --library z --library-linux ./libz.so --strip-prefix z_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/zlib.h" --api c --namespace Zlib --library z --library-linux "$library" --strip-prefix z_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
           cp "$work/bindings/"*.cvl "$work/app/"
           cp tests/fixtures/interop/Zlib.cvl "$work/app/Main.cvl"
           clang -std=c11 -Wall -Wextra -Werror -c tests/fixtures/interop/zlib_buffers.c -o "$work/app/zlib_buffers.o"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
-          LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+          if [[ "$library" == "./libz.a" ]]; then
+            dynamic_entries=$(readelf -d "$work/app/bin/Release/app")
+            if grep -E 'NEEDED.*libz\.so' <<< "$dynamic_entries"; then
+              echo "::error::Static Cvolo executable depends on shared zlib"
+              exit 1
+            fi
+            "$work/app/bin/Release/app"
+            mv "$work/app/libz.a" "$work/libz.a"
+            "$work/app/bin/Release/app"
+          else
+            LD_LIBRARY_PATH="$work/app:${LD_LIBRARY_PATH:-}" "$work/app/bin/Release/app"
+          fi
       - name: Compile and run libpng bindings
         if: matrix.case == 'libpng-core' || matrix.case == 'libpng-image'
         shell: bash
