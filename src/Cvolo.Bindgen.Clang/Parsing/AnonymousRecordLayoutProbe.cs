@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Cvolo.Bindgen.Clang.Preprocessor;
 using Cvolo.Bindgen.Core.Diagnostics;
 using Cvolo.Bindgen.Core.Models;
@@ -22,21 +21,9 @@ internal static class AnonymousRecordLayoutProbe
     private sealed record DumpLayout(long Size, long Alignment, long[] Offsets);
     private sealed record Candidate(string Name, string RootSpelling, long BaseOffset, DumpLayout Layout, IReadOnlyList<Field> Fields);
 
-    private static readonly Regex DumpPattern = new(
-        @"(?m)^Type: (?<type>[^\r\n]+)\r?\n\s*Layout: <ASTRecordLayout\s+Size:(?<size>\d+)\s+(?:DataSize:\d+\s+)?Alignment:(?<align>\d+)\s+FieldOffsets: \[(?<offsets>[^\]\r\n]*)\]>",
-        RegexOptions.CultureInvariant);
-
-    private static readonly Regex AnonymousTypePattern = new(
-        @"^(?<tag>struct|union) .*\((?:unnamed|anonymous)(?: struct| union)? at (?<file>.+):(?<line>\d+):(?<column>\d+)\)$",
-        RegexOptions.CultureInvariant);
-
     internal static string LocationKey(string tag, string path, int line, int column)
     {
-        var file = Path.GetFullPath(path);
-        if (OperatingSystem.IsWindows())
-            file = file.ToUpperInvariant();
-
-        return $"{tag} {file}:{line}:{column}";
+        return NativeRecordLayoutDump.LocationKey(tag, path, line, column);
     }
 
     public static async Task<BindingModel> ReadAsync(BindingModel model, BindingRequest request, IReadOnlyDictionary<string, string> spellings, IReadOnlySet<string> syntheticNames, IReadOnlySet<string> eligible, IReadOnlyDictionary<string, string> dumpKeys, DiagnosticBag diagnostics, CancellationToken cancellationToken)
@@ -157,62 +144,10 @@ internal static class AnonymousRecordLayoutProbe
     /// </summary>
     private static Dictionary<string, DumpLayout> ReadDump(string text)
     {
-        var layouts = new Dictionary<string, DumpLayout>(StringComparer.Ordinal);
-        var ambiguous = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in DumpPattern.Matches(text))
-        {
-            var type = match.Groups["type"].Value.Trim();
-            var anonymous = AnonymousTypePattern.Match(type);
-            if (anonymous.Success)
-            {
-                if (!int.TryParse(anonymous.Groups["line"].Value, out var line) ||
-                    !int.TryParse(anonymous.Groups["column"].Value, out var column))
-                    continue;
-
-                type = LocationKey(anonymous.Groups["tag"].Value, anonymous.Groups["file"].Value, line, column);
-            }
-
-            if (!TryBytes(match.Groups["size"].Value, out var size) || size <= 0 ||
-                !TryBytes(match.Groups["align"].Value, out var alignment) || alignment <= 0 ||
-                (alignment & (alignment - 1)) != 0 || size % alignment != 0)
-                continue;
-
-            var offsets = new List<long>();
-            var valid = true;
-            foreach (var value in match.Groups["offsets"].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (!TryBytes(value, out var offset))
-                {
-                    valid = false;
-                    break;
-                }
-
-                offsets.Add(offset);
-            }
-
-            if (!valid || ambiguous.Contains(type))
-                continue;
-
-            if (!layouts.TryAdd(type, new DumpLayout(size, alignment, offsets.ToArray())))
-            {
-                layouts.Remove(type);
-                ambiguous.Add(type);
-            }
-        }
-
-        return layouts;
-    }
-
-    private static bool TryBytes(string value, out long bytes)
-    {
-        if (long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var bits) && bits % 8 == 0)
-        {
-            bytes = bits / 8;
-            return true;
-        }
-
-        bytes = 0;
-        return false;
+        return NativeRecordLayoutDump.Read(text)
+            .Where(pair => pair.Value.BitOffsets.All(offset => offset % 8 == 0))
+            .ToDictionary(pair => pair.Key, pair => new DumpLayout(pair.Value.Size, pair.Value.Alignment,
+                pair.Value.BitOffsets.Select(offset => offset / 8).ToArray()), StringComparer.Ordinal);
     }
 
     /// <summary>

@@ -44,6 +44,19 @@ public sealed record NativeFieldLayout(string Name, long Offset, long Size, long
 public sealed record NativeRecordLayout(long Size, long Alignment, IReadOnlyList<NativeFieldLayout> Fields);
 
 /// <summary>
+/// Physical field position in Clang's record layout, in bits from the
+/// record start. A null BitWidth denotes an ordinary non-bitfield member.
+/// Index is implicit in the ordered field list, including unnamed fields.
+/// </summary>
+public sealed record NativeBitFieldLayout(string Name, long BitOffset, int? BitWidth);
+
+/// <summary>
+/// Measured size and alignment in bytes, with physical field positions in bits.
+/// Does not describe bit numbering within bytes, storage units or accessors.
+/// </summary>
+public sealed record NativeBitRecordLayout(long Size, long Alignment, IReadOnlyList<NativeBitFieldLayout> Fields);
+
+/// <summary>
 /// An INC 11.9 directive selected against native measurements.
 /// It remains a source preview until a supporting Cvolo SDK verifies it.
 /// </summary>
@@ -79,6 +92,8 @@ public sealed record StructDeclaration(
 {
     public NativeRecordLayout? NativeLayout { get; init; }
 
+    public NativeBitRecordLayout? NativeBitLayout { get; init; }
+
     /// <summary>
     /// Clang reports a maximum field alignment attribute without its numeric cap.
     /// </summary>
@@ -95,6 +110,8 @@ public sealed record UnionDeclaration(
     int? ExplicitAlignment = null) : BindingDeclaration(Name)
 {
     public NativeRecordLayout? NativeLayout { get; init; }
+
+    public NativeBitRecordLayout? NativeBitLayout { get; init; }
 
     /// <summary>
     /// Clang reports a maximum field alignment attribute without its numeric cap.

@@ -23,6 +23,7 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
     private readonly Dictionary<string, string> _recordSpellings = new(StringComparer.Ordinal);
     private readonly HashSet<string> _layoutProbeRecords = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _recordDumpKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _bitRecordDumpKeys = new(StringComparer.Ordinal);
     private byte[]? _sourceBytes;
     private readonly HashSet<string> _nonDefaultFunctions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _aggregateGlobals = new(StringComparer.Ordinal);
@@ -88,6 +89,9 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
             resolved = await AnonymousRecordLayoutProbe.ReadAsync(resolved, request, _recordSpellings, _syntheticRecordNames,
                 _layoutProbeRecords, _recordDumpKeys, diagnostics, cancellationToken);
         }
+
+        if (request.MeasureLayout)
+            resolved = await NativeBitRecordLayoutProbe.ReadAsync(resolved, request, _bitRecordDumpKeys, diagnostics, cancellationToken);
 
         if (_previewLayout)
         {
@@ -775,6 +779,18 @@ internal sealed class ClangAstParser(string mainFile, DiagnosticBag diagnostics,
         }
 
         var complete = GetBool(node, "completeDefinition") || fields.Count > 0;
+        // Bitfield storage evidence is independent of Cvolo representability.
+        // Restrict this first subset to named tags with a complete physical
+        // field list and resolved widths; anonymous identities are not guessed.
+        if (_measureLayout && complete && fields.Any(field => field.IsBitField) &&
+            fields.All(field => !field.IsAnonymous && (!field.IsBitField || field.BitWidth is >= 0)) &&
+            node.TryGetProperty("inner", out var physicalMembers) &&
+            fields.Count == physicalMembers.EnumerateArray().Count(member => GetString(member, "kind") == "FieldDecl") &&
+            GetString(node, "name") is { Length: > 0 } bitTagName)
+        {
+            _bitRecordDumpKeys[name!] = $"{tag} {bitTagName}";
+        }
+
         // Only complete records with a supported physical field list are
         // candidates. Anonymous members use a separate record-dump probe.
         if (_measureLayout && complete && !hasUnsupportedLayout && fields.Count > 0)

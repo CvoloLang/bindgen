@@ -2332,6 +2332,56 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", 8, 40, 3, 16)]
+    [InlineData("x86_64-pc-windows-msvc", 12, 64, 5, 32)]
+    [InlineData("aarch64-unknown-linux-gnu", 8, 40, 3, 16)]
+    public async Task MeasuresNativeBitfieldPositionsWithoutChangingEmission(string target, long size, long tagOffset, long packedSize, long packedTagOffset)
+    {
+        var normal = await GenerateAsync("Records", "bitfield_layout.h", target);
+        var measured = await GenerateAsync("Records", "bitfield_layout.h", target, measureLayout: true);
+        AssertSuccessful(normal);
+        AssertSuccessful(measured);
+
+        var model = measured.Model!;
+        var record = model.Find<StructDeclaration>("bit_record")!;
+        var union = model.Find<UnionDeclaration>("bit_union")!;
+        var packed = model.Find<StructDeclaration>("bit_packed")!;
+        Assert.True(record.IsOpaque);
+        Assert.True(union.IsOpaque);
+        Assert.True(packed.IsOpaque);
+        Assert.Null(record.NativeLayout);
+        Assert.Null(record.PreviewLayout);
+        Assert.Null(normal.Model!.Find<StructDeclaration>("bit_record")!.NativeBitLayout);
+
+        AssertLayout(record.NativeBitLayout, size, 4,
+            new NativeBitFieldLayout("low", 0, 3),
+            new NativeBitFieldLayout("", 3, 2),
+            new NativeBitFieldLayout("high", 5, 5),
+            new NativeBitFieldLayout("", 32, 0),
+            new NativeBitFieldLayout("tail", 32, 4),
+            new NativeBitFieldLayout("tag", tagOffset, null));
+        AssertLayout(union.NativeBitLayout, 4, 4,
+            new NativeBitFieldLayout("first", 0, 3),
+            new NativeBitFieldLayout("second", 0, 7),
+            new NativeBitFieldLayout("whole", 0, null));
+        AssertLayout(packed.NativeBitLayout, packedSize, 1,
+            new NativeBitFieldLayout("low", 0, 3),
+            new NativeBitFieldLayout("high", 3, 6),
+            new NativeBitFieldLayout("tag", packedTagOffset, null));
+
+        Assert.Equal(normal.Output!.Files.Select(file => (file.RelativePath, file.Content)),
+            measured.Output!.Files.Select(file => (file.RelativePath, file.Content)));
+
+        static void AssertLayout(NativeBitRecordLayout? layout, long expectedSize, long alignment, params NativeBitFieldLayout[] fields)
+        {
+            Assert.NotNull(layout);
+            Assert.Equal(expectedSize, layout.Size);
+            Assert.Equal(alignment, layout.Alignment);
+            Assert.Equal(fields, layout.Fields.ToArray());
+        }
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", 17, 1, 1)]
     [InlineData("x86_64-pc-windows-msvc", 32, 16, 16)]
     [InlineData("aarch64-unknown-linux-gnu", 17, 1, 1)]
