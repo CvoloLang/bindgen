@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, compiler-variadic-promotions, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, compiler-variadic-promotions, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-static-archive, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -246,6 +246,29 @@ jobs:
           work="$RUNNER_TEMP/bindgen-interop"
           cp "$work/bindings/"*.cvl "$work/app/"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
+      - name: Compile and execute generated bindings against a static archive
+        if: matrix.case == 'generated-static-archive'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/StaticArchive"
+          work="$RUNNER_TEMP/static-archive-interop"
+          mkdir -p "$work/objects" "$work/app/native libs"
+          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/objects/native.o"
+          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/support.c" -o "$work/objects/support.o"
+          ar rcs "$work/app/native libs/libarchive_fixture.a" "$work/objects/native.o" "$work/objects/support.o"
+          clang -std=c11 -Wall -Wextra -Werror "$fixture/baseline.c" "$work/app/native libs/libarchive_fixture.a" -o "$work/native-baseline"
+          "$work/native-baseline"
+          rm -r "$work/objects"
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace ArchiveFixture --strip-prefix archive_ --library archive_fixture --library-linux "./native libs/libarchive_fixture.a" --target x86_64-unknown-linux-gnu --out "$work/bindings"
+          cp "$work/bindings/"*.cvl "$work/app/"
+          cp "$fixture/Main.cvl" "$work/app/"
+          cd "$work/app"
+          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
+          "$work/app/bin/Release/app"
+          # The executable must run without the archive or loose object files.
+          mv "native libs/libarchive_fixture.a" "$work/libarchive_fixture.a"
           "$work/app/bin/Release/app"
       - name: Compile and execute consuming project
         if: matrix.case == 'generated-package'

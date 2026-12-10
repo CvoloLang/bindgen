@@ -60,7 +60,9 @@ public sealed class AggregateAbiTests
     [Theory]
     [InlineData("typedef struct __attribute__((packed)) { int a; int b; } native_record;", "")]
     [InlineData("typedef struct __attribute__((aligned(8))) { int a; int b; } native_record;", "")]
-    [InlineData("typedef union { int a; int b; } native_record;", "")]
+    [InlineData("typedef union __attribute__((packed)) { int a; int b; } native_record;", "")]
+    [InlineData("typedef union { float a; float b; } native_record;", "")]
+    [InlineData("typedef union { int a[3]; } native_record;", "")]
     [InlineData("typedef struct { int a; int b; } native_record;", "__attribute__((ms_abi))")]
     public async Task RejectsNonDefaultLayoutOrCallingConvention(string declaration, string convention)
     {

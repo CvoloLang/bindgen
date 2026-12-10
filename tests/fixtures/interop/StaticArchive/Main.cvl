@@ -1,0 +1,31 @@
+/// <summary>
+/// Feature: generated bindings link a two-object static archive, invoke a
+/// native callback and read/write the same global as the native functions.
+/// </summary>
+/// <remarks>
+/// Compiler Target: Linux x64.
+/// The archive is a link-time input, not a runtime dependency.
+/// </remarks>
+using ArchiveFixture;
+
+unsafe "C" int DoubleValue(int value)
+{
+    return value * 2;
+}
+
+unsafe int Main()
+{
+    if (ArchiveFixture.Native.Counter != 7 || Add(35) != 42)
+    {
+        return 1;
+    }
+
+    ArchiveFixture.Native.Counter = 2;
+    Transform transform = &DoubleValue;
+    if (Apply(transform, 20) != 42 || Add(40) != 42)
+    {
+        return 2;
+    }
+
+    return 0;
+}
