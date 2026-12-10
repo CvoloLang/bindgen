@@ -1962,7 +1962,14 @@ public sealed class CConversionTests
     [Theory]
     [InlineData("[]", "JSON object")]
     [InlineData("""{"symbols":["read_item"]}""", "requires version 1")]
-    [InlineData("""{"version":2,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":3,"symbols":["read_item"]}""", "Unsupported native API contract version")]
+    [InlineData("""{"version":2,"symbols":["read_item"]}""", "requires at least one owned return")]
+    [InlineData("""{"version":1,"symbols":["read_item"],"ownedReturns":{}}""", "ownedReturns requires version 2")]
+    [InlineData("""{"version":2,"symbols":["read_item"],"ownedReturns":{"read_item":"release"}}""", "must both be selected")]
+    [InlineData("""{"version":2,"symbols":["read_item"],"ownedReturns":{"read_item":"read_item"}}""", "distinct release")]
+    [InlineData("""{"version":2,"symbols":["read_item"],"ownedReturns":[]}""", "ownedReturns must be an object")]
+    [InlineData("""{"version":2,"symbols":["read_item"],"ownedReturns":{"read_item":null}}""", "exact C function identifiers")]
+    [InlineData("""{"version":2,"symbols":["read_item"],"ownedReturns":{"read_item":"release","read_item":"release"}}""", "Duplicate owned return function")]
     [InlineData("""{"version":"1","symbols":["read_item"]}""", "Unsupported native API contract version")]
     [InlineData("""{"version":1,"version":1,"symbols":["read_item"]}""", "Duplicate native API contract property")]
     [InlineData("""{"version":1,"symbols":["read_item"],"ownership":{}}""", "Unknown native API contract property")]
@@ -2002,6 +2009,56 @@ public sealed class CConversionTests
             var result = await GenerateAsync("Functions", "symbol_selection.h", allowPartial: allowPartial, contractPath: path);
             Assert.False(result.Success);
             Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.MissingSymbol);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("create_item", "release_item", true, null)]
+    [InlineData("create_alias", "release_item", true, null)]
+    [InlineData("create_item", "release_other", false, "exactly the owned pointer type")]
+    [InlineData("create_item", "release_status", false, "must return void")]
+    [InlineData("create_item", "release_extra", false, "exactly the owned pointer type")]
+    [InlineData("create_item", "release_variadic", false, "nonvariadic C prototypes")]
+    [InlineData("get_number", "release_item", false, "mutable object pointer")]
+    [InlineData("get_const_item", "release_item", false, "mutable object pointer")]
+    [InlineData("create_item", "selected_global", false, "available native functions")]
+    public async Task ValidatesOwnedReturnContractAgainstNativeTypes(string acquire, string release, bool success, string? message)
+    {
+        var directory = Directory.CreateTempSubdirectory("bindgen-ownership-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "fixture.json");
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = 2,
+                symbols = new[] { acquire, release },
+                ownedReturns = new Dictionary<string, string> { [acquire] = release }
+            });
+            await File.WriteAllTextAsync(path, json);
+
+            var result = await GenerateAsync("Functions", "owned_returns.h", contractPath: path);
+            Assert.Equal(success, result.Success);
+            if (!success)
+            {
+                Assert.Null(result.Output);
+                Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.ToolFailure &&
+                    diagnostic.Message.Contains(message!));
+                return;
+            }
+
+            AssertSuccessful(result);
+            Assert.Equal("2", result.Model!.Metadata["selection.contract.version"]);
+            Assert.Equal(release, result.Model.Metadata["ownership.return." + acquire]);
+            var ordinary = await GenerateAsync("Functions", "owned_returns.h", symbols: acquire + ";" + release);
+            AssertSuccessful(ordinary);
+            foreach (var kind in new[] { "Native", "Types", "Api", "Constants" })
+            {
+                Assert.Equal(GetOutput(ordinary, kind), GetOutput(result, kind));
+            }
         }
         finally
         {

@@ -1,17 +1,20 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Globalization;
+using Cvolo.Bindgen.Core.Models;
+using Cvolo.Bindgen.Core.Models.Declarations;
+using Cvolo.Bindgen.Core.Models.Metadata;
+using Cvolo.Bindgen.Core.Models.Types;
 
 namespace Cvolo.Bindgen.Core.Pipeline;
 
 /// <summary>
-/// Reads the first version of the declarative native API contract.
-/// Only exact native symbol selection is defined in version 1. Reject
-/// unknown and duplicate properties rather than silently ignoring an
-/// unsupported semantic or lifetime contract.
+/// Reads explicit native API selection and bounded ownership declarations.
+/// Unknown properties and unsupported semantics are rejected rather than ignored.
 /// </summary>
-internal static partial class NativeApiContract
+internal sealed partial record NativeApiContract(int Version, string Symbols, IReadOnlyDictionary<string, string> OwnedReturns)
 {
-    public static async Task<string> ReadSymbolsAsync(string path, CancellationToken cancellationToken)
+    public static async Task<NativeApiContract> ReadAsync(string path, CancellationToken cancellationToken)
     {
         using var stream = File.OpenRead(path);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
@@ -22,6 +25,7 @@ internal static partial class NativeApiContract
         var properties = new HashSet<string>(StringComparer.Ordinal);
         var version = 0;
         var symbols = new List<string>();
+        var ownedReturns = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var property in root.EnumerateObject())
         {
             if (!properties.Add(property.Name))
@@ -30,8 +34,8 @@ internal static partial class NativeApiContract
             switch (property.Name)
             {
                 case "version":
-                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version != 1)
-                        throw new InvalidDataException("Unsupported native API contract version; expected 1.");
+                    if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out version) || version is not (1 or 2))
+                        throw new InvalidDataException("Unsupported native API contract version; expected 1 or 2.");
 
                     break;
 
@@ -49,18 +53,128 @@ internal static partial class NativeApiContract
 
                     break;
 
+                case "ownedReturns":
+                    if (property.Value.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException("Native API contract ownedReturns must be an object.");
+
+                    foreach (var item in property.Value.EnumerateObject())
+                    {
+                        if (!NativeIdentifierRegex().IsMatch(item.Name) || item.Value.ValueKind != JsonValueKind.String ||
+                            item.Value.GetString() is not { } release || !NativeIdentifierRegex().IsMatch(release))
+                            throw new InvalidDataException("Owned return entries must use exact C function identifiers.");
+
+                        if (!ownedReturns.TryAdd(item.Name, release))
+                            throw new InvalidDataException($"Duplicate owned return function '{item.Name}'.");
+                    }
+
+                    break;
+
                 default:
                     throw new InvalidDataException($"Unknown native API contract property '{property.Name}'.");
             }
         }
 
-        if (version != 1)
-            throw new InvalidDataException("Native API contract requires version 1.");
+        if (version == 0)
+            throw new InvalidDataException("Native API contract requires version 1 or 2.");
 
         if (symbols.Count == 0)
             throw new InvalidDataException("Native API contract requires at least one symbol.");
 
-        return string.Join(";", symbols.Distinct(StringComparer.Ordinal));
+        if (version == 1 && properties.Contains("ownedReturns"))
+            throw new InvalidDataException("Native API contract ownedReturns requires version 2.");
+
+        if (version == 2 && ownedReturns.Count == 0)
+            throw new InvalidDataException("Native API contract version 2 requires at least one owned return.");
+
+        var selected = symbols.ToHashSet(StringComparer.Ordinal);
+        foreach (var (acquire, release) in ownedReturns)
+        {
+            if (acquire == release || !selected.Contains(acquire) || !selected.Contains(release))
+                throw new InvalidDataException($"Owned return '{acquire}' and its distinct release '{release}' must both be selected.");
+        }
+
+        return new NativeApiContract(version, string.Join(";", symbols.Distinct(StringComparer.Ordinal)), ownedReturns);
+    }
+
+    /// <summary>
+    /// Validates the selected functions after partial ABI filtering. This
+    /// initial contract admits only direct, mutable object pointer returns
+    /// paired with a void release of exactly the same native pointer type.
+    /// It does not establish runtime ownership, nullability or release behavior.
+    /// </summary>
+    public void Validate(BindingModel model)
+    {
+        foreach (var (acquire, release) in OwnedReturns)
+        {
+            var factory = model.Find<FunctionDeclaration>(acquire);
+            var destructor = model.Find<FunctionDeclaration>(release);
+            if (factory is null || destructor is null)
+                throw new InvalidDataException($"Owned return '{acquire}' and release '{release}' must be available native functions.");
+
+            if (!factory.HasPrototype || factory.IsVariadic || factory.CallingConvention != CallingConvention.C ||
+                !destructor.HasPrototype || destructor.IsVariadic || destructor.CallingConvention != CallingConvention.C)
+                throw new InvalidDataException($"Owned return '{acquire}' and release '{release}' require nonvariadic C prototypes.");
+
+            var returned = GetObjectPointee(factory.ReturnType, model);
+            if (returned is null)
+                throw new InvalidDataException($"Owned return '{acquire}' must return a mutable object pointer.");
+
+            if (destructor.Parameters.Count != 1 || ResolveAlias(destructor.ReturnType, model) is not PrimitiveType { Kind: PrimitiveKind.Void } ||
+                GetObjectPointee(destructor.Parameters[0].Type, model) != returned)
+                throw new InvalidDataException($"Release '{release}' must return void and accept exactly the owned pointer type of '{acquire}'.");
+        }
+
+        model.Metadata["selection.contract.version"] = Version.ToString(CultureInfo.InvariantCulture);
+        foreach (var (acquire, release) in OwnedReturns.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            model.Metadata["ownership.return." + acquire] = release;
+        }
+    }
+
+    /// <summary>
+    /// Compares native pointee identities before Cvolo type lowering can
+    /// erase distinct opaque record names to the same void pointer.
+    /// </summary>
+    private static BindingType? GetObjectPointee(BindingType type, BindingModel model)
+    {
+        if (ResolveAlias(type, model) is not PointerType { IsConst: false } pointer)
+            return null;
+
+        var pointee = ResolveAlias(pointer.ElementType, model);
+        if (pointee is PrimitiveType)
+            return pointee;
+
+        if (pointee is NamedType named &&
+            (model.Find<StructDeclaration>(named.Name) is not null || model.Find<UnionDeclaration>(named.Name) is not null ||
+             model.Find<EnumDeclaration>(named.Name) is not null))
+            return pointee;
+
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves typedef chains while retaining tag identity and rejecting cycles.
+    /// A same-name tag typedef is represented by the existing tag.
+    /// </summary>
+    private static BindingType? ResolveAlias(BindingType type, BindingModel model)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (type is NamedType named)
+        {
+            if (model.Find<StructDeclaration>(named.Name) is not null || model.Find<UnionDeclaration>(named.Name) is not null ||
+                model.Find<EnumDeclaration>(named.Name) is not null)
+                return type;
+
+            if (!visited.Add(named.Name))
+                return null;
+
+            if (model.Find<AliasDeclaration>(named.Name) is not { } alias)
+                return null;
+
+            type = alias.TargetType;
+        }
+
+        return type;
     }
 
     [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]

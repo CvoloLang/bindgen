@@ -165,3 +165,21 @@ Example contract:
 ```
 
 The real SQLite core integration job now uses the checked-in [sqlite-core.json](tests/fixtures/interop/sqlite-core.json) contract (eleven symbols), with the same native baseline and runtime smoke test. Full SQLite generation and the full-header interoperability case are unchanged. This separates a port's intended API surface from the native header and is an initial declarative building block for future semantic wrapper generation, not a high-level wrapper generator yet.
+
+### Ownership contracts (version 2)
+
+Version 2 adds explicit owned pointer returns while retaining exact symbol selection:
+
+```json
+{
+    "version": 2,
+    "symbols": ["create_item", "release_item"],
+    "ownedReturns": {
+        "create_item": "release_item"
+    }
+}
+```
+
+Both functions must be explicitly selected and retained after ABI validation. The acquisition function must return a mutable, single-level native object pointer; the release function must return void and take exactly one parameter of the same native pointer type. Both require nonvariadic C prototypes. Typedef chains are resolved before comparing pointer identities, so two distinct opaque records cannot match simply because Cvolo lowers both to void*. The contract is recorded as `ownership.return.<native acquisition name>` in model metadata. Version 1 remains selection-only.
+
+This is a signature validation step, not automatic lifetime management: it does not establish the library's actual ownership behavior, nullability, failure handling, thread restrictions or release ordering, and does not emit high-level wrappers. Out-parameter acquisitions, status-returning releases, multi-argument releases and differing pointer types (including generic void* releases for typed pointers) are outside this first subset. Raw generated signatures are unchanged.

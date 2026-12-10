@@ -21,12 +21,14 @@ public sealed class BindingPipeline(
         try
         {
             var symbols = request.Symbols;
+            NativeApiContract? contract = null;
             if (request.ContractPath is not null)
             {
                 if (symbols is not null)
                     throw new InvalidOperationException("--contract and --symbols cannot be combined.");
 
-                symbols = await NativeApiContract.ReadSymbolsAsync(request.ContractPath, cancellationToken);
+                contract = await NativeApiContract.ReadAsync(request.ContractPath, cancellationToken);
+                symbols = contract.Symbols;
             }
 
             var source = sources.Resolve(request);
@@ -37,8 +39,6 @@ public sealed class BindingPipeline(
                     throw new NotSupportedException("--symbols and --contract currently support C headers (.h) only.");
 
                 model = NativeSymbolSelection.Select(model, symbols, diagnostics);
-                if (request.ContractPath is not null)
-                    model.Metadata["selection.contract.version"] = "1";
             }
 
             var api = request.Api;
@@ -76,6 +76,9 @@ public sealed class BindingPipeline(
 
             if (symbols is not null && request.AllowPartial)
                 NativeSymbolSelection.CheckRequestedSymbols(model, symbols, diagnostics);
+
+            if (!diagnostics.HasErrors)
+                contract?.Validate(model);
 
             var output = emitter.Emit(model, request, profile, diagnostics);
             if (writeOutput && !diagnostics.HasErrors)
