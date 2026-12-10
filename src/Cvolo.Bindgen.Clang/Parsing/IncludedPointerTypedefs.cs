@@ -69,12 +69,27 @@ internal static class IncludedPointerTypedefs
                     if (HasAttributes(node) || !TryGetTypeChild(node, out var child))
                         break;
 
-                    var parsed = ReadType(child, attributed, opaqueTags);
-                    if (parsed is { IsFunction: false, Type: PointerType or ArrayType })
+                    var references = new HashSet<string>(StringComparer.Ordinal);
+                    var parsed = ReadType(child, attributed, opaqueTags, references);
+                    if (parsed is null || parsed.IsFunction)
+                        break;
+
+                    // Resolve named callable positions only after the entire
+                    // candidate has been parsed. Unsupported names must not
+                    // turn into invented anonymous delegates.
+                    foreach (var reference in references)
+                    {
+                        Visit(new NamedType(reference));
+                    }
+
+                    if (references.Any(reference => !callbacks.Contains(reference) && model.Find<CallbackDeclaration>(reference) is null))
+                        break;
+
+                    if (parsed.Type is PointerType or ArrayType)
                     {
                         imported.Add(new AliasDeclaration(named.Name, parsed.Type));
                     }
-                    else if (parsed is { IsFunction: false, Type: FunctionPointerType callbackType })
+                    else if (parsed.Type is FunctionPointerType callbackType)
                     {
                         // Preserve nominal identity for aliases of an existing
                         // callback typedef instead of declaring another delegate.
@@ -126,7 +141,7 @@ internal static class IncludedPointerTypedefs
     /// fields or layout. Unrecognized nodes and attributes are rejected.
     /// </summary>
     private static QualifiedType? ReadType(JsonElement node, HashSet<string> attributed,
-        IReadOnlyDictionary<string, (string Name, string Tag)> opaqueTags)
+        IReadOnlyDictionary<string, (string Name, string Tag)> opaqueTags, HashSet<string> references)
     {
         var kind = ReadString(node, "kind");
         if (kind == "BuiltinType")
@@ -140,7 +155,7 @@ internal static class IncludedPointerTypedefs
         if (kind is "ConstantArrayType" or "IncompleteArrayType")
         {
             if (!TryGetTypeChild(node, out var element) ||
-                ReadType(element, attributed, opaqueTags) is not { IsFunction: false } item ||
+                ReadType(element, attributed, opaqueTags, references) is not { IsFunction: false } item ||
                 !IsSupportedArrayElement(item.Type))
                 return null;
 
@@ -161,7 +176,7 @@ internal static class IncludedPointerTypedefs
         }
 
         if (kind is "FunctionProtoType" or "FunctionNoProtoType")
-            return ReadFunction(node, attributed, opaqueTags);
+            return ReadFunction(node, attributed, opaqueTags, references);
 
         if (kind == "AttributedType")
         {
@@ -174,7 +189,7 @@ internal static class IncludedPointerTypedefs
                 children.GetArrayLength() != 2)
                 return null;
 
-            var effective = ReadType(children[1], attributed, opaqueTags);
+            var effective = ReadType(children[1], attributed, opaqueTags, references);
             return effective is { IsFunction: true } ? effective : null;
         }
 
@@ -195,7 +210,7 @@ internal static class IncludedPointerTypedefs
             return null;
 
         if (kind is not ("QualType" or "TypedefType" or "ElaboratedType" or "ParenType" or "PointerType") ||
-            !TryGetTypeChild(node, out var child) || ReadType(child, attributed, opaqueTags) is not { } inner)
+            !TryGetTypeChild(node, out var child) || ReadType(child, attributed, opaqueTags, references) is not { } inner)
             return null;
 
         if (kind == "PointerType")
@@ -226,10 +241,11 @@ internal static class IncludedPointerTypedefs
     /// Constructs a function signature from Clang's effective type nodes.
     /// Keep prototype and variadic flags for the shared ABI validator.
     /// A bare function type is temporary until its pointer is encountered.
-    /// Nested callable signatures are not imported in this initial subset.
+    /// Named callable positions retain their typedef identity; anonymous
+    /// ones retain the full inline signature for later delegate lowering.
     /// </summary>
     private static QualifiedType? ReadFunction(JsonElement node, HashSet<string> attributed,
-        IReadOnlyDictionary<string, (string Name, string Tag)> opaqueTags)
+        IReadOnlyDictionary<string, (string Name, string Tag)> opaqueTags, HashSet<string> references)
     {
         if (!node.TryGetProperty("inner", out var children) || children.ValueKind != JsonValueKind.Array ||
             children.GetArrayLength() == 0)
@@ -238,11 +254,19 @@ internal static class IncludedPointerTypedefs
         var types = new List<BindingType>();
         foreach (var child in children.EnumerateArray())
         {
-            var value = ReadType(child, attributed, opaqueTags);
-            if (value is not { IsFunction: false } || ContainsCallable(value.Type))
+            var value = ReadType(child, attributed, opaqueTags, references);
+            if (value is not { IsFunction: false })
                 return null;
 
-            types.Add(value.Type);
+            if (value.Type is FunctionPointerType && GetReferencedTypedef(child) is { } name)
+            {
+                references.Add(name);
+                types.Add(new NamedType(name));
+            }
+            else
+            {
+                types.Add(value.Type);
+            }
         }
 
         var convention = ReadString(node, "cc") switch

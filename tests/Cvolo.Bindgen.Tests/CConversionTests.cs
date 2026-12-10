@@ -493,6 +493,111 @@ public sealed class CConversionTests
     }
 
     [Theory]
+    [InlineData("x86_64-unknown-linux-gnu", "long")]
+    [InlineData("x86_64-pc-windows-msvc", "int")]
+    [InlineData("aarch64-unknown-linux-gnu", "long")]
+    public async Task ResolvesNestedIncludedCallbackSignatures(string target, string nativeLong)
+    {
+        const string symbols = "use_named;use_inline;use_factory;use_slots";
+        var result = await GenerateAsync("Functions", "included_nested_callbacks.h", target, symbols: symbols);
+        AssertSuccessful(result);
+
+        var model = result.Model!;
+        var integer = new PrimitiveType(PrimitiveKind.Int);
+        var leaf = model.Find<CallbackDeclaration>("nested_leaf")!;
+        Assert.Equal(integer, leaf.ReturnType);
+        Assert.Equal(integer, Assert.Single(leaf.Parameters).Type);
+        Assert.Equal(new NamedType("nested_leaf"), model.Find<AliasDeclaration>("nested_leaf_alias")!.TargetType);
+
+        var named = model.Find<CallbackDeclaration>("named_factory")!;
+        Assert.Equal(new NamedType("nested_leaf_alias"), named.ReturnType);
+        Assert.Equal(new NamedType("nested_leaf"), Assert.Single(named.Parameters).Type);
+
+        var consumer = model.Find<CallbackDeclaration>("inline_consumer")!;
+        var inline = Assert.IsType<FunctionPointerType>(Assert.Single(consumer.Parameters).Type);
+        Assert.Equal(integer, inline.ReturnType);
+        Assert.Equal(integer, Assert.Single(inline.Parameters).Type);
+
+        var factory = model.Find<CallbackDeclaration>("inline_factory")!;
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Short), Assert.Single(factory.Parameters).Type);
+        var returned = Assert.IsType<FunctionPointerType>(factory.ReturnType);
+        Assert.Equal(integer, returned.ReturnType);
+        Assert.Equal(new PrimitiveType(PrimitiveKind.Long), Assert.Single(returned.Parameters).Type);
+
+        var slots = model.Find<CallbackDeclaration>("nested_slots")!;
+        var slot = Assert.IsType<PointerType>(Assert.Single(slots.Parameters).Type);
+        Assert.IsType<FunctionPointerType>(slot.ElementType);
+        Assert.Equal(5, model.Callbacks.Count());
+        Assert.Null(model.Find<CallbackDeclaration>("bad_leaf"));
+
+        var types = GetOutput(result, "Types");
+        Assert.Contains("delegate int NestedLeaf(int arg0);", types);
+        Assert.Contains("alias NestedLeafAlias = NestedLeaf;", types);
+        Assert.Contains("delegate NestedLeafAlias NamedFactory(NestedLeaf arg0);", types);
+        Assert.Contains("delegate int InlineConsumerArg0Proc(int arg0);", types);
+        Assert.Contains("delegate void InlineConsumer(InlineConsumerArg0Proc arg0);", types);
+        Assert.Contains($"delegate int InlineFactoryReturnProc({nativeLong} arg0);", types);
+        Assert.Contains("delegate InlineFactoryReturnProc InlineFactory(short arg0);", types);
+        Assert.Contains("delegate void NestedSlots(nint* arg0);", types);
+        Assert.DoesNotContain("fn*(", types);
+        var native = GetOutput(result, "Native");
+        Assert.Contains("UseNamed(NamedFactory value)", native);
+        Assert.Contains("UseInline(InlineConsumer value)", native);
+        Assert.Contains("UseFactory(InlineFactory value)", native);
+        Assert.Contains("UseSlots(NestedSlots value)", native);
+    }
+
+    [Theory]
+    [InlineData("use_bad_named", "bad_leaf", DiagnosticIds.UnsupportedDeclaration)]
+    [InlineData("use_bad_inline", "bad_inline", DiagnosticIds.UnsupportedDeclaration)]
+    [InlineData("use_bad_aggregate", "bad_aggregate", DiagnosticIds.UnsupportedLayout)]
+    public async Task RejectsInvalidNestedIncludedCallbacks(string symbol, string callback, string diagnosticId)
+    {
+        var result = await GenerateAsync("Functions", "included_nested_callbacks.h", symbols: symbol);
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        Assert.NotNull(result.Model.Find<CallbackDeclaration>(callback));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == diagnosticId &&
+            diagnostic.Severity == BindgenDiagnosticSeverity.Error && diagnostic.Message.Contains($"'{callback}'"));
+    }
+
+    [Fact]
+    public async Task PartialSelectionRemovesInvalidNestedCallbackDependencies()
+    {
+        // Explicitly requested unsupported functions still produce a missing
+        // symbol error. Inspect the retained model rather than relaxing it.
+        var result = await GenerateAsync("Functions", "included_nested_callbacks.h", allowPartial: true,
+            symbols: "use_bad_named;use_bad_inline;use_bad_aggregate;independent");
+        Assert.False(result.Success);
+        Assert.NotNull(result.Model);
+        foreach (var name in new[] { "bad_leaf", "bad_named", "bad_inline", "bad_aggregate" })
+        {
+            Assert.Null(result.Model.Find<CallbackDeclaration>(name));
+            Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.PartialAbiSkipped &&
+                diagnostic.Message.Contains($"'{name}'"));
+        }
+
+        Assert.Single(result.Model.Functions, function => function.NativeName == "independent");
+        Assert.DoesNotContain(result.Model.Functions, function => function.NativeName.StartsWith("use_bad_", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == DiagnosticIds.MissingSymbol);
+    }
+
+    [Fact]
+    public async Task PreservesIndependentConventionsOfNestedIncludedCallbacks()
+    {
+        var result = await GenerateAsync("Functions", "included_nested_callbacks.h", "i686-pc-windows-msvc", symbols: "use_system");
+        AssertSuccessful(result);
+        var model = result.Model!;
+        Assert.Equal(CallingConvention.System, model.Find<CallbackDeclaration>("system_leaf")!.CallingConvention);
+        var consumer = model.Find<CallbackDeclaration>("system_consumer")!;
+        Assert.Equal(CallingConvention.C, consumer.CallingConvention);
+        Assert.Equal(new NamedType("system_leaf"), Assert.Single(consumer.Parameters).Type);
+        var types = GetOutput(result, "Types");
+        Assert.Contains("public unsafe \"system\" delegate int SystemLeaf(int arg0);", types);
+        Assert.Contains("public unsafe \"C\" delegate void SystemConsumer(SystemLeaf arg0);", types);
+    }
+
+    [Theory]
     [InlineData("x86_64-unknown-linux-gnu", "ulong")]
     [InlineData("x86_64-pc-windows-msvc", "uint")]
     [InlineData("aarch64-unknown-linux-gnu", "ulong")]
