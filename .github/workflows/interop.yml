@@ -247,29 +247,24 @@ jobs:
           cp "$work/bindings/"*.cvl "$work/app/"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
           "$work/app/bin/Release/app"
-      - name: Compile and execute generated bindings against a static archive
+      - name: Install CLI and execute the static archive quick start
         if: matrix.case == 'generated-static-archive'
         shell: bash
         run: |
           set -euo pipefail
-          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/StaticArchive"
-          work="$RUNNER_TEMP/static-archive-interop"
-          mkdir -p "$work/objects" "$work/app/native libs"
-          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/native.c" -o "$work/objects/native.o"
-          clang -std=c11 -Wall -Wextra -Werror -c "$fixture/support.c" -o "$work/objects/support.o"
-          ar rcs "$work/app/native libs/libarchive_fixture.a" "$work/objects/native.o" "$work/objects/support.o"
-          clang -std=c11 -Wall -Wextra -Werror "$fixture/baseline.c" "$work/app/native libs/libarchive_fixture.a" -o "$work/native-baseline"
-          "$work/native-baseline"
-          rm -r "$work/objects"
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$fixture/native.h" --api c --namespace ArchiveFixture --strip-prefix archive_ --library archive_fixture --library-linux "./native libs/libarchive_fixture.a" --target x86_64-unknown-linux-gnu --out "$work/bindings"
-          cp "$work/bindings/"*.cvl "$work/app/"
-          cp "$fixture/Main.cvl" "$work/app/"
-          cd "$work/app"
-          "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
-          "$work/app/bin/Release/app"
-          # The executable must run without the archive or loose object files.
-          mv "native libs/libarchive_fixture.a" "$work/libarchive_fixture.a"
-          "$work/app/bin/Release/app"
+          work="$RUNNER_TEMP/static-archive-tool"
+          mkdir -p "$work"
+          dotnet pack src/Cvolo.Bindgen -c Release --no-build --output "$work/packages" -p:PackageVersion=0.0.0-ci
+          cat > "$work/NuGet.Config" <<EOF
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="$work/packages" />
+            </packageSources>
+          </configuration>
+          EOF
+          dotnet tool install Cvolo.Bindgen --version 0.0.0-ci --tool-path "$work/tools" --configfile "$work/NuGet.Config"
+          bash tests/fixtures/interop/StaticArchive/run.sh "$work/tools/cvolo-bindgen" "$RUNNER_TEMP/cvolo/Cvolo"
       - name: Compile and execute consuming project
         if: matrix.case == 'generated-package'
         shell: bash
