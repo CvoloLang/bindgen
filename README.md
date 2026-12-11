@@ -183,6 +183,13 @@ The six required release-blocker probes are `generated-package`, `generated-vari
 
 The runtime gate is only one part of the release decision. CI (including installed CLI packaging), Upstream bindings and Native platform linking must also pass for the release candidate. The supported compiler version, targets and source-vs-package consumption limitations must be documented with the release. No package is published automatically by the gate.
 
+
+### Development compiler compatibility
+
+The separate [Cvolo architecture interoperability workflow](.github/workflows/architecture-interop.yml) builds the Linux x64 NativeAOT compiler from the exact source revision [edc69543](https://github.com/IgorShaposhnikov/Cvolo/commit/edc69543ff566b90a410c5eee7f04ba613c2cddd) of `develop/0.0.21-architecture`, using the upstream .NET 11 publish configuration. It runs ten existing interoperability cases through the same reusable workflow, including generated and handwritten variadic calls, recursive types, source and separate-project consumption, SQLite and libcurl HTTP. The compiler is built once and distributed as a temporary workflow artifact; no released SDK files are replaced.
+
+This is a compatibility probe, not the Level 1 release gate. Its results must not be mixed with those of the pinned 0.0.21-alpha binary. In particular, the new compiler source has an explicit native ABI plan and updated native aggregate fixtures using `[SequentialLayout]`; Bindgen's existing layout restrictions are not relaxed until the new compiler's runtime behavior is verified. The scalar variadic conversion plan at this revision still handles only bool and char explicitly. A new source revision must be selected deliberately in the compatibility workflow rather than fetched from a moving branch at runtime.
+
 ## Tests
 
 Run all xUnit tests (including real-Clang regression tests; Clang must be on PATH):
