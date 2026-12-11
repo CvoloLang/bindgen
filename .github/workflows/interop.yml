@@ -10,18 +10,61 @@ on:
       - '.github/workflows/interop.yml'
       - '.github/scripts/check_level_one_runtime.py'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      compiler_revision:
+        description: Exact source revision of the architecture compiler to build
+        type: string
+        required: true
+      cases:
+        description: JSON array of existing interoperability case names
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
+  architecture-compiler:
+    name: Build architecture compiler (Linux x64 NativeAOT)
+    if: ${{ inputs.compiler_revision != '' && inputs.compiler_revision != null }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgorShaposhnikov/Cvolo
+          ref: ${{ inputs.compiler_revision }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Install NativeAOT prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm zlib1g-dev
+      - name: Publish pinned compiler
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          dotnet publish src/Cvolo/Cvolo.csproj -c Release -f net11.0 -r linux-x64 --self-contained true -p:PublishAot=true -p:PublishSingleFile=true -o "$RUNNER_TEMP/cvolo"
+          "$RUNNER_TEMP/cvolo/Cvolo" --version
+          tar -czf "$RUNNER_TEMP/architecture-compiler.tar.gz" -C "$RUNNER_TEMP/cvolo" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: architecture-compiler-linux-x64
+          path: ${{ runner.temp }}/architecture-compiler.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   interop:
+    needs: architecture-compiler
+    if: ${{ !cancelled() && (needs.architecture-compiler.result == 'success' || (!inputs.compiler_revision && needs.architecture-compiler.result == 'skipped')) }}
     name: ${{ matrix.case }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        case: [compiler-abi, compiler-delegate-parameter, compiler-recursive-types, compiler-native-owner, compiler-slice-input, compiler-variadic-promotions, generated-owned-slots, generated-persistent-callback, generated-output-buffer, generated-variadic, generated-sources, generated-static-archive, generated-package, stb_image, miniaudio, sqlite, sqlite-core, zlib, zlib-core, zlib-static, libpng-core, libpng-image, libcurl-core, libcurl-native, libcurl-namespace, libcurl-http, glfw-opengl-33, glfw-opengl-45, vulkan, vulkan-device, vulkan-buffer, vulkan-commands, vulkan-images, vulkan-renderpass]
+        case: ${{ fromJSON(inputs.cases || '["compiler-abi","compiler-delegate-parameter","compiler-recursive-types","compiler-native-owner","compiler-slice-input","compiler-variadic-promotions","generated-owned-slots","generated-persistent-callback","generated-output-buffer","generated-variadic","generated-sources","generated-static-archive","generated-package","stb_image","miniaudio","sqlite","sqlite-core","zlib","zlib-core","zlib-static","libpng-core","libpng-image","libcurl-core","libcurl-native","libcurl-namespace","libcurl-http","glfw-opengl-33","glfw-opengl-45","vulkan","vulkan-device","vulkan-buffer","vulkan-commands","vulkan-images","vulkan-renderpass"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -33,6 +76,7 @@ jobs:
           sudo apt-get install -y clang-20
           echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
       - name: Install pinned Cvolo compiler
+        if: ${{ !inputs.compiler_revision }}
         shell: bash
         run: |
           set -euo pipefail
@@ -41,6 +85,20 @@ jobs:
           echo "3b160c028a52cddeddd1d45639894a4684e8d91aacd6d2d54c784c3bdd92f6b8  $archive" | sha256sum --check
           mkdir "$RUNNER_TEMP/cvolo"
           tar -xzf "$archive" -C "$RUNNER_TEMP/cvolo"
+          "$RUNNER_TEMP/cvolo/Cvolo" --version
+          clang --version
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.compiler_revision }}
+        with:
+          name: architecture-compiler-linux-x64
+          path: ${{ runner.temp }}/architecture-compiler
+      - name: Install architecture compiler
+        if: ${{ inputs.compiler_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/cvolo"
+          tar -xzf "$RUNNER_TEMP/architecture-compiler/architecture-compiler.tar.gz" -C "$RUNNER_TEMP/cvolo"
           "$RUNNER_TEMP/cvolo/Cvolo" --version
           clang --version
       - name: Verify upstream compiler C ABI fixture
@@ -675,7 +733,7 @@ jobs:
   level-one-runtime-gate:
     name: Level 1 runtime release gate
     needs: interop
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.compiler_revision }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
