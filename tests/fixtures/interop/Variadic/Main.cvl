@@ -44,9 +44,47 @@ unsafe int Main()
         return 6;
     }
 
-    if (Check(5, narrow, real) != 1)
+    sbyte negative = (sbyte)-123;
+    ushort wide = (ushort)60000;
+    if (Check(6, (int)negative) != 1 ||
+        Check(7, (double)real) != 1 ||
+        Check(8, (int)wide) != 1 ||
+        Check(9, (int)narrow) != 1)
     {
         return 7;
+    }
+
+    // Run every implicit promotion case even if an earlier one fails.
+    // The high bit of the diagnostic range separates these from fixed cases.
+    var int failures = 0;
+    if (Check(6, negative) != 1)
+    {
+        failures = failures + 1;
+    }
+
+    if (Check(7, real) != 1)
+    {
+        failures = failures + 2;
+    }
+
+    if (Check(8, wide) != 1)
+    {
+        failures = failures + 4;
+    }
+
+    if (Check(9, narrow) != 1)
+    {
+        failures = failures + 8;
+    }
+
+    if (Check(5, narrow, real) != 1)
+    {
+        failures = failures + 16;
+    }
+
+    if (failures != 0)
+    {
+        return 64 + failures;
     }
 
     return 0;
