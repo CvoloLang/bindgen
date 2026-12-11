@@ -28,6 +28,29 @@ dotnet tool install Cvolo.Bindgen --tool-path artifacts/tools --add-source artif
 
 On Windows, invoke `artifacts/tools/cvolo-bindgen.exe`. The tool requires the .NET 10 runtime and, for C headers, Clang. The Cvolo SDK is required to compile the generated bindings, not to install the tool. The local version above is not a published release version. CI packs a separate test version, installs it from a local-only NuGet source and exercises C header generation through the installed executable.
 
+## Quick start: build and call a native library
+
+The Linux x64 quick start uses the same two-object C library and Cvolo consumer as the static archive interoperability test. Install the CLI as described above and make the pinned Cvolo 0.0.21-alpha SDK, Clang, Bash and `ar` available.
+
+Run from the repository root, substituting the path to your SDK executable (or its command on PATH):
+
+```sh
+bash tests/fixtures/interop/StaticArchive/run.sh ./artifacts/tools/cvolo-bindgen /path/to/Cvolo
+```
+
+The script creates a temporary workspace, builds the C sources into a static archive, runs the native C baseline, then uses the installed Bindgen executable to generate bindings from the original header. The consumer invokes a C function, passes a Cvolo callback and reads and writes a native global. It runs twice, including after removal of the archive from the link-time directory. Exit status zero and `Static archive quick start passed.` indicate success; the temporary workspace is cleaned on exit.
+
+The small example sources are in [StaticArchive](tests/fixtures/interop/StaticArchive). To reproduce the same steps manually with your own library, build the native archive with your C toolchain, generate bindings using its header and a library path relative to the consuming executable project, then add the generated sources to that project. The generation command in the example is equivalent to:
+
+```sh
+cvolo-bindgen generate native.h --api c --namespace ArchiveFixture \
+    --strip-prefix archive_ --library archive_fixture \
+    --library-linux "./native libs/libarchive_fixture.a" \
+    --target x86_64-unknown-linux-gnu --out bindings
+```
+
+Here the archive must be placed at `app/native libs/libarchive_fixture.a`, and the generated `.cvl` files and consumer `Main.cvl` are placed in `app/`. Build with `Cvolo build app --configuration Release`, then run `app/bin/Release/app`. The script automates these exact steps and also checks the native baseline. Source-level consumption is currently the verified route; the separate-project reference probe remains enabled and fails in the pinned SDK. This example does not imply that separate Cvolo package consumption works.
+
 ## Usage
 
 Generate bindings from a C header:
