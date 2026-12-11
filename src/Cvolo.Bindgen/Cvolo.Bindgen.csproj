@@ -2,6 +2,10 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>cvolo-bindgen</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>cvolo-bindgen</ToolCommandName>
+    <PackageId>Cvolo.Bindgen</PackageId>
+    <Description>Native API binding generator for the Cvolo programming language.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" />
