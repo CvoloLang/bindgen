@@ -24,3 +24,21 @@ jobs:
         run: dotnet build Cvolo.Bindgen.slnx -c Release --no-restore
       - name: Run tests
         run: dotnet test Cvolo.Bindgen.slnx -c Release --no-build
+      - name: Pack and smoke test CLI tool
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          dotnet pack src/Cvolo.Bindgen -c Release --output "$work/packages" -p:PackageVersion=0.0.0-ci
+          cat > "$work/NuGet.Config" <<EOF
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="local" value="$work/packages" />
+            </packageSources>
+          </configuration>
+          EOF
+          dotnet tool install Cvolo.Bindgen --version 0.0.0-ci --tool-path "$work/tools" --configfile "$work/NuGet.Config"
+          "$work/tools/cvolo-bindgen" --help
+          "$work/tools/cvolo-bindgen" generate tests/fixtures/interop/fixture.h --api c --namespace Fixture --strip-prefix fixture_ --library fixture --library-linux ./fixture.o --target x86_64-unknown-linux-gnu --out "$work/bindings"
+          test -s "$work/bindings/Cvolo.Fixture.cvlproj"
