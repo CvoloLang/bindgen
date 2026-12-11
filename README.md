@@ -16,6 +16,18 @@ dotnet restore Cvolo.Bindgen.slnx
 dotnet build Cvolo.Bindgen.slnx -c Release
 ```
 
+## Install the CLI from a local build
+
+Bindgen can be packed as a .NET tool. Until a release package is published, build and install it from the repository using a local package source:
+
+```sh
+dotnet pack src/Cvolo.Bindgen -c Release --output artifacts/packages -p:PackageVersion=0.0.0-local
+dotnet tool install Cvolo.Bindgen --tool-path artifacts/tools --add-source artifacts/packages --version 0.0.0-local
+./artifacts/tools/cvolo-bindgen --help
+```
+
+On Windows, invoke `artifacts/tools/cvolo-bindgen.exe`. The tool requires the .NET 10 runtime and, for C headers, Clang. The Cvolo SDK is required to compile the generated bindings, not to install the tool. The local version above is not a published release version. CI packs a separate test version, installs it from a local-only NuGet source and exercises C header generation through the installed executable.
+
 ## Usage
 
 Generate bindings from a C header:
