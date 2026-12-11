@@ -8,6 +8,7 @@ on:
       - 'Directory.*.props'
       - 'tests/fixtures/interop/**'
       - '.github/workflows/interop.yml'
+      - '.github/scripts/check_level_one_runtime.py'
   workflow_dispatch:
 
 permissions:
