@@ -24,6 +24,8 @@ jobs:
         run: dotnet build Cvolo.Bindgen.slnx -c Release --no-restore
       - name: Run tests
         run: dotnet test Cvolo.Bindgen.slnx -c Release --no-build
+      - name: Test runtime release gate
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_level_one_runtime.py'
       - name: Pack and smoke test CLI tool
         run: |
           set -euo pipefail
