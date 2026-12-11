@@ -78,6 +78,12 @@ public sealed class PackageEmitterTests
         Assert.DoesNotContain("using Native =", Get("SimpleApi.cvl"));
         Assert.True(Get("SimpleTypes.cvl").Contains("public float X;") && Get("SimpleTypes.cvl").Contains("public float SomeValue;"), "field names PascalCase");
         Assert.True(Get("SimpleTypes.cvl").Contains("public struct SimplePoint"), "public API struct stays public");
+        Assert.DoesNotContain("[SequentialLayout]", Get("SimpleTypes.cvl"));
+        var sequential = emitter.Emit(model, request with { SequentialLayout = true }, new CHeaderProfileProvider().Create(), new DiagnosticBag());
+        var sequentialTypes = sequential.Files.Single(f => f.RelativePath == "SimpleTypes.cvl").Content;
+        Assert.Contains("[SequentialLayout]\npublic struct SimplePoint", sequentialTypes.Replace("\r\n", "\n"));
+        Assert.Contains("[SequentialLayout]\npublic struct PublicPointerData", sequentialTypes.Replace("\r\n", "\n"));
+        Assert.Equal(Get("SimpleTypes.cvl"), sequentialTypes.Replace("[SequentialLayout]" + Environment.NewLine, string.Empty));
         Assert.True(Get("SimpleTypes.cvl").Contains("public struct PublicPointerData") && !Get("SimpleTypes.cvl").Contains("unsafe struct"), "pointer-bearing structs use valid Cvolo syntax");
         Assert.True(!Get("SimpleTypes.cvl").Contains("internal alias PrivateId"), "unused ABI type omitted from public namespace");
         Assert.True(Get("SimpleNative.cvl").Contains("[ImportName(\"simple_get_monitors\")]"), "nested pointer native ABI name retained");

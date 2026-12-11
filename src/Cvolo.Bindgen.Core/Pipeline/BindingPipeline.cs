@@ -34,6 +34,9 @@ public sealed class BindingPipeline(
         var diagnostics = new DiagnosticBag();
         try
         {
+            if (request.SequentialLayout && request.PreviewLayout)
+                throw new InvalidOperationException("--sequential-layout and --preview-layout cannot be combined.");
+
             if (request.HandleMethods && !request.TypedHandles)
                 throw new InvalidOperationException("--handle-methods requires --typed-handles.");
 

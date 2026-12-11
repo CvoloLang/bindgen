@@ -228,6 +228,9 @@ public sealed partial class CvoloPackageEmitter
 
             writer.Documentation(record.Documentation, $"Native struct {record.NativeName}.");
             EmitRecordLayout(record.IsPacked, record.ExplicitAlignment, record.HasPragmaPacking, record.PreviewLayout);
+            if (request.SequentialLayout && !previewLayout)
+                writer.Line("[SequentialLayout]");
+
             var mappedFields = record.Fields
                 .Select(field => (Field: field, Type: profile.TypeMapper.Map(field.Type, model, TypeUsage.Field, diagnostics)))
                 .ToArray();

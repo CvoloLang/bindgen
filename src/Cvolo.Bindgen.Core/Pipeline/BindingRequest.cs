@@ -67,6 +67,12 @@ public sealed record BindingRequest
     public bool PreviewLayout { get; init; }
 
     /// <summary>
+    /// Emits SequentialLayout for concrete native structs on compilers that support it.
+    /// Does not change native ABI admission or enable custom layout preview.
+    /// </summary>
+    public bool SequentialLayout { get; init; }
+
+    /// <summary>
     /// Collects target C record storage facts without changing the emitted
     /// layout, opacity or verified native calling conventions.
     /// </summary>

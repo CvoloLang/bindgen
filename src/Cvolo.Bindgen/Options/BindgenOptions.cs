@@ -28,6 +28,7 @@ internal sealed class BindgenOptions
     public Option<string> Contract { get; } = new("--contract") { Description = "Versioned JSON native API contract for C headers; cannot be combined with --symbols." };
     public Option<bool> AllowPartial { get; } = new("--allow-partial") { Description = "Generate supported functions, skipping unverified by-value native aggregates and opaque ABI signatures (default: fail)." };
     public Option<bool> MeasureLayout { get; } = new("--measure-layout") { Description = "Measure native C record storage with Clang without enabling layout source preview." };
+    public Option<bool> SequentialLayout { get; } = new("--sequential-layout") { Description = "Emit SequentialLayout on native structs for the development Cvolo compiler; does not enable unverified ABI layouts." };
     public Option<bool> PreviewLayout { get; } = new("--preview-layout") { Description = "Preview INC 11.9 C record layout syntax; output is not verified for compilation or native storage." };
     public Option<bool> TypedHandles { get; } = new("--typed-handles") { Description = "Emit optional non-owning nominal handle adapters for C headers." };
     public Option<bool> HandleMethods { get; } = new("--handle-methods") { Description = "Emit optional instance methods for typed handles; requires --typed-handles." };
@@ -67,6 +68,7 @@ internal sealed class BindgenOptions
         command.Add(CStringInputs);
         command.Add(AllowPartial);
         command.Add(PreviewLayout);
+        command.Add(SequentialLayout);
         command.Add(MeasureLayout);
         command.Add(EmitNativeLinkPlan);
         command.Add(EmitModelJson);
@@ -110,6 +112,7 @@ internal sealed class BindgenOptions
             CStringInputs = parseResult.GetValue(CStringInputs),
             AllowPartial = parseResult.GetValue(AllowPartial),
             PreviewLayout = parseResult.GetValue(PreviewLayout),
+            SequentialLayout = parseResult.GetValue(SequentialLayout),
             MeasureLayout = parseResult.GetValue(MeasureLayout),
             EmitNativeLinkPlan = parseResult.GetValue(EmitNativeLinkPlan),
             EmitModelJson = parseResult.GetValue(EmitModelJson) && !parseResult.GetValue(NoModel),
