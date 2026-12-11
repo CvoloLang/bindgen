@@ -337,7 +337,30 @@ jobs:
           if [[ "${{ matrix.case }}" == "zlib-core" ]]; then
             selection=(--symbols 'zlibVersion;compressBound;compress2;uncompress;crc32;adler32;Z_OK;Z_BUF_ERROR;Z_BEST_COMPRESSION')
           fi
-          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/zlib.h" --api c --namespace Zlib --library z --library-linux "$library" --strip-prefix z_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}"
+          plan=()
+          if [[ "$library" == "./libz.a" ]]; then
+            plan=(--emit-native-link-plan)
+          fi
+          dotnet run --project src/Cvolo.Bindgen -c Release --no-build -- generate "$source/zlib.h" --api c --namespace Zlib --library z --library-linux "$library" --strip-prefix z_ --target x86_64-unknown-linux-gnu --out "$work/bindings" "${selection[@]}" "${plan[@]}"
+          if [[ "$library" == "./libz.a" ]]; then
+            python3 - "$work/bindings/native-link-plan.json" "$work/app" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          plan = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert plan["version"] == 1
+          assert plan["profile"] == "c"
+          assert plan["target"] == "x86_64-unknown-linux-gnu"
+          assert len(plan["imports"]) == 1
+          entry = plan["imports"][0]
+          assert entry["library"] == "z"
+          assert entry["linux"] == {"kind": "file", "value": "./libz.a"}
+          assert entry["windows"] == {"kind": "search", "value": "z"}
+          assert entry["macos"] == {"kind": "search", "value": "z"}
+          assert (pathlib.Path(sys.argv[2]) / entry["linux"]["value"]).is_file()
+          PY
+          fi
           cp "$work/bindings/"*.cvl "$work/app/"
           cp tests/fixtures/interop/Zlib.cvl "$work/app/Main.cvl"
           clang -std=c11 -Wall -Wextra -Werror -c tests/fixtures/interop/zlib_buffers.c -o "$work/app/zlib_buffers.o"

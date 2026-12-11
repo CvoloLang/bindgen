@@ -43,7 +43,7 @@ internal sealed class NativeLinkPlanStage : IBindingOutputStage
         {
             version = 1,
             profile = profile.Id,
-            target = model.Metadata.GetValueOrDefault("target") ?? request.Target,
+            target = model.Metadata.TryGetValue("target", out var target) ? target : request.Target,
             imports
         };
         output.Add("native-link-plan.json", JsonSerializer.Serialize(plan, new JsonSerializerOptions { WriteIndented = true }));

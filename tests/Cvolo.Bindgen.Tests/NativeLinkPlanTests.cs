@@ -59,6 +59,33 @@ public sealed class NativeLinkPlanTests
         Assert.Equal(value, import.GetProperty("linux").GetProperty("value").GetString());
     }
 
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData(null, "aarch64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")]
+    [InlineData("x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc")]
+    public void PrefersModelTargetAndPreservesUnknownTarget(string? modelTarget, string? requestedTarget, string? expectedTarget)
+    {
+        var model = new BindingModel("example.h", "clang");
+        if (modelTarget is not null)
+        {
+            model.Metadata["target"] = modelTarget;
+        }
+
+        var request = new BindingRequest
+        {
+            InputPath = "example.h",
+            OutputDirectory = "unused",
+            Target = requestedTarget,
+            EmitNativeLinkPlan = true
+        };
+        var diagnostics = new DiagnosticBag();
+        var output = new CvoloPackageEmitter().Emit(model, request, new CHeaderProfileProvider().Create(), diagnostics);
+
+        Assert.False(diagnostics.HasErrors);
+        using var document = JsonDocument.Parse(output.Files.Single(file => file.RelativePath == "native-link-plan.json").Content);
+        Assert.Equal(expectedTarget, document.RootElement.GetProperty("target").GetString());
+    }
+
     [Fact]
     public void EmitsNoImportsForTypesOnly()
     {
