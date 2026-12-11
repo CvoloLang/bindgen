@@ -228,7 +228,14 @@ jobs:
           cp "$fixture/Main.cvl" "$work/app/"
           cd "$work/app"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app" --configuration Release
-          "$work/app/bin/Release/app"
+          result=0
+          "$work/app/bin/Release/app" || result=$?
+          if (( result >= 65 && result <= 95 )); then
+            echo "Generated promotion failure mask: $((result - 64)) (1=sbyte, 2=float, 4=ushort, 8=byte, 16=mixed byte/float)"
+          elif (( result != 0 )); then
+            echo "Generated variadic fixed/explicit scenario failed: $result"
+          fi
+          exit "$result"
       - name: Generate bindings and prepare native fixture
         if: matrix.case == 'generated-sources' || matrix.case == 'generated-package'
         shell: bash
