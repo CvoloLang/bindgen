@@ -1,0 +1,19 @@
+name: Cvolo architecture interoperability
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/architecture-interop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    uses: ./.github/workflows/interop.yml
+    with:
+      compiler_revision: edc69543ff566b90a410c5eee7f04ba613c2cddd
+      cases: '["compiler-delegate-parameter","compiler-recursive-types","compiler-variadic-promotions","generated-variadic","generated-sources","generated-static-archive","generated-package","sqlite","sqlite-core","libcurl-http"]'
