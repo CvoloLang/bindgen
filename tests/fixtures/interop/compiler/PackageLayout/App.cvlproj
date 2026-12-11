@@ -1,0 +1,9 @@
+<Project Sdk="Cvolo.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>App</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../bindings/LayoutProbe.cvlproj" />
+  </ItemGroup>
+</Project>

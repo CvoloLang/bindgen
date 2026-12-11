@@ -154,6 +154,38 @@ jobs:
           cd "$work"
           "$RUNNER_TEMP/cvolo/Cvolo" build "$work" --configuration Release
           "$work/bin/Release/compiler-recursive-types"
+      - name: Verify sequential struct package layout identity
+        if: matrix.case == 'compiler-package-layout'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tests/fixtures/interop/compiler/PackageLayout"
+          result=0
+          for scenario in Plain Alias; do
+            work="$RUNNER_TEMP/package-layout-$scenario"
+            mkdir -p "$work/source" "$work/bindings" "$work/app"
+            cp "$fixture/$scenario/Library.cvl" "$work/source/"
+            cp "$fixture/Main.cvl" "$work/source/"
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$work/source" --configuration Release && "$work/source/bin/Release/source"; then
+              echo "$scenario source control passed"
+            else
+              status=$?
+              echo "::error::$scenario source control failed with exit code $status"
+              result=1
+            fi
+            cp "$fixture/$scenario/Library.cvl" "$work/bindings/"
+            cp "$fixture/LayoutProbe.cvlproj" "$work/bindings/"
+            cp "$fixture/Main.cvl" "$work/app/"
+            cp "$fixture/App.cvlproj" "$work/app/"
+            if "$RUNNER_TEMP/cvolo/Cvolo" build "$work/app/App.cvlproj" --configuration Release && "$work/app/bin/Release/App"; then
+              echo "$scenario package consumer passed"
+            else
+              status=$?
+              echo "::error::$scenario package consumer failed with exit code $status"
+              result=1
+            fi
+          done
+          exit "$result"
       - name: Verify native resource scope cleanup and move
         if: matrix.case == 'compiler-native-owner'
         shell: bash

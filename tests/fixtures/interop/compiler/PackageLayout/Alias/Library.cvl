@@ -1,0 +1,20 @@
+/// <summary>
+/// Feature: a sequential struct with an alias-backed field retains the
+/// canonical field type when its layout is loaded from a package.
+/// </summary>
+namespace LayoutProbe;
+
+alias Word = int;
+
+[SequentialLayout]
+public struct Pair
+{
+    public Word Left;
+    public int Right;
+}
+
+public Pair MakePair()
+{
+    Pair pair(Left: 20, Right: 22);
+    return pair;
+}

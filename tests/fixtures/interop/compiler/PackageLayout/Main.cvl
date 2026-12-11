@@ -1,0 +1,16 @@
+/// <summary>
+/// Feature: the same consumer reads a sequential struct returned by
+/// a source or package producer, including an alias-backed field.
+/// </summary>
+using LayoutProbe;
+
+int Main()
+{
+    val pair = MakePair();
+    if (pair.Left != 20 || pair.Right != 22)
+    {
+        return 1;
+    }
+
+    return 0;
+}

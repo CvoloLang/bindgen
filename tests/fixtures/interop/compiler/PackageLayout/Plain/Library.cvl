@@ -1,0 +1,18 @@
+/// <summary>
+/// Feature: a sequential struct with primitive fields survives a package
+/// reference without losing its producer-authored layout.
+/// </summary>
+namespace LayoutProbe;
+
+[SequentialLayout]
+public struct Pair
+{
+    public int Left;
+    public int Right;
+}
+
+public Pair MakePair()
+{
+    Pair pair(Left: 20, Right: 22);
+    return pair;
+}
