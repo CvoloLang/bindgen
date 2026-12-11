@@ -78,6 +78,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       BINDGEN_SEQUENTIAL_LAYOUT: ${{ inputs.sequential_layout && 'true' || '' }}
+      ABI_FIXTURE_REVISION: ${{ inputs.compiler_revision || '7a3f56035364d9e799bcbbc6ba446d98d6ac5b8c' }}
     strategy:
       fail-fast: false
       matrix:
@@ -125,7 +126,7 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/compiler-abi"
           mkdir "$work"
-          upstream="https://raw.githubusercontent.com/IgorShaposhnikov/Cvolo/7a3f56035364d9e799bcbbc6ba446d98d6ac5b8c/src/Cvolo.Tests/TestCases/UnsafeCAbi"
+          upstream="https://raw.githubusercontent.com/IgorShaposhnikov/Cvolo/$ABI_FIXTURE_REVISION/src/Cvolo.Tests/TestCases/UnsafeCAbi"
           curl --fail --silent --show-error --location "$upstream/NativeCallbackForeignGlobalFixture.cvl" -o "$work/NativeCallbackForeignGlobalFixture.cvl"
           curl --fail --silent --show-error --location "$upstream/Fixtures/callback_globals.c" -o "$work/callback_globals.c"
           clang -std=c11 -c "$work/callback_globals.c" -o "$work/callback_globals.o"
